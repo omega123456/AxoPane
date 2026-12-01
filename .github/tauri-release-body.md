@@ -1,6 +1,5 @@
-### Improvements
+### Fixes
 
-- Windows: the WebView2 profile folder is now set when the main window is created, instead of through a process environment variable.
-- Internal: the Rust code moved to edition 2024 and the crate was renamed to `axopane`.
+- Folders deleted while the app wasn't seeing the change no longer stay in the folder tree. The tree now checks each folder against its full listing whenever that folder is loaded.
 
 See release assets for the Windows installers, updater package, and unsigned macOS disk image.
