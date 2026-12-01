@@ -1,8 +1,9 @@
 import type { DirectoryEntry, DirPatchEvent } from '@/lib/types/ipc'
-import { pathsMatch } from '@/lib/path-compare'
+import { pathKey, pathsMatch } from '@/lib/path-compare'
 import { basenameFromPath } from '@/stores/panes/pane-paths'
 import {
   isHiddenFromView,
+  nameMatchesFilter,
   type PanesData,
   type TreeNodeState,
   type TreeNodes,
@@ -36,10 +37,12 @@ function collectTreeSubtreePaths(treeNodes: TreeNodes, path: string, collected: 
   }
 }
 
+function treeChildName(treeNodes: TreeNodes, path: string) {
+  return treeNodes[path]?.name ?? basenameFromPath(path)
+}
+
 function compareTreeChildPaths(treeNodes: TreeNodes, leftPath: string, rightPath: string) {
-  const leftName = treeNodes[leftPath]?.name ?? basenameFromPath(leftPath)
-  const rightName = treeNodes[rightPath]?.name ?? basenameFromPath(rightPath)
-  return compareNaturally(leftName, rightName)
+  return compareNaturally(treeChildName(treeNodes, leftPath), treeChildName(treeNodes, rightPath))
 }
 
 function visibleDirectory(entry: DirectoryEntry | null, showHiddenFiles: boolean) {
@@ -167,11 +170,21 @@ class TreePatchDraft {
   }
 }
 
+type TreePatchState = Pick<PanesData, 'treeNodes' | 'showHiddenFiles'>
+
+type TreeFolderChanges = Pick<DirPatchEvent, 'path' | 'changed' | 'removed'>
+
+export type CompleteFolderListing = {
+  path: string
+  entries: DirectoryEntry[]
+  filter: string
+}
+
 export function applyTreeDirPatch(
-  state: Pick<PanesData, 'treeNodes' | 'showHiddenFiles'>,
-  event: DirPatchEvent,
+  state: TreePatchState,
+  changes: TreeFolderChanges,
 ): TreeNodes | null {
-  const parentKey = treeNodeKeyForPath(state.treeNodes, event.path)
+  const parentKey = treeNodeKeyForPath(state.treeNodes, changes.path)
   if (!parentKey) {
     return null
   }
@@ -181,10 +194,10 @@ export function applyTreeDirPatch(
   }
 
   const draft = new TreePatchDraft(state.treeNodes, parentKey, parent)
-  for (const path of event.removed) {
+  for (const path of changes.removed) {
     draft.removeChild(path, true)
   }
-  for (const change of event.changed) {
+  for (const change of changes.changed) {
     const directory = visibleDirectory(change.entry, state.showHiddenFiles)
     const previous = draft.nodeAt(change.path)
     draft.removeChild(change.path, directory === null)
@@ -193,4 +206,45 @@ export function applyTreeDirPatch(
     }
   }
   return draft.result()
+}
+
+function folderPathKeys(entries: DirectoryEntry[]) {
+  const folders = entries.filter((entry) => entry.isDir)
+  return new Set(folders.map((folder) => pathKey(folder.path)))
+}
+
+function treeChildrenMissingFromListing(
+  treeNodes: TreeNodes,
+  parent: TreeNodeState,
+  listing: CompleteFolderListing,
+) {
+  const listedFolderKeys = folderPathKeys(listing.entries)
+  const listingCouldShow = (childPath: string) =>
+    nameMatchesFilter(treeChildName(treeNodes, childPath), listing.filter)
+  const isUnlisted = (childPath: string) => !listedFolderKeys.has(pathKey(childPath))
+  return parent.children.filter(listingCouldShow).filter(isUnlisted)
+}
+
+function listedFoldersMissingFromTree(parent: TreeNodeState, listing: CompleteFolderListing) {
+  const treeChildKeys = new Set(parent.children.map((childPath) => pathKey(childPath)))
+  const isMissingFromTree = (folder: DirectoryEntry) => !treeChildKeys.has(pathKey(folder.path))
+  return listing.entries
+    .filter((entry) => entry.isDir)
+    .filter(isMissingFromTree)
+    .map((folder) => ({ path: folder.path, entry: folder }))
+}
+
+export function reconcileTreeWithListing(
+  state: TreePatchState,
+  listing: CompleteFolderListing,
+): TreeNodes | null {
+  const parent = treeNodeAtPath(state.treeNodes, listing.path)
+  if (!parent) {
+    return null
+  }
+  return applyTreeDirPatch(state, {
+    path: listing.path,
+    changed: listedFoldersMissingFromTree(parent, listing),
+    removed: treeChildrenMissingFromListing(state.treeNodes, parent, listing),
+  })
 }

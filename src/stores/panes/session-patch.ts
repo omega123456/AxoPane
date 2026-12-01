@@ -5,19 +5,12 @@ import type {
   SessionRowDelta,
 } from '@/lib/types/ipc'
 import type { PaneId } from '@/types/pane'
-import { pathKey } from '@/lib/path-compare'
 import { sortEntries, sortSpecFor } from '@/stores/panes/entry-sort'
 import { withResolvedIcons } from '@/stores/panes/icon-requests'
 import { clearPassiveItemCountRequestsForPane } from '@/stores/panes/item-counts'
-import {
-  retainedFocusId,
-  withPane,
-  type PaneState,
-  type PanesData,
-} from '@/stores/panes/pane-state'
-import { applyTreeDirPatch } from '@/stores/panes/tree-dir-patch'
+import { retainedFocusId, withPane, type PanesData } from '@/stores/panes/pane-state'
+import { reconcileTreeWithListing, type CompleteFolderListing } from '@/stores/panes/tree-dir-patch'
 import { treeNodesUpdate } from '@/stores/panes/dir-patch'
-import type { TabPath } from '@/stores/tabs-store'
 
 type DirPatchChange = DirPatchEvent['changed'][number]
 
@@ -70,23 +63,6 @@ export function dirPatchFromSessionPatch(event: SessionPatchEvent): DirPatchEven
   }
 }
 
-function folderChangesForTree(
-  { tabId, path }: TabPath,
-  previous: PaneState,
-  entries: DirectoryEntry[],
-): DirPatchEvent {
-  const entryPaths = new Set(entries.map((entry) => pathKey(entry.path)))
-  return {
-    tabId,
-    path,
-    reason: 'watch',
-    changed: entries.filter((entry) => entry.isDir).map((entry) => ({ path: entry.path, entry })),
-    removed: previous.entries
-      .filter((entry) => entry.isDir && !entryPaths.has(pathKey(entry.path)))
-      .map((entry) => entry.path),
-  }
-}
-
 export function replacementViewApplied(
   state: PanesData,
   replacement: ReplacementView,
@@ -98,7 +74,11 @@ export function replacementViewApplied(
       ? sortEntries(replacement.loadedEntries, sortSpecFor(pane, state.sizeStates))
       : replacement.loadedEntries
   const entries = withResolvedIcons(ordered, state.resolvedIconPaths)
-  const treeEvent = folderChangesForTree(replacement, pane, entries)
+  const listing: CompleteFolderListing = {
+    path: replacement.path,
+    entries: entries,
+    filter: pane.filterApplied,
+  }
 
   return {
     passiveItemCountRequests: clearPassiveItemCountRequestsForPane(
@@ -110,6 +90,6 @@ export function replacementViewApplied(
       listRequestId: replacement.requestId,
       focusedEntryId: retainedFocusId(entries, pane.focusedEntryId),
     }),
-    ...treeNodesUpdate(applyTreeDirPatch(state, treeEvent)),
+    ...treeNodesUpdate(reconcileTreeWithListing(state, listing)),
   }
 }

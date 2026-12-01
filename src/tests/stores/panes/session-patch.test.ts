@@ -64,7 +64,7 @@ describe('session patch', () => {
       name: 'root',
       path: '/root',
       parentPath: null,
-      children: ['/root/gone'],
+      children: ['/root/gone', '/root/gone-before-pane-saw-it'],
       expanded: true,
       loaded: true,
     }

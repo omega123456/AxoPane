@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { TreeNodeState } from '@/stores/panes/pane-state'
-import { applyTreeDirPatch } from '@/stores/panes/tree-dir-patch'
+import { applyTreeDirPatch, reconcileTreeWithListing } from '@/stores/panes/tree-dir-patch'
 import { directoryEntry, fileEntry } from './pane-fixtures'
 
 function node(path: string, overrides: Partial<TreeNodeState> = {}): TreeNodeState {
@@ -45,5 +45,53 @@ describe('tree dir patch', () => {
     const unloaded = { '/root': node('/root') }
     expect(applyTreeDirPatch({ treeNodes: unloaded, showHiddenFiles: false }, event)).toBeNull()
     expect(applyTreeDirPatch({ treeNodes: {}, showHiddenFiles: false }, event)).toBeNull()
+  })
+
+  it('reconciles a loaded node with a complete listing of its folder', () => {
+    const treeNodes = {
+      '/root': node('/root', { loaded: true, children: ['/root/deleted', '/root/kept'] }),
+      '/root/deleted': node('/root/deleted', {
+        parentPath: '/root',
+        children: ['/root/deleted/x'],
+      }),
+      '/root/deleted/x': node('/root/deleted/x', { parentPath: '/root/deleted' }),
+      '/root/kept': node('/root/kept', { parentPath: '/root', expanded: true }),
+    }
+    const listing = {
+      path: '/root',
+      entries: [directoryEntry('/root/kept'), directoryEntry('/root/new'), fileEntry('/root/f')],
+      filter: '',
+    }
+    const next = reconcileTreeWithListing({ treeNodes, showHiddenFiles: false }, listing)
+    expect(next?.['/root'].children).toEqual(['/root/kept', '/root/new'])
+    expect(next?.['/root/deleted']).toBeUndefined()
+    expect(next?.['/root/deleted/x']).toBeUndefined()
+    expect(next?.['/root/kept']).toBe(treeNodes['/root/kept'])
+  })
+
+  it('leaves the tree untouched when it already matches the listing', () => {
+    const treeNodes = {
+      '/root': node('/root', { loaded: true, children: ['/root/kept'] }),
+      '/root/kept': node('/root/kept', { parentPath: '/root' }),
+    }
+    const listing = { path: '/root', entries: [directoryEntry('/root/kept')], filter: '' }
+    expect(reconcileTreeWithListing({ treeNodes, showHiddenFiles: false }, listing)).toBeNull()
+    const unloaded = { '/root': node('/root') }
+    expect(
+      reconcileTreeWithListing({ treeNodes: unloaded, showHiddenFiles: false }, listing),
+    ).toBeNull()
+    expect(reconcileTreeWithListing({ treeNodes: {}, showHiddenFiles: false }, listing)).toBeNull()
+  })
+
+  it('only prunes folders a filtered listing could have shown', () => {
+    const treeNodes = {
+      '/root': node('/root', {
+        loaded: true,
+        children: ['/root/cpu-s1', '/root/maps', '/root/profile-s1'],
+      }),
+    }
+    const listing = { path: '/root', entries: [directoryEntry('/root/profile-s1')], filter: 'S1' }
+    const next = reconcileTreeWithListing({ treeNodes, showHiddenFiles: false }, listing)
+    expect(next?.['/root'].children).toEqual(['/root/maps', '/root/profile-s1'])
   })
 })

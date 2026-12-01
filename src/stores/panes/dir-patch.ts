@@ -6,6 +6,7 @@ import { hydrateEntryIcon } from '@/stores/panes/icon-requests'
 import { itemCountContext, withoutPatchedItemCountRequests } from '@/stores/panes/item-counts'
 import {
   isHiddenFromView,
+  nameMatchesFilter,
   retainedFocusId,
   withPane,
   type PaneState,
@@ -47,9 +48,7 @@ function entryMatchesPane(entry: DirectoryEntry, pane: PaneState, showHiddenFile
   if (isHiddenFromView(entry, showHiddenFiles)) {
     return false
   }
-  return (
-    pane.filterApplied === '' || entry.name.toLowerCase().includes(pane.filterApplied.toLowerCase())
-  )
+  return nameMatchesFilter(entry.name, pane.filterApplied)
 }
 
 function patchInserts(event: DirPatchEvent, pane: PaneState, showHiddenFiles: boolean) {

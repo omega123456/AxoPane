@@ -22,6 +22,8 @@ import {
   type TreeNodes,
 } from '@/stores/panes/pane-state'
 import { withoutKey } from '@/lib/collections'
+import { treeNodesUpdate } from '@/stores/panes/dir-patch'
+import { reconcileTreeWithListing, type CompleteFolderListing } from '@/stores/panes/tree-dir-patch'
 
 export type TabView = {
   path: string
@@ -197,7 +199,12 @@ export function trashListingResolved(
 export function directoryListingResolved(
   state: Pick<
     PanesData,
-    'panes' | 'resolvedIconPaths' | 'passiveItemCountRequests' | 'revealScrollRequests'
+    | 'panes'
+    | 'resolvedIconPaths'
+    | 'passiveItemCountRequests'
+    | 'revealScrollRequests'
+    | 'treeNodes'
+    | 'showHiddenFiles'
   >,
   listing: ResolvedDirectoryListing,
 ): Partial<PanesData> {
@@ -205,7 +212,13 @@ export function directoryListingResolved(
   const previous = state.panes[paneId]
   const focusedEntryId =
     revealEntry?.id ?? restoredFocusId(previous, listing) ?? listing.sortedEntries[0]?.id ?? null
+  const folderListing: CompleteFolderListing = {
+    path: listing.path,
+    entries: listing.sortedEntries,
+    filter: previous.filterApplied,
+  }
   return {
+    ...treeNodesUpdate(reconcileTreeWithListing(state, folderListing)),
     passiveItemCountRequests: clearPassiveItemCountRequestsForPane(
       state.passiveItemCountRequests,
       paneId,

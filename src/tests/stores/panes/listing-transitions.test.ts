@@ -103,6 +103,31 @@ describe('listing transitions', () => {
     })
     expect(revealed.panes?.left.focusedEntryId).toBe('/root/a')
     expect(revealed.revealScrollRequests).toEqual({ left: 3 })
+    expect(resolved.treeNodes).toBeUndefined()
+
+    const staleTree = panesDataWithLeft(
+      {},
+      {
+        treeNodes: {
+          '/root': {
+            id: '/root',
+            name: 'root',
+            path: '/root',
+            parentPath: null,
+            children: ['/root/a', '/root/deleted-outside-app'],
+            expanded: true,
+            loaded: true,
+          },
+        },
+      },
+    )
+    const refreshed = directoryListingResolved(staleTree, {
+      ...listing,
+      requestId: 7,
+      revealEntry: undefined,
+      revealScrollRequestId: 0,
+    })
+    expect(refreshed.treeNodes?.['/root'].children).toEqual(['/root/a', '/root/b'])
 
     const trash = trashListingResolved(
       panesDataWithLeft({ historyIndex: 1, history: ['/a', '/b'] }),

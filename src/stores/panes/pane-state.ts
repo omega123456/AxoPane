@@ -114,6 +114,13 @@ export function isHiddenFromView(entry: HideableEntry, showHiddenFiles: boolean)
   return entry.isHidden || entry.isSystem
 }
 
+export function nameMatchesFilter(name: string, filter: string) {
+  if (filter === '') {
+    return true
+  }
+  return name.toLowerCase().includes(filter.toLowerCase())
+}
+
 export const CLOSED_TREE_FOLD: TreeFoldReveals = {
   leaf: null,
   revealedSiblings: [],
