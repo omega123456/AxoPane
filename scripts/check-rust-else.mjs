@@ -1,10 +1,12 @@
-import { readdirSync, readFileSync } from 'node:fs'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { findIfElseLines } from './rust-else-scanner.mjs'
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const rustSourceRoot = path.join(repositoryRoot, 'src-tauri', 'src')
+const RUST_PRODUCTION_SCAN_PATHS = ['src-tauri/src']
+const RUST_TEST_SCAN_PATHS = []
+const RUST_SCAN_PATHS = [...RUST_PRODUCTION_SCAN_PATHS, ...RUST_TEST_SCAN_PATHS]
 const RUST_EXTENSION = '.rs'
 const SLASH = '/'
 const FAILURE_EXIT_CODE = 1
@@ -28,6 +30,14 @@ function rustFilesUnder(directory, directoryEntry) {
   return []
 }
 
+function rustFilesAt(relativeScanPath) {
+  const scanPath = path.join(repositoryRoot, relativeScanPath)
+  if (statSync(scanPath).isDirectory()) {
+    return listRustFiles(scanPath)
+  }
+  return [scanPath]
+}
+
 function violationsInFile(filePath) {
   const relativePath = path.relative(repositoryRoot, filePath).split(path.sep).join(SLASH)
   return findIfElseLines(readFileSync(filePath, 'utf8')).map(
@@ -36,7 +46,7 @@ function violationsInFile(filePath) {
 }
 
 function main() {
-  const violations = listRustFiles(rustSourceRoot).flatMap(violationsInFile)
+  const violations = RUST_SCAN_PATHS.flatMap(rustFilesAt).flatMap(violationsInFile)
   if (violations.length === 0) {
     return
   }

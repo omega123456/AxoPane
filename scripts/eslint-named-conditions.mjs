@@ -245,7 +245,3 @@ export const namedConditionsRule = {
     }
   },
 }
-
-export const localRulesPlugin = {
-  rules: { 'named-conditions': namedConditionsRule },
-}

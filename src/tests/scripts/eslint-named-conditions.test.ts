@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { Linter } from 'eslint'
 import tseslint from 'typescript-eslint'
-import { localRulesPlugin } from '../../../scripts/eslint-named-conditions.mjs'
+import { localRulesPlugin } from '../../../scripts/eslint-local-rules.mjs'
 
 const RULE_ID = 'local/named-conditions'
 const virtualFileName = 'named-conditions-fixture.ts'

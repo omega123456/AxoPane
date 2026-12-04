@@ -2,7 +2,93 @@ import js from '@eslint/js'
 import globals from 'globals'
 import tseslint from 'typescript-eslint'
 import reactHooks from 'eslint-plugin-react-hooks'
-import { localRulesPlugin } from './scripts/eslint-named-conditions.mjs'
+import { localRulesPlugin } from './scripts/eslint-local-rules.mjs'
+
+const MAXIMUM_FUNCTION_LINES = 60
+
+const NAMED_CONDITIONS_RULE = { 'local/named-conditions': 'error' }
+const ID_LENGTH_RULE = {
+  'id-length': ['error', { min: 2, properties: 'never', exceptions: ['_'] }],
+}
+const COMPLEXITY_RULE = { complexity: ['error', 10] }
+const MAX_PARAMS_RULE = { 'max-params': ['error', 3] }
+const MAX_DEPTH_RULE = { 'max-depth': ['error', 2] }
+const FUNCTION_LENGTH_RULE = {
+  'max-lines-per-function': [
+    'error',
+    { max: MAXIMUM_FUNCTION_LINES, skipBlankLines: true, skipComments: true },
+  ],
+}
+const TEST_FUNCTION_LENGTH_RULE = {
+  'local/test-function-length': ['error', { max: MAXIMUM_FUNCTION_LINES }],
+}
+const FILE_LENGTH_RULE = {
+  'max-lines': ['error', { max: 400, skipBlankLines: true, skipComments: true }],
+}
+const NESTED_TERNARY_RULE = { 'no-nested-ternary': 'error' }
+const ELSE_RULE = {
+  'no-restricted-syntax': [
+    'error',
+    {
+      selector: 'IfStatement[alternate]',
+      message: 'Use guard clauses, a lookup table, or a named function instead of else',
+    },
+  ],
+}
+const MAGIC_NUMBERS_RULE = {
+  'no-magic-numbers': 'off',
+  '@typescript-eslint/no-magic-numbers': [
+    'error',
+    {
+      ignore: [0, 1, -1],
+      ignoreArrayIndexes: true,
+      ignoreDefaultValues: true,
+      ignoreClassFieldInitialValues: true,
+      ignoreEnums: true,
+      ignoreNumericLiteralTypes: true,
+      ignoreReadonlyClassProperties: true,
+      ignoreTypeIndexes: true,
+    },
+  ],
+}
+const COUNT_ONLY_ASSERTIONS_RULE = { 'local/no-count-only-assertions': 'error' }
+const OBJECT_SHORTHAND_RULE = { 'object-shorthand': ['error', 'consistent'] }
+const NON_NULL_ASSERTION_RULE = { '@typescript-eslint/no-non-null-assertion': 'error' }
+const UNNECESSARY_TYPE_ASSERTION_RULE = {
+  '@typescript-eslint/no-unnecessary-type-assertion': 'error',
+}
+
+export const TEST_FILES = ['src/tests/**/*.{ts,tsx}', 'e2e/**/*.ts']
+
+export const TEST_DATA_FILES = [
+  '**/*.expected.ts',
+  '**/*.fixtures.ts',
+  'src/tests/utils/*-fixtures.ts',
+  'src/tests/playwright-fixtures/**',
+]
+
+export const TEST_CONFORMANCE_RULE_SCOPES = [
+  { files: [], rules: NAMED_CONDITIONS_RULE },
+  { files: [], rules: ID_LENGTH_RULE },
+  { files: [], rules: COMPLEXITY_RULE },
+  { files: [], rules: MAX_PARAMS_RULE },
+  { files: [], rules: MAX_DEPTH_RULE },
+  { files: [], rules: TEST_FUNCTION_LENGTH_RULE },
+  { files: [], rules: FILE_LENGTH_RULE },
+  { files: [], rules: NESTED_TERNARY_RULE },
+  { files: [], rules: ELSE_RULE },
+  { files: [], ignores: TEST_DATA_FILES, rules: MAGIC_NUMBERS_RULE },
+  { files: [], rules: COUNT_ONLY_ASSERTIONS_RULE },
+  { files: [], rules: OBJECT_SHORTHAND_RULE },
+  { files: [], rules: NON_NULL_ASSERTION_RULE },
+  { files: [], rules: UNNECESSARY_TYPE_ASSERTION_RULE },
+]
+
+function hasFiles(ruleScope) {
+  return ruleScope.files.length > 0
+}
+
+const enabledTestConformanceRuleScopes = TEST_CONFORMANCE_RULE_SCOPES.filter(hasFiles)
 
 export default tseslint.config(
   {
@@ -23,6 +109,7 @@ export default tseslint.config(
     },
     plugins: {
       'react-hooks': reactHooks,
+      local: localRulesPlugin,
     },
     rules: {
       ...reactHooks.configs.recommended.rules,
@@ -53,39 +140,17 @@ export default tseslint.config(
   {
     files: ['src/**/*.{ts,tsx}'],
     ignores: ['src/tests/**'],
-    plugins: {
-      local: localRulesPlugin,
-    },
     rules: {
-      'local/named-conditions': 'error',
-      'id-length': ['error', { min: 2, properties: 'never', exceptions: ['_'] }],
-      complexity: ['error', 10],
-      'max-params': ['error', 3],
-      'max-depth': ['error', 2],
-      'max-lines-per-function': ['error', { max: 60, skipBlankLines: true, skipComments: true }],
-      'max-lines': ['error', { max: 400, skipBlankLines: true, skipComments: true }],
-      'no-nested-ternary': 'error',
-      'no-restricted-syntax': [
-        'error',
-        {
-          selector: 'IfStatement[alternate]',
-          message: 'Use guard clauses, a lookup table, or a named function instead of else',
-        },
-      ],
-      'no-magic-numbers': 'off',
-      '@typescript-eslint/no-magic-numbers': [
-        'error',
-        {
-          ignore: [0, 1, -1],
-          ignoreArrayIndexes: true,
-          ignoreDefaultValues: true,
-          ignoreClassFieldInitialValues: true,
-          ignoreEnums: true,
-          ignoreNumericLiteralTypes: true,
-          ignoreReadonlyClassProperties: true,
-          ignoreTypeIndexes: true,
-        },
-      ],
+      ...NAMED_CONDITIONS_RULE,
+      ...ID_LENGTH_RULE,
+      ...COMPLEXITY_RULE,
+      ...MAX_PARAMS_RULE,
+      ...MAX_DEPTH_RULE,
+      ...FUNCTION_LENGTH_RULE,
+      ...FILE_LENGTH_RULE,
+      ...NESTED_TERNARY_RULE,
+      ...ELSE_RULE,
+      ...MAGIC_NUMBERS_RULE,
     },
   },
   {
@@ -107,4 +172,5 @@ export default tseslint.config(
       },
     },
   },
+  ...enabledTestConformanceRuleScopes,
 )
