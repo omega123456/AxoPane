@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { gotoScenario } from './helpers'
-import { screenshotScenarios } from '../src/tests/playwright-fixtures/e2e'
+import { screenshotScenarios } from '../src/tests/playwright-fixtures'
 
 for (const [zoom, scenario] of [
   ['150', screenshotScenarios.tabDragZoomed.light],

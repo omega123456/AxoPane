@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { gotoScenario } from './helpers'
-import { screenshotScenarios } from '../src/tests/playwright-fixtures/e2e'
+import { screenshotScenarios } from '../src/tests/playwright-fixtures'
 
 // The pane whose crumbs have to shorten differs per zoom; at 125% the left
 // pane is too narrow for anything but a clipped current folder.

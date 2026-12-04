@@ -8,50 +8,63 @@ import { usePanesStore } from '@/stores/panes-store'
 import { useQueueStore } from '@/stores/queue-store'
 import { useThumbnailStore } from '@/stores/thumbnail-store'
 
-const rootEntries: DirectoryEntry[] = [
-  {
-    id: 'docs',
-    name: 'Documents',
-    path: 'C:\\Users\\Omega\\Documents',
-    isDir: true,
-    sizeBytes: null,
-    itemCount: 12,
-    typeLabel: 'Folder',
-    modifiedAt: '2026-06-20T10:15:00Z',
-    createdAt: '2026-06-01T10:15:00Z',
-    attributes: [],
-    isHidden: false,
-    isSystem: false,
-  },
-  {
-    id: 'media',
-    name: 'Media',
-    path: 'C:\\Users\\Omega\\Media',
-    isDir: true,
-    sizeBytes: null,
-    itemCount: 8,
-    typeLabel: 'Folder',
-    modifiedAt: '2026-06-21T10:15:00Z',
-    createdAt: '2026-05-01T10:15:00Z',
-    attributes: [],
-    isHidden: false,
-    isSystem: false,
-  },
-  {
-    id: 'report',
-    name: 'Report.txt',
-    path: 'C:\\Users\\Omega\\Report.txt',
-    isDir: false,
-    sizeBytes: 2048,
-    itemCount: null,
-    typeLabel: 'TXT file',
-    modifiedAt: '2026-06-22T10:15:00Z',
-    createdAt: '2026-06-10T10:15:00Z',
-    attributes: [],
-    isHidden: false,
-    isSystem: false,
-  },
-]
+const documents: DirectoryEntry = {
+  id: 'docs',
+  name: 'Documents',
+  path: 'C:\\Users\\Omega\\Documents',
+  isDir: true,
+  sizeBytes: null,
+  itemCount: 12,
+  typeLabel: 'Folder',
+  modifiedAt: '2026-06-20T10:15:00Z',
+  createdAt: '2026-06-01T10:15:00Z',
+  attributes: [],
+  isHidden: false,
+  isSystem: false,
+}
+
+const media: DirectoryEntry = {
+  id: 'media',
+  name: 'Media',
+  path: 'C:\\Users\\Omega\\Media',
+  isDir: true,
+  sizeBytes: null,
+  itemCount: 8,
+  typeLabel: 'Folder',
+  modifiedAt: '2026-06-21T10:15:00Z',
+  createdAt: '2026-05-01T10:15:00Z',
+  attributes: [],
+  isHidden: false,
+  isSystem: false,
+}
+
+const report: DirectoryEntry = {
+  id: 'report',
+  name: 'Report.txt',
+  path: 'C:\\Users\\Omega\\Report.txt',
+  isDir: false,
+  sizeBytes: 2048,
+  itemCount: null,
+  typeLabel: 'TXT file',
+  modifiedAt: '2026-06-22T10:15:00Z',
+  createdAt: '2026-06-10T10:15:00Z',
+  attributes: [],
+  isHidden: false,
+  isSystem: false,
+}
+
+const ROOT_PATHS = new Set(['C:\\Users\\Omega', 'D:\\projects', 'C:\\', 'D:\\'])
+
+const ROOT_LISTINGS_BY_SORT_AND_FILTER: Partial<
+  Record<ListDirRequest['sortKey'], Record<string, DirectoryEntry[]>>
+> = {
+  name: { '': [documents, media, report], Media: [media] },
+  modified: { '': [media, documents, report] },
+}
+
+function rootListingFor(payload: ListDirRequest): DirectoryEntry[] {
+  return ROOT_LISTINGS_BY_SORT_AND_FILTER[payload.sortKey]?.[payload.filter] ?? []
+}
 
 function installListDirOverride() {
   ipc.override('list_dir', (payload) => createDirResponse(payload))
@@ -60,42 +73,9 @@ function installListDirOverride() {
 }
 
 function createDirResponse(payload: ListDirRequest): ListDirResponse {
-  const isRootPath =
-    payload.path === 'C:\\Users\\Omega' ||
-    payload.path === 'D:\\projects' ||
-    payload.path === 'C:\\' ||
-    payload.path === 'D:\\'
-
-  const entries = isRootPath ? rootEntries : []
-
-  const filtered = entries.filter((entry) =>
-    payload.filter ? entry.name.toLowerCase().includes(payload.filter.toLowerCase()) : true,
-  )
-
-  const sorted = [...filtered].sort((left, right) => {
-    if (left.isDir !== right.isDir) {
-      return left.isDir ? -1 : 1
-    }
-
-    if (payload.sortKey === 'modified') {
-      const leftValue = left.modifiedAt ?? ''
-      const rightValue = right.modifiedAt ?? ''
-      return payload.sortDirection === 'asc'
-        ? leftValue.localeCompare(rightValue)
-        : rightValue.localeCompare(leftValue)
-    }
-
-    const leftValue = left.name.toLowerCase()
-    const rightValue = right.name.toLowerCase()
-    return payload.sortDirection === 'asc'
-      ? leftValue.localeCompare(rightValue)
-      : rightValue.localeCompare(leftValue)
-  })
-
-  return {
-    path: payload.path,
-    entries: sorted,
-  }
+  const isRootPath = ROOT_PATHS.has(payload.path)
+  const entries = isRootPath ? rootListingFor(payload) : []
+  return { path: payload.path, entries }
 }
 
 function getRowInPane(paneLabel: string, name: string) {
@@ -662,7 +642,7 @@ describe('App', () => {
     // live-app equivalent of the old v1 "streamed remainder arrives after the
     // initial partial listing" case.
     const pageOneFiller = Array.from({ length: 498 }, (_, index) => ({
-      ...rootEntries[1],
+      ...media,
       id: `filler-${index}`,
       name: `Filler-${index}`,
       path: `C:\\Users\\Omega\\Filler-${index}`,
@@ -676,16 +656,13 @@ describe('App', () => {
       pageSize: 500,
       firstPage: {
         pageIndex: 0,
-        entries:
-          payload.path === 'C:\\Users\\Omega'
-            ? [rootEntries[0], rootEntries[1], ...pageOneFiller]
-            : [],
+        entries: payload.path === 'C:\\Users\\Omega' ? [documents, media, ...pageOneFiller] : [],
       },
     }))
     ipc.override('get_directory_session_range', (payload) => ({
       baseline: payload.baseline,
       totalRows: 501,
-      page: { pageIndex: payload.pageIndex, entries: [rootEntries[2]] },
+      page: { pageIndex: payload.pageIndex, entries: [report] },
     }))
     renderApp()
 

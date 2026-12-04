@@ -36,16 +36,11 @@ const rootEntries = [
   makeEntry('Report.txt', false),
 ]
 
+const ROOT_PATHS = new Set(['C:\\Users\\Omega', 'D:\\projects', 'C:\\'])
+
 function listDirResponder(payload: ListDirRequest): ListDirResponse {
-  const isRoot =
-    payload.path === 'C:\\Users\\Omega' ||
-    payload.path === 'D:\\projects' ||
-    payload.path === 'C:\\'
-  const entries = isRoot ? rootEntries : []
-  const filtered = entries.filter((entry) =>
-    payload.filter ? entry.name.toLowerCase().includes(payload.filter.toLowerCase()) : true,
-  )
-  return { path: payload.path, entries: filtered }
+  const entries = ROOT_PATHS.has(payload.path) ? rootEntries : []
+  return { path: payload.path, entries }
 }
 
 function installDefaults() {

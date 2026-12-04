@@ -14,6 +14,8 @@ use axopane_lib::ops::{
 };
 use axopane_lib::volumes::VolumeInfo;
 
+use crate::common::wait::{WAIT_TIMEOUT, wait_until};
+
 fn item(path: &str, name: &str) -> OpItem {
     OpItem {
         source_path: path.to_string(),
@@ -178,7 +180,11 @@ fn process_resolving_conflict(
     let item = operation.lock().expect("operation lock").items[0].clone();
     let deciding_operation = operation.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(10));
+        wait_until(
+            WAIT_TIMEOUT,
+            "the operation to park on its conflict",
+            || deciding_operation.lock().expect("operation lock").status == OpStatus::Conflict,
+        );
         deciding_operation
             .lock()
             .expect("operation lock")
@@ -319,7 +325,6 @@ fn ops_service_helpers_cover_default_emitters_and_volume_mapping() {
     service.set_removed_emitter(Arc::new(|_operation_id| {}));
 
     service.schedule_auto_remove_for("missing-op");
-    std::thread::sleep(Duration::from_millis(10));
     assert!(service.snapshot().is_empty());
 }
 
@@ -876,8 +881,15 @@ fn ops_service_release_and_reschedule_starts_the_next_pending_operation() {
     }));
 
     reschedule_service.release_and_reschedule_for_tests("done-op");
-    std::thread::sleep(Duration::from_millis(40));
-    assert!(!pending_file.exists());
+    wait_until(WAIT_TIMEOUT, "pending-op to delete its file", || {
+        !pending_file.exists()
+    });
+    wait_until(WAIT_TIMEOUT, "done-op to be removed", || {
+        removed
+            .lock()
+            .expect("removed lock")
+            .contains(&"done-op".to_string())
+    });
     assert!(
         removed
             .lock()

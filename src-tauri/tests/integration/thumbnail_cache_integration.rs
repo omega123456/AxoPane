@@ -1,5 +1,3 @@
-use crate::common;
-
 use std::path::Path;
 
 use axopane_lib::thumbnails::cache::{NEGATIVE_TTL_SECONDS, ThumbnailCache, ThumbnailCacheEntry};
@@ -37,7 +35,6 @@ fn fingerprint_includes_path_metadata_and_fixed_size_class() {
     assert_ne!(first, changed);
     assert_ne!(first, resized);
     assert_eq!(first.physical_size, 224);
-    assert_eq!(common::bootstrap_message(), "phase-1-common");
 }
 
 #[test]

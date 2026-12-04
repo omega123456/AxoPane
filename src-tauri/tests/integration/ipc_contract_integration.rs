@@ -1,5 +1,3 @@
-use crate::common;
-
 use std::fs;
 
 use std::sync::Arc;
@@ -16,6 +14,8 @@ use axopane_lib::ipc::types::{
 };
 use axopane_lib::item_counts::ItemCountService;
 use tempfile::tempdir;
+
+use crate::common::trash::isolated_fake_trash;
 
 #[test]
 fn exposes_mock_contract_data() {
@@ -38,7 +38,6 @@ fn exposes_event_channel_names() {
     assert_eq!(events::ITEM_COUNT, "item-count://state");
     assert_eq!(events::WATCH_ERROR, "watch://error");
     assert_eq!(events::THUMBNAIL_STATE, "thumbnail://state");
-    assert_eq!(common::bootstrap_message(), "phase-1-common");
 }
 
 fn as_state<T: Send + Sync + 'static>(value: &T) -> tauri::State<'_, T> {
@@ -47,6 +46,7 @@ fn as_state<T: Send + Sync + 'static>(value: &T) -> tauri::State<'_, T> {
 
 #[test]
 fn create_rename_delete_commands_round_trip() {
+    let _isolated_trash = isolated_fake_trash();
     let fixture = tempdir().expect("temp dir");
     let parent = fixture.path().to_string_lossy().into_owned();
 

@@ -25,6 +25,8 @@ mod tests {
     use tempfile::tempdir;
     use zip::ZipArchive;
 
+    use crate::common::wait::{WAIT_TIMEOUT, wait_until};
+
     fn item(path: &Path, size_bytes: u64) -> OpItem {
         OpItem {
             source_path: path.to_string_lossy().into_owned(),
@@ -338,7 +340,9 @@ mod tests {
                 retention: Duration::from_millis(10),
             },
         );
-        std::thread::sleep(Duration::from_millis(30));
+        wait_until(WAIT_TIMEOUT, "op-3 to be auto-removed", || {
+            !removed_ids.lock().expect("removed ids lock").is_empty()
+        });
 
         let guard = inner.lock().expect("ops lock");
         assert!(!guard.ops.contains_key("op-3"));
@@ -421,7 +425,11 @@ mod tests {
         let cancel_arc = shared_operation.clone();
         let resolver_for_thread = resolver.clone();
         std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(20));
+            wait_until(
+                WAIT_TIMEOUT,
+                "the operation to park on its conflict",
+                || cancel_arc.lock().expect("op lock").status == OpStatus::Conflict,
+            );
             cancel_arc
                 .lock()
                 .expect("op lock")
@@ -656,7 +664,12 @@ mod tests {
         };
 
         release_and_reschedule("op-1", &inner, &runtime);
-        std::thread::sleep(Duration::from_millis(40));
+        wait_until(WAIT_TIMEOUT, "op-2 to run", || {
+            pending_operation.lock().expect("pending lock").status == OpStatus::Completed
+        });
+        wait_until(WAIT_TIMEOUT, "op-1 to be removed", || {
+            !removed.lock().expect("removed lock").is_empty()
+        });
 
         assert!(!pending_file.exists());
         assert_eq!(
@@ -725,13 +738,10 @@ mod tests {
         }
     }
 
-    fn wait_while_pending(operation: &Arc<Mutex<OpState>>, timeout: Duration) {
-        let deadline = std::time::Instant::now() + timeout;
-        while operation.lock().expect("pending lock").status == OpStatus::Pending
-            && std::time::Instant::now() < deadline
-        {
-            std::thread::sleep(Duration::from_millis(5));
-        }
+    fn wait_while_pending(operation: &Arc<Mutex<OpState>>) {
+        wait_until(WAIT_TIMEOUT, "the pending operation to start", || {
+            operation.lock().expect("pending lock").status != OpStatus::Pending
+        });
     }
 
     #[test]
@@ -771,7 +781,11 @@ mod tests {
 
         release_and_reschedule("op-1", &inner, &runtime);
 
-        std::thread::sleep(Duration::from_millis(80));
+        wait_until(
+            WAIT_TIMEOUT,
+            "op-2 to queue for coordinator admission",
+            || coordinator.pending_len() == 1,
+        );
         assert_eq!(
             pending_operation.lock().expect("pending lock").status,
             OpStatus::Pending,
@@ -784,7 +798,7 @@ mod tests {
         );
 
         drop(unrelated_hold_on_beta);
-        wait_while_pending(&pending_operation, Duration::from_millis(500));
+        wait_while_pending(&pending_operation);
         assert_eq!(
             pending_operation.lock().expect("pending lock").status,
             OpStatus::Completed,

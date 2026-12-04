@@ -76,9 +76,18 @@ pub fn encode(manifest: &Manifest<'_>) -> Vec<u8> {
     }
     tree.write_overlay(&mut out);
     names.write_overlay(&mut out);
-    let checksum = fnv1a(&out);
-    put_u64(&mut out, checksum);
+    append_checksum(&mut out);
     out
+}
+
+fn append_checksum(out: &mut Vec<u8>) {
+    let checksum = fnv1a(out);
+    put_u64(out, checksum);
+}
+
+#[cfg(feature = "test-utils")]
+pub fn append_checksum_for_tests(out: &mut Vec<u8>) {
+    append_checksum(out);
 }
 
 pub fn decode(bytes: &[u8], directory: &Path) -> Option<Snapshot> {

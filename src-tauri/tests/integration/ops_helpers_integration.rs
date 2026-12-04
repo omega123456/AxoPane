@@ -1,5 +1,3 @@
-use crate::common;
-
 use std::fs;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -78,8 +76,6 @@ fn path_helpers_cover_name_root_and_component_logic() {
         volume_root_for(std::path::Path::new("/srv/share/file.txt"), &volumes)
     };
     assert!(matched.ends_with("users") || matched == "/srv");
-
-    assert_eq!(common::bootstrap_message(), "phase-1-common");
 }
 
 #[test]

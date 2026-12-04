@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ipc } from '@/tests/ipc-mock'
 import {
   checkForAppUpdate,
   downloadAndInstallAppUpdate,
@@ -7,27 +8,15 @@ import {
   type AppUpdate,
 } from '@/lib/updater'
 
-const relaunch = vi.fn(() => Promise.resolve())
-vi.mock('@tauri-apps/plugin-process', () => ({ relaunch: () => relaunch() }))
+const MAC_USER_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)'
+const WINDOWS_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'
 
-async function withRuntime(userAgent: string, run: () => Promise<void>) {
-  const win = window as unknown as Record<string, unknown>
-  const internals = win.__TAURI_INTERNALS__
-  Object.defineProperty(window, '__TAURI_INTERNALS__', { value: {}, configurable: true })
-  const userAgentSpy = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(userAgent)
-  try {
-    await run()
-  } finally {
-    userAgentSpy.mockRestore()
-    if (internals === undefined) {
-      delete win.__TAURI_INTERNALS__
-    } else {
-      Object.defineProperty(window, '__TAURI_INTERNALS__', {
-        value: internals,
-        configurable: true,
-      })
-    }
-  }
+function useTauriRuntime(userAgent: string) {
+  ipc.installTauriRuntime()
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(userAgent)
+  const restart = vi.fn(() => null)
+  ipc.overridePlugin('plugin:process|restart', restart)
+  return restart
 }
 
 function fakeUpdate(overrides: Partial<AppUpdate> = {}): AppUpdate {
@@ -43,24 +32,25 @@ function fakeUpdate(overrides: Partial<AppUpdate> = {}): AppUpdate {
 
 describe('updater', () => {
   afterEach(() => {
-    relaunch.mockClear()
+    vi.restoreAllMocks()
   })
 
   it('relaunches after installing on a non-Windows Tauri runtime', async () => {
+    const restart = useTauriRuntime(MAC_USER_AGENT)
     const update = fakeUpdate()
-    await withRuntime('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', async () => {
-      expect(await downloadAndInstallAppUpdate(update)).toBe(true)
-    })
+
+    expect(await downloadAndInstallAppUpdate(update)).toBe(true)
+
     expect(update.downloadAndInstall).toHaveBeenCalledOnce()
-    expect(relaunch).toHaveBeenCalledOnce()
+    expect(restart).toHaveBeenCalledOnce()
   })
 
   it('does not relaunch after installing on a Windows Tauri runtime', async () => {
-    const update = fakeUpdate()
-    await withRuntime('Mozilla/5.0 (Windows NT 10.0; Win64; x64)', async () => {
-      expect(await downloadAndInstallAppUpdate(update)).toBe(true)
-    })
-    expect(relaunch).not.toHaveBeenCalled()
+    const restart = useTauriRuntime(WINDOWS_USER_AGENT)
+
+    expect(await downloadAndInstallAppUpdate(fakeUpdate())).toBe(true)
+
+    expect(restart).not.toHaveBeenCalled()
   })
 
   it('summarizes an update handle', () => {
@@ -73,9 +63,7 @@ describe('updater', () => {
   })
 
   it('does not use the native updater outside a Tauri Windows runtime', async () => {
-    // jsdom has no `__TAURI_INTERNALS__`, so the native updater is unavailable.
     expect(await checkForAppUpdate()).toBeNull()
-    // With nothing to install, the apply flow reports false instead of throwing.
     expect(await downloadAndInstallAppUpdate()).toBe(false)
   })
 
@@ -87,5 +75,12 @@ describe('updater', () => {
 
   it('falls back to the build version outside a Tauri runtime', async () => {
     expect(await getAppVersion()).toBe('0.1.0')
+  })
+
+  it('reads the app version from the Tauri runtime', async () => {
+    useTauriRuntime(MAC_USER_AGENT)
+    ipc.overridePlugin('plugin:app|version', '5.6.1')
+
+    expect(await getAppVersion()).toBe('5.6.1')
   })
 })

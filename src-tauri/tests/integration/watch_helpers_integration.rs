@@ -1,15 +1,11 @@
-use crate::common;
-
 use std::collections::HashMap;
 use std::fs;
 use std::sync::{Arc, Mutex};
-use std::thread;
-use std::time::{Duration, Instant};
 
 use axopane_lib::fs::{DirectoryEntry, SortDirection, SortKey};
 use axopane_lib::watch::{
     DirPatch, PatchLabel, TabWatchArm, WatchEmitters, WatchService, WatchTarget, diff_entries,
-    pane_scope, snapshot_for_target,
+    pane_scope, snapshot_for_target, tab_snapshot_for_tests,
 };
 use tempfile::tempdir;
 
@@ -74,7 +70,6 @@ fn helper_scope_and_diff_functions_describe_changes() {
             .iter()
             .any(|path: &String| path.ends_with("before.txt"))
     );
-    assert_eq!(common::bootstrap_message(), "phase-1-common");
 }
 
 #[test]
@@ -119,6 +114,14 @@ fn snapshot_helper_respects_filter_and_hidden_flags() {
     );
 }
 
+fn recording_emitters(patches: &Arc<Mutex<Vec<DirPatch>>>) -> WatchEmitters {
+    let recorded = Arc::clone(patches);
+    WatchEmitters {
+        patch: Arc::new(move |patch| recorded.lock().expect("patches lock").push(patch)),
+        error: Arc::new(|_, _| {}),
+    }
+}
+
 #[test]
 fn clearing_watches_stops_future_patch_delivery() {
     let fixture = tempdir().expect("temp dir");
@@ -126,7 +129,6 @@ fn clearing_watches_stops_future_patch_delivery() {
     let patches = Arc::new(Mutex::new(Vec::<DirPatch>::new()));
     let service = WatchService::default();
 
-    let patches_for_callback = patches.clone();
     service
         .set_tab_watch(
             TabWatchArm {
@@ -142,17 +144,10 @@ fn clearing_watches_stops_future_patch_delivery() {
                 listing_seed_entries: None,
                 entries: None,
             },
-            WatchEmitters {
-                patch: Arc::new(move |patch| {
-                    patches_for_callback
-                        .lock()
-                        .expect("patches lock")
-                        .push(patch);
-                }),
-                error: Arc::new(|_, _| {}),
-            },
+            recording_emitters(&patches),
         )
         .expect("set watch");
+    assert!(tab_snapshot_for_tests(&service, "left-1").is_some());
 
     service
         .set_tab_watch(
@@ -164,11 +159,16 @@ fn clearing_watches_stops_future_patch_delivery() {
         )
         .expect("clear watches");
     fs::write(root.join("after-clear.txt"), b"x").expect("after clear");
-    thread::sleep(Duration::from_millis(250));
+    assert_eq!(tab_snapshot_for_tests(&service, "left-1"), None);
 
-    let deadline = Instant::now() + Duration::from_millis(100);
-    while Instant::now() < deadline {
-        assert!(patches.lock().expect("patches lock").is_empty());
-        thread::sleep(Duration::from_millis(10));
-    }
+    let reconciled_patches = Arc::new(Mutex::new(Vec::<DirPatch>::new()));
+    service.reconcile(recording_emitters(&reconciled_patches));
+
+    assert!(
+        reconciled_patches
+            .lock()
+            .expect("reconciled lock")
+            .is_empty()
+    );
+    assert!(patches.lock().expect("patches lock").is_empty());
 }

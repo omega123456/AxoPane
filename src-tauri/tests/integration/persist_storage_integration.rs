@@ -1,7 +1,5 @@
-use crate::common;
-
 use std::fs;
-use std::thread;
+use std::path::Path;
 use std::time::Duration;
 
 use axopane_lib::persist::{
@@ -9,7 +7,24 @@ use axopane_lib::persist::{
     SessionPane, SessionTab, load_json_or_default, write_json_atomic,
     write_json_atomic_with_failure,
 };
+use serde::de::DeserializeOwned;
 use tempfile::tempdir;
+
+use crate::common::wait::{WAIT_TIMEOUT, wait_until};
+
+fn wait_for_saved<T>(path: &Path, expected: &T)
+where
+    T: Default + DeserializeOwned + PartialEq,
+{
+    wait_until(
+        WAIT_TIMEOUT,
+        "the debounced flush to save the value",
+        || {
+            let saved = load_json_or_default::<T>(path).ok();
+            saved.as_ref() == Some(expected)
+        },
+    );
+}
 
 fn customised_layout() -> LayoutConfig {
     LayoutConfig {
@@ -90,7 +105,8 @@ fn config_and_session_round_trip_through_atomic_storage() {
     config_store.replace(customised_config());
     session_store.replace(customised_session());
 
-    thread::sleep(Duration::from_millis(30));
+    wait_for_saved(&config_path, &customised_config());
+    wait_for_saved(&session_path, &customised_session());
 
     let loaded_config: Config = load_json_or_default(&config_path).expect("load config");
     let loaded_session: Session = load_json_or_default(&session_path).expect("load session");
@@ -147,7 +163,7 @@ fn session_with_per_pane_tabs_round_trips_through_storage() {
     };
 
     session_store.replace(session.clone());
-    thread::sleep(Duration::from_millis(30));
+    wait_for_saved(&session_path, &session);
 
     let loaded: Session = load_json_or_default(&session_path).expect("load session");
     assert_eq!(loaded, session);
@@ -245,7 +261,6 @@ fn failed_write_leaves_previous_file_content_intact() {
             ..Config::default()
         }
     );
-    assert_eq!(common::bootstrap_message(), "phase-1-common");
 }
 
 #[test]
@@ -330,12 +345,13 @@ fn debounced_writes_keep_only_the_latest_generation() {
         show_hidden_files: false,
         ..Config::default()
     });
-    store.replace(Config {
+    let latest = Config {
         theme: "dark".to_string(),
         show_hidden_files: true,
         ..Config::default()
-    });
-    thread::sleep(Duration::from_millis(80));
+    };
+    store.replace(latest.clone());
+    wait_for_saved(&path, &latest);
 
     let loaded: Config = load_json_or_default(&path).expect("load config");
     assert_eq!(loaded.theme, "dark");

@@ -1,5 +1,3 @@
-use crate::common;
-
 use std::fs;
 use std::path::Path;
 
@@ -44,6 +42,4 @@ fn icon_pool_is_available_and_reusable() {
     receiver
         .recv_timeout(std::time::Duration::from_secs(1))
         .expect("icon pool executed the spawned job");
-
-    assert_eq!(common::bootstrap_message(), "phase-1-common");
 }

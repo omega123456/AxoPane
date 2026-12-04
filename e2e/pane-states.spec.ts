@@ -5,8 +5,7 @@ import {
   pressAndDragInWholePixelSteps,
   rightClickPane,
 } from './helpers'
-import { screenshotScenarios } from '../src/tests/playwright-fixtures/e2e'
-import { longTypeLabel } from '../src/tests/playwright-fixtures/file-types'
+import { playwrightFixtures, screenshotScenarios } from '../src/tests/playwright-fixtures'
 
 const SUBMENU_VIEWPORT_MARGIN_PX = 8
 const LOADING_INDICATOR_DELAY_MS = 1_001
@@ -34,7 +33,7 @@ test('long column value stays inside its column', async ({ page }) => {
           overflowX: getComputedStyle(match).overflowX,
         }
       : null
-  }, longTypeLabel)
+  }, playwrightFixtures.fileTypes.longTypeLabel)
   expect(cell).not.toBeNull()
   // The value is wider than its fixed-width cell, so the cell — not the inline
   // span inside it — has to be the clipping box.

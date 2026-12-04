@@ -15,13 +15,15 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier};
 use std::time::Duration;
 
-use crossbeam_channel::{bounded, unbounded};
+use crossbeam_channel::bounded;
 
 use axopane_lib::resource_coordinator::queue::{MAX_CPU_SLOTS, MAX_LATENCY_SLOTS, MAX_QUEUED_JOBS};
 use axopane_lib::resource_coordinator::{
-    JobClass, JobSpec, ResourceCoordinator, SubmitError, max_throughput_slots,
+    JobClass, JobHandle, JobSpec, ResourceCoordinator, SubmitError, max_throughput_slots,
     throughput_slots_for_parallelism_for_tests,
 };
+
+use crate::common::wait::{WAIT_TIMEOUT, wait_until};
 
 /// Generous bound for "this must resolve quickly" assertions. Never used as
 /// a required wait — only as an upper bound so a genuinely stuck test fails
@@ -141,105 +143,84 @@ fn await_exposes_its_submission_id_for_a_coalesced_job_spec() {
 // exceeds 4 latency / adaptive throughput / 2 CPU.
 // ---------------------------------------------------------------------
 
-/// Submits `count` jobs of `class` (via `spec_for`), one per distinct
-/// resource key from a pool far larger than any global cap, and proves the
-/// coordinator only ever lets `cap` of them hold a grant *at the same
-/// instant*: each worker thread signals "I am holding a grant" on a
-/// rendezvous channel, and a watcher thread asserts the live count read
-/// from that channel never exceeds `cap` while draining exactly `count`
-/// signals. This proves true overlap (not just "eventually all succeeded
-/// sequentially") without any fixed sleep: workers only release after the
-/// watcher has recorded their signal, via a second acknowledgement channel.
 struct ClassLoad {
-    resource_pool_size: usize,
     count: usize,
     cap: usize,
 }
 
-fn assert_class_never_exceeds_cap_under_load(
+#[derive(Clone, Default)]
+struct LiveGrants {
+    live: Arc<AtomicUsize>,
+    max_live: Arc<AtomicUsize>,
+}
+
+impl LiveGrants {
+    fn hold_until_every_slot_is_busy(&self, handle: JobHandle, cap: usize) {
+        let now = self.live.fetch_add(1, Ordering::SeqCst) + 1;
+        self.max_live.fetch_max(now, Ordering::SeqCst);
+        wait_until(WAIT_TIMEOUT, "every capped slot to be held at once", || {
+            self.max_live.load(Ordering::SeqCst) >= cap
+        });
+        self.live.fetch_sub(1, Ordering::SeqCst);
+        drop(handle);
+    }
+}
+
+fn assert_class_saturates_but_never_exceeds_cap(
     coordinator: &Arc<ResourceCoordinator>,
     load: ClassLoad,
     spec_for: impl Fn(String) -> JobSpec + Send + Sync + 'static,
 ) {
-    let ClassLoad {
-        resource_pool_size,
-        count,
-        cap,
-    } = load;
+    let ClassLoad { count, cap } = load;
     let spec_for = Arc::new(spec_for);
-    let live = Arc::new(AtomicUsize::new(0));
-    let max_live = Arc::new(AtomicUsize::new(0));
-    let (ack_sender, ack_receiver) = unbounded::<()>();
+    let grants = LiveGrants::default();
 
     let mut workers = Vec::new();
     for index in 0..count {
         let coordinator = Arc::clone(coordinator);
         let spec_for = Arc::clone(&spec_for);
-        let live = Arc::clone(&live);
-        let max_live = Arc::clone(&max_live);
-        let ack_sender = ack_sender.clone();
-        let ack_receiver = ack_receiver.clone();
-        let resource = format!("pool-{}", index % resource_pool_size);
+        let grants = grants.clone();
+        let distinct_resource = format!("pool-{index}");
 
         workers.push(std::thread::spawn(move || {
             let handle = coordinator
-                .submit(spec_for(resource))
+                .submit(spec_for(distinct_resource))
                 .expect("job admitted");
-            let now = live.fetch_add(1, Ordering::SeqCst) + 1;
-            max_live.fetch_max(now, Ordering::SeqCst);
-            let _ = ack_sender.send(());
-            // Hold the grant open only long enough for every other worker
-            // to reach this same point too, so the peak recorded above
-            // genuinely reflects worst-case overlap rather than a lucky
-            // interleaving; a bounded rendezvous receive (not a sleep)
-            // gates the release.
-            let _ = ack_receiver.try_iter().count();
-            live.fetch_sub(1, Ordering::SeqCst);
-            drop(handle);
+            grants.hold_until_every_slot_is_busy(handle, cap);
         }));
     }
-    drop(ack_sender);
 
     for worker in workers {
         worker.join().expect("worker thread does not panic or hang");
     }
 
-    assert!(
-        max_live.load(Ordering::SeqCst) <= cap,
-        "observed concurrency {} exceeded the global cap {}",
-        max_live.load(Ordering::SeqCst),
-        cap
-    );
+    assert_eq!(grants.max_live.load(Ordering::SeqCst), cap);
 }
 
 #[test]
 fn global_caps_are_never_exceeded_across_many_resources() {
     let coordinator = Arc::new(ResourceCoordinator::new());
-    let resource_pool_size = 12; // far more distinct resources than any cap
     let throughput_slots = max_throughput_slots();
 
-    assert_class_never_exceeds_cap_under_load(
+    assert_class_saturates_but_never_exceeds_cap(
         &coordinator,
         ClassLoad {
-            resource_pool_size,
             count: MAX_LATENCY_SLOTS * 3,
             cap: MAX_LATENCY_SLOTS,
         },
         |resource| latency([resource]),
     );
-    assert_class_never_exceeds_cap_under_load(
+    assert_class_saturates_but_never_exceeds_cap(
         &coordinator,
         ClassLoad {
-            resource_pool_size,
             count: throughput_slots * 3,
             cap: throughput_slots,
         },
         |resource| throughput([resource]),
     );
-    assert_class_never_exceeds_cap_under_load(
+    assert_class_saturates_but_never_exceeds_cap(
         &coordinator,
         ClassLoad {
-            resource_pool_size,
             count: MAX_CPU_SLOTS * 3,
             cap: MAX_CPU_SLOTS,
         },
@@ -542,10 +523,9 @@ fn dropping_one_coalesced_handle_does_not_release_the_shared_reservation() {
     drop(handle_b);
 
     let await_c = coordinator.submit_cancellable(throughput(["vol-coalesce-refcount"]));
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(200);
-    while coordinator.pending_len() == 0 && std::time::Instant::now() < deadline {
-        std::thread::yield_now();
-    }
+    wait_until(PROMPT, "the third submission to queue", || {
+        coordinator.pending_len() > 0
+    });
     assert_eq!(
         coordinator.pending_len(),
         1,
@@ -842,10 +822,9 @@ fn pending_len_reflects_the_queued_backlog_and_drains_as_jobs_are_granted() {
     // the backlog becoming visible are not the same instant. Poll up to
     // `PROMPT` (condition-based, not a fixed sleep) for the dispatcher to
     // have drained all five `Submit` messages into the waiting queue.
-    let deadline = std::time::Instant::now() + PROMPT;
-    while coordinator.pending_len() != 5 && std::time::Instant::now() < deadline {
-        std::thread::yield_now();
-    }
+    wait_until(PROMPT, "all five submissions to queue", || {
+        coordinator.pending_len() == 5
+    });
     assert_eq!(
         coordinator.pending_len(),
         5,

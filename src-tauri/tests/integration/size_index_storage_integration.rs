@@ -7,7 +7,7 @@ use axopane_lib::size::index::segment::SegmentPaths;
 use axopane_lib::size::{FolderSizeIndexStorage, IndexState};
 
 use crate::ipc_state_manager_integration::as_state;
-use crate::size_index_service_integration::{Harness, wait_until};
+use crate::size_index_service_integration::{Harness, WAIT_TIMEOUT, wait_until};
 
 const INDEXED_FOLDERS: u64 = 6;
 const INDEXED_FILES: u64 = 5;
@@ -54,7 +54,7 @@ fn add_file_without_an_event(index: &Harness) {
 /// Names merged by the rebuild are only seen after it published `Indexing`,
 /// so `UpToDate` afterwards means the rebuild finished.
 fn wait_for_rebuild_to_find_the_unreported_file(index: &Harness) {
-    wait_until("rebuild finished", || {
+    wait_until(WAIT_TIMEOUT, "rebuild finished", || {
         let found = storage(index).file_count == Some(INDEXED_FILES + 1);
         found && index.state() == IndexState::UpToDate
     });
@@ -80,7 +80,7 @@ fn storage_counts_no_files_until_the_first_scan_delivers_names() {
     let mut index = Harness::new();
     index.blocker.block(&index.path("a"));
     index.start();
-    wait_until("the scan reaches a", || index.opened("a"));
+    wait_until(WAIT_TIMEOUT, "the scan reaches a", || index.opened("a"));
 
     let reported = storage(&index);
 
@@ -100,7 +100,9 @@ fn storage_without_a_running_stream_reports_the_folder_but_no_counts() {
     let mut index = Harness::new();
     index.platform.fail_stream();
     index.start();
-    wait_until("unavailable", || index.state() == IndexState::Unavailable);
+    wait_until(WAIT_TIMEOUT, "unavailable", || {
+        index.state() == IndexState::Unavailable
+    });
 
     let reported = storage(&index);
 
@@ -138,7 +140,9 @@ fn rebuild_without_a_running_stream_changes_nothing() {
     let mut index = Harness::new();
     index.platform.fail_stream();
     index.start();
-    wait_until("unavailable", || index.state() == IndexState::Unavailable);
+    wait_until(WAIT_TIMEOUT, "unavailable", || {
+        index.state() == IndexState::Unavailable
+    });
 
     rebuild(&index);
 

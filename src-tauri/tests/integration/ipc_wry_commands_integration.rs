@@ -1,5 +1,3 @@
-use crate::common;
-
 use std::fs;
 use std::sync::Arc;
 use std::time::Duration;
@@ -54,7 +52,6 @@ fn concrete_apphandle_commands_cover_volume_and_watch_wrappers() {
 
     let volumes = commands::list_volumes().expect("list volumes");
     assert!(!volumes.is_empty());
-    assert_eq!(common::bootstrap_message(), "phase-1-common");
 
     let watch_target = WatchTarget {
         tab_id: "left-1".to_string(),

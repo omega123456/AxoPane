@@ -1,11 +1,8 @@
-use crate::common;
-
 use std::collections::HashMap;
 use std::fs;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use axopane_lib::resource_coordinator::{
     JobClass, JobSpec, ResourceCoordinator, max_throughput_slots,
@@ -13,8 +10,7 @@ use axopane_lib::resource_coordinator::{
 use axopane_lib::size::everything::EverythingAvailability;
 use axopane_lib::size::everything::{
     EVERYTHING_BATCH_CHUNK_SIZE, EverythingHandle, build_exact_folder_or_queries,
-    escape_exact_folder_query_path, join_everything_result_path, map_everything_result_sizes,
-    normalize_result_path,
+    escape_exact_folder_query_path, map_everything_result_sizes, normalize_result_path,
 };
 use axopane_lib::size::manual::{ManualSizeError, calculate};
 use axopane_lib::size::{
@@ -23,6 +19,12 @@ use axopane_lib::size::{
 };
 use axopane_lib::volumes::VolumeInfo;
 use tempfile::tempdir;
+
+use crate::common::wait::{WAIT_TIMEOUT, wait_until};
+
+fn manual_only_service(timeout: Duration) -> SizeService {
+    SizeService::with_everything_handle(timeout, None)
+}
 
 #[test]
 fn manual_size_defaults_match_the_adaptive_pool_and_timeout() {
@@ -201,23 +203,6 @@ fn everything_non_windows_stub_reports_unsupported_and_supports_in_memory_querie
     );
 }
 
-#[cfg(windows)]
-#[test]
-fn everything_ffi_loads_or_skips_cleanly() {
-    let Ok(handle) = EverythingHandle::load() else {
-        return;
-    };
-
-    if handle.availability() != EverythingAvailability::Available {
-        return;
-    }
-
-    let fixture = tempdir().expect("temp dir");
-    fs::create_dir(fixture.path().join("folder")).expect("folder");
-    let result = handle.query_folder_size(&fixture.path().join("folder"));
-    assert!(result.is_ok());
-}
-
 #[test]
 fn everything_query_helpers_escape_and_chunk_exact_folder_queries() {
     assert_eq!(
@@ -243,53 +228,58 @@ fn everything_query_helpers_escape_and_chunk_exact_folder_queries() {
     const { assert!(EVERYTHING_BATCH_CHUNK_SIZE >= 1) };
 }
 
+#[cfg(windows)]
 #[test]
-fn everything_result_mapping_normalizes_joined_paths() {
-    if cfg!(windows) {
-        let requested = vec![
-            r"C:\Program Files".to_string(),
-            r"C:\Root\Alpha".to_string(),
-            r"C:\Root\Beta".to_string(),
-            r"\\?\UNC\nas\share\Gamma".to_string(),
-        ];
-        let results = vec![
-            (r"C:".to_string(), "Program Files".to_string(), Some(30)),
-            (r"c:\root".to_string(), "ALPHA".to_string(), Some(10)),
-            (r"C:\ROOT".to_string(), "Beta".to_string(), None),
-            (r"\\nas\share".to_string(), "gamma".to_string(), Some(25)),
-        ];
+fn everything_result_mapping_normalizes_joined_windows_paths() {
+    use axopane_lib::size::everything::join_everything_result_path;
 
-        let mapped = map_everything_result_sizes(&requested, &results);
-        assert_eq!(mapped.get(r"C:\Program Files"), Some(&Some(30)));
-        assert_eq!(mapped.get(r"C:\Root\Alpha"), Some(&Some(10)));
-        assert_eq!(mapped.get(r"C:\Root\Beta"), Some(&None));
-        assert_eq!(mapped.get(r"\\?\UNC\nas\share\Gamma"), Some(&Some(25)));
-        assert_eq!(
-            join_everything_result_path(r"C:", "Program Files"),
-            r"C:\Program Files"
-        );
-        assert_eq!(
-            normalize_result_path(r"\\?\UNC\nas\share\Gamma\"),
-            r"\\nas\share\gamma"
-        );
-        assert_eq!(normalize_result_path(r"C:\Root\Alpha\"), r"c:\root\alpha");
-    } else {
-        let requested = vec!["/tmp/alpha".to_string(), "/tmp/beta".to_string()];
-        let results = vec![
-            ("/tmp".to_string(), "alpha".to_string(), Some(10)),
-            ("/tmp".to_string(), "beta".to_string(), None),
-        ];
+    let requested = vec![
+        r"C:\Program Files".to_string(),
+        r"C:\Root\Alpha".to_string(),
+        r"C:\Root\Beta".to_string(),
+        r"\\?\UNC\nas\share\Gamma".to_string(),
+    ];
+    let results = vec![
+        (r"C:".to_string(), "Program Files".to_string(), Some(30)),
+        (r"c:\root".to_string(), "ALPHA".to_string(), Some(10)),
+        (r"C:\ROOT".to_string(), "Beta".to_string(), None),
+        (r"\\nas\share".to_string(), "gamma".to_string(), Some(25)),
+    ];
 
-        let mapped = map_everything_result_sizes(&requested, &results);
-        assert_eq!(mapped.get("/tmp/alpha"), Some(&Some(10)));
-        assert_eq!(mapped.get("/tmp/beta"), Some(&None));
-        assert_eq!(normalize_result_path("/tmp/alpha/"), "/tmp/alpha");
-    }
+    let mapped = map_everything_result_sizes(&requested, &results);
+    assert_eq!(mapped.get(r"C:\Program Files"), Some(&Some(30)));
+    assert_eq!(mapped.get(r"C:\Root\Alpha"), Some(&Some(10)));
+    assert_eq!(mapped.get(r"C:\Root\Beta"), Some(&None));
+    assert_eq!(mapped.get(r"\\?\UNC\nas\share\Gamma"), Some(&Some(25)));
+    assert_eq!(
+        join_everything_result_path(r"C:", "Program Files"),
+        r"C:\Program Files"
+    );
+    assert_eq!(
+        normalize_result_path(r"\\?\UNC\nas\share\Gamma\"),
+        r"\\nas\share\gamma"
+    );
+    assert_eq!(normalize_result_path(r"C:\Root\Alpha\"), r"c:\root\alpha");
+}
+
+#[cfg(not(windows))]
+#[test]
+fn everything_result_mapping_normalizes_joined_posix_paths() {
+    let requested = vec!["/tmp/alpha".to_string(), "/tmp/beta".to_string()];
+    let results = vec![
+        ("/tmp".to_string(), "alpha".to_string(), Some(10)),
+        ("/tmp".to_string(), "beta".to_string(), None),
+    ];
+
+    let mapped = map_everything_result_sizes(&requested, &results);
+    assert_eq!(mapped.get("/tmp/alpha"), Some(&Some(10)));
+    assert_eq!(mapped.get("/tmp/beta"), Some(&None));
+    assert_eq!(normalize_result_path("/tmp/alpha/"), "/tmp/alpha");
 }
 
 #[test]
 fn capability_selection_prefers_network_na_and_manual_fallback() {
-    let service = SizeService::new(Duration::from_secs(1));
+    let service = manual_only_service(Duration::from_secs(1));
     let network = VolumeInfo {
         mount_root: String::from("/network"),
         label: String::from("Network"),
@@ -319,13 +309,7 @@ fn capability_selection_prefers_network_na_and_manual_fallback() {
 
     let local_mount = local.mount_root.clone();
     let backend = service.choose_backend_for_path(std::path::Path::new(&local_mount), &[local]);
-    if cfg!(windows) && service.folder_size_index_status().is_available {
-        assert_eq!(backend, SizeBackend::Everything);
-    } else {
-        assert_eq!(backend, SizeBackend::Manual);
-    }
-
-    assert_eq!(common::bootstrap_message(), "phase-1-common");
+    assert_eq!(backend, SizeBackend::Manual);
 }
 
 #[test]
@@ -336,7 +320,7 @@ fn size_service_request_paths_emits_manual_success_lifecycle() {
     fs::create_dir(root.join("nested")).expect("nested");
     fs::write(root.join("nested").join("beta.bin"), vec![1_u8; 5]).expect("beta");
 
-    let service = SizeService::new(Duration::from_secs(1));
+    let service = manual_only_service(Duration::from_secs(1));
     let updates = Arc::new(Mutex::new(Vec::<SizeUpdate>::new()));
     let updates_for_emitter = updates.clone();
 
@@ -378,7 +362,7 @@ fn size_service_cancel_removes_a_requested_manual_job() {
         fs::write(root.join(format!("file-{index}.bin")), vec![1_u8; 4096]).expect("seed file");
     }
 
-    let service = SizeService::new(Duration::from_secs(5));
+    let service = manual_only_service(Duration::from_secs(5));
     let target = root.to_string_lossy().into_owned();
     let updates = Arc::new(Mutex::new(Vec::<SizeUpdate>::new()));
     let updates_for_emitter = updates.clone();
@@ -421,7 +405,7 @@ fn size_service_cancel_many_removes_only_requested_in_flight_jobs() {
         })
         .collect::<Vec<_>>();
 
-    let service = SizeService::new(Duration::from_secs(5));
+    let service = manual_only_service(Duration::from_secs(5));
     let updates = Arc::new(Mutex::new(Vec::<SizeUpdate>::new()));
     let updates_for_emitter = updates.clone();
 
@@ -475,7 +459,7 @@ fn queued_manual_jobs_are_skipped_once_cancelled() {
         paths.push(dir.to_string_lossy().into_owned());
     }
 
-    let service = SizeService::new(Duration::from_secs(5));
+    let service = manual_only_service(Duration::from_secs(5));
     let updates = Arc::new(Mutex::new(Vec::<SizeUpdate>::new()));
     let updates_for_emitter = updates.clone();
 
@@ -497,10 +481,9 @@ fn queued_manual_jobs_are_skipped_once_cancelled() {
     service.cancel_many(&paths);
 
     // The registry drains quickly precisely because skipped jobs do no I/O.
-    let deadline = Instant::now() + Duration::from_secs(1);
-    while Instant::now() < deadline && service.cancel_many(&paths) > 0 {
-        thread::sleep(Duration::from_millis(10));
-    }
+    wait_until(WAIT_TIMEOUT, "the cancelled registry to drain", || {
+        service.cancel_many(&paths) == 0
+    });
     assert_eq!(service.cancel_many(&paths), 0);
 
     let ready = updates
@@ -522,7 +505,7 @@ fn completed_size_jobs_are_removed_from_the_registry() {
     let root = fixture.path();
     fs::write(root.join("alpha.bin"), vec![1_u8; 7]).expect("alpha");
 
-    let service = SizeService::new(Duration::from_secs(1));
+    let service = manual_only_service(Duration::from_secs(1));
     let target = root.to_string_lossy().into_owned();
     let updates = Arc::new(Mutex::new(Vec::<SizeUpdate>::new()));
     let updates_for_emitter = updates.clone();
@@ -564,10 +547,9 @@ fn everything_terminal_count(batches: &Arc<Mutex<Vec<Vec<SizeUpdate>>>>) -> usiz
 }
 
 fn wait_for_everything_terminals(batches: &Arc<Mutex<Vec<Vec<SizeUpdate>>>>, expected: usize) {
-    let deadline = Instant::now() + Duration::from_secs(1);
-    while Instant::now() < deadline && everything_terminal_count(batches) < expected {
-        thread::sleep(Duration::from_millis(10));
-    }
+    wait_until(WAIT_TIMEOUT, "the Everything terminal updates", || {
+        everything_terminal_count(batches) >= expected
+    });
 }
 
 fn has_full_batch(
@@ -703,7 +685,7 @@ fn everything_backed_requests_emit_errors_when_the_batch_query_fails() {
 fn size_service_reports_missing_manual_path_as_error() {
     let fixture = tempdir().expect("temp dir");
     let missing = fixture.path().join("missing");
-    let service = SizeService::new(Duration::from_millis(100));
+    let service = manual_only_service(Duration::from_millis(100));
     let updates = Arc::new(Mutex::new(Vec::<SizeUpdate>::new()));
     let updates_for_emitter = updates.clone();
 
@@ -741,7 +723,7 @@ fn request_path_with_explicit_volumes_emits_terminal_events() {
     let root = fixture.path();
     fs::write(root.join("alpha.bin"), vec![1_u8; 4]).expect("alpha");
 
-    let service = SizeService::new(Duration::from_secs(1));
+    let service = manual_only_service(Duration::from_secs(1));
     let updates = Arc::new(Mutex::new(Vec::<SizeUpdate>::new()));
     let updates_for_emitter = updates.clone();
     let local_root = if cfg!(windows) {
@@ -785,24 +767,24 @@ fn request_path_with_explicit_volumes_emits_terminal_events() {
     });
 }
 
-#[cfg(windows)]
 #[test]
 fn size_service_reports_fixture_network_paths_as_not_applicable() {
-    let service = SizeService::new(Duration::from_secs(1));
+    let service = manual_only_service(Duration::from_secs(1));
     let updates = Arc::new(Mutex::new(Vec::<SizeUpdate>::new()));
     let updates_for_emitter = updates.clone();
+    let (network_volume, network_path) = fixture_network_volume();
 
-    service.request_paths(
-        SizeRequest {
-            paths: vec!["Z:\\".to_string()],
-            mode: RequestMode::Manual,
+    service.request_paths_with_mode(
+        SizeRequestWithVolumes {
+            request: SizeRequest::manual(vec![network_path]),
+            volumes: vec![network_volume],
         },
-        move |update| {
+        Arc::new(move |update| {
             updates_for_emitter
                 .lock()
                 .expect("updates lock")
                 .extend(update);
-        },
+        }),
     );
 
     let recorded = updates.lock().expect("updates lock").clone();
@@ -847,7 +829,7 @@ fn size_service_mixed_backend_requests_emit_network_and_manual_terminal_events()
     let local_root = fixture.path();
     fs::write(local_root.join("alpha.bin"), vec![1_u8; 4]).expect("alpha");
 
-    let service = SizeService::new(Duration::from_secs(1));
+    let service = manual_only_service(Duration::from_secs(1));
     let updates = Arc::new(Mutex::new(Vec::<SizeUpdate>::new()));
     let updates_for_emitter = updates.clone();
     let (network_volume, network_path) = fixture_network_volume();
@@ -893,17 +875,9 @@ fn wait_for_updates(
     updates: &Arc<Mutex<Vec<SizeUpdate>>>,
     predicate: impl Fn(&[SizeUpdate]) -> bool,
 ) {
-    let deadline = Instant::now() + Duration::from_secs(1);
-    while Instant::now() < deadline {
-        let recorded = updates.lock().expect("updates lock").clone();
-        if predicate(&recorded) {
-            return;
-        }
-        drop(recorded);
-        thread::sleep(Duration::from_millis(10));
-    }
-
-    panic!("timed out waiting for size updates");
+    wait_until(WAIT_TIMEOUT, "size updates", || {
+        predicate(&updates.lock().expect("updates lock"))
+    });
 }
 
 /// `SizeService::with_resource_coordinator` (and the injectable
@@ -957,10 +931,9 @@ fn size_service_manual_jobs_are_admitted_through_the_injected_coordinator() {
         },
     );
 
-    // Give the worker pool a bounded window to try (and fail) admission;
-    // it must not have produced a terminal Ready/Error/Na state yet because
-    // every throughput slot on the shared coordinator is still occupied.
-    thread::sleep(Duration::from_millis(150));
+    wait_until(WAIT_TIMEOUT, "the size job to queue for admission", || {
+        coordinator.pending_len() == 1
+    });
     assert!(
         updates
             .lock()
@@ -1002,7 +975,7 @@ fn overlapping_requests_for_the_same_in_flight_path_coalesce_to_one_completion()
     }
     let target = root.to_string_lossy().into_owned();
 
-    let service = SizeService::new(Duration::from_secs(5));
+    let service = manual_only_service(Duration::from_secs(5));
     let updates = Arc::new(Mutex::new(Vec::<SizeUpdate>::new()));
     let updates_for_emitter = updates.clone();
 
@@ -1167,7 +1140,7 @@ fn dropping_the_service_joins_the_worker_pool_deterministically() {
         paths.push(dir.to_string_lossy().into_owned());
     }
 
-    let service = SizeService::new(Duration::from_secs(5));
+    let service = manual_only_service(Duration::from_secs(5));
     let updates = Arc::new(Mutex::new(Vec::<SizeUpdate>::new()));
     let updates_for_emitter = updates.clone();
     service.request_paths(
@@ -1183,16 +1156,11 @@ fn dropping_the_service_joins_the_worker_pool_deterministically() {
         },
     );
 
-    // Drop immediately, with most of the backlog still queued behind the
-    // bounded pool. This must return without hanging: the scheduler's
-    // shutdown wakes every worker parked in `next()`, and `Drop` joins them
-    // all before returning.
-    let started = Instant::now();
     drop(service);
-    assert!(
-        started.elapsed() < Duration::from_secs(1),
-        "dropping SizeService must join its worker pool promptly, took {:?}",
-        started.elapsed()
+    assert_eq!(
+        Arc::strong_count(&updates),
+        1,
+        "joined workers release every queued job's emitter"
     );
 }
 

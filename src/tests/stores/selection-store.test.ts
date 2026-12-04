@@ -1,5 +1,14 @@
-import { describe, expect, it } from 'vitest'
-import { EMPTY_SELECTION, singleEntrySelection, useSelectionStore } from '@/stores/selection-store'
+import { beforeEach, describe, expect, it } from 'vitest'
+import {
+  EMPTY_SELECTION,
+  clearSelectionForPane,
+  singleEntrySelection,
+  useSelectionStore,
+} from '@/stores/selection-store'
+
+beforeEach(() => {
+  useSelectionStore.getState().reset()
+})
 
 describe('selection-store', () => {
   it('describes an empty selection with no anchor or focus', () => {
@@ -22,5 +31,14 @@ describe('selection-store', () => {
 
     useSelectionStore.getState().clearSelectionForPane('right')
     expect(useSelectionStore.getState().selections.right).toEqual(EMPTY_SELECTION)
+  })
+
+  it('clears a pane selection through the exported helper', () => {
+    useSelectionStore
+      .getState()
+      .setSelection('left', { selectedIds: ['a', 'b'], anchorId: 'a', focusedId: 'b' })
+    expect(useSelectionStore.getState().selections.left.selectedIds).toEqual(['a', 'b'])
+    clearSelectionForPane('left')
+    expect(useSelectionStore.getState().selections.left.selectedIds).toEqual([])
   })
 })

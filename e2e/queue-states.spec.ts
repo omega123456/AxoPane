@@ -1,7 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { gotoScenario } from './helpers'
-import { screenshotScenarios } from '../src/tests/playwright-fixtures/e2e'
-import { deletingQueueFinalProgressEvent } from '../src/tests/playwright-fixtures/queue'
+import { playwrightFixtures, screenshotScenarios } from '../src/tests/playwright-fixtures'
 
 const PENDING_JOB_COUNT = 5
 const PENDING_JOBS_VISIBLE_WITHOUT_SCROLLING = 3
@@ -39,12 +38,12 @@ test('expanded delete job counts items without a throughput chart', async ({ pag
   await page.getByRole('button', { name: 'Expand job queue' }).click()
   await expect(page.getByRole('progressbar', { name: 'Deleting 84 items' })).toHaveAttribute(
     'aria-valuenow',
-    String(Math.round(deletingQueueFinalProgressEvent.progressPercent)),
+    String(Math.round(playwrightFixtures.queue.deletingQueueFinalProgressEvent.progressPercent)),
   )
   await expect(page.locator('[data-testid="throughput-chart"]')).toHaveCount(0)
   await expect(
     page.getByText(
-      `${deletingQueueFinalProgressEvent.completedItems} of ${deletingQueueFinalProgressEvent.totalItems} items deleted ·`,
+      `${playwrightFixtures.queue.deletingQueueFinalProgressEvent.completedItems} of ${playwrightFixtures.queue.deletingQueueFinalProgressEvent.totalItems} items deleted ·`,
       { exact: false },
     ),
   ).toBeVisible()

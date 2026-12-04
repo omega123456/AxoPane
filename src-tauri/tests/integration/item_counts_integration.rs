@@ -305,13 +305,6 @@ fn seed_count_fixture(root: &std::path::Path) {
     fs::write(root.join("note.txt"), b"note").expect("file");
 }
 
-fn case_fallback_message() -> &'static str {
-    if cfg!(any(target_os = "windows", target_os = "macos")) {
-        return "the latest coalesced plan carries the earlier visible path forward";
-    }
-    "POSIX paths remain distinct"
-}
-
 #[test]
 fn automatic_plans_are_case_fallback_safe() {
     let fixture = tempdir().expect("temp dir");
@@ -332,7 +325,10 @@ fn automatic_plans_are_case_fallback_safe() {
         paths: vec![root.join("dir-a").to_string_lossy().into_owned()],
     });
     let both_planned = !first.is_empty() && !second.is_empty();
-    assert!(both_planned, "{}", case_fallback_message());
+    assert!(
+        both_planned,
+        "both case variants of the root must plan their visible path"
+    );
 }
 
 #[test]
@@ -384,21 +380,30 @@ fn automatic_context_keeps_pane_and_tab_ids_exact() {
     let service = ItemCountService::default();
     let path = child.to_string_lossy().into_owned();
 
+    let lowercase_context = context(&fixture.path().to_string_lossy());
+    let uppercase_context = ItemCountRequestContext {
+        pane_id: "Left".to_string(),
+        tab_id: "LEFT-1".to_string(),
+        ..context(&fixture.path().to_string_lossy())
+    };
     let first = service.plan_automatic_request(&VisibleItemCountsRequest {
-        context: context(&fixture.path().to_string_lossy()),
+        context: lowercase_context.clone(),
         paths: vec![path.clone()],
     });
     let second = service.plan_automatic_request(&VisibleItemCountsRequest {
-        context: ItemCountRequestContext {
-            pane_id: "Left".to_string(),
-            tab_id: "LEFT-1".to_string(),
-            ..context(&fixture.path().to_string_lossy())
-        },
+        context: uppercase_context.clone(),
         paths: vec![path],
     });
 
-    assert!(!first.is_empty());
-    assert!(!second.is_empty());
+    let mut first_contexts = Vec::new();
+    service.process_automatic_request(first, |event| first_contexts.push(event.context));
+    let mut second_contexts = Vec::new();
+    service.process_automatic_request(second, |event| second_contexts.push(event.context));
+    first_contexts.dedup();
+    second_contexts.dedup();
+
+    assert_eq!(first_contexts, vec![lowercase_context]);
+    assert_eq!(second_contexts, vec![uppercase_context]);
 }
 
 #[test]

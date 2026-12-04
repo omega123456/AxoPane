@@ -21,7 +21,7 @@ use tempfile::tempdir;
 
 use crate::ipc_state_manager_integration::as_state;
 use crate::size_index_service_integration::{
-    Harness, fresh_total, live_search, ready, terminal, wait_until,
+    Harness, WAIT_TIMEOUT, fresh_total, live_search, ready, terminal, wait_until,
 };
 
 const MAC_ALWAYS_SKIPPED: [&str; 3] = ["/System/Volumes", "/Volumes", "/dev"];
@@ -279,7 +279,7 @@ fn removing_an_exclusion_rewalks_it_to_exact_totals() {
         .expect("index attached");
     assert!(remaining.is_empty());
 
-    wait_until("a re-walked", || index.opened("a/b"));
+    wait_until(WAIT_TIMEOUT, "a re-walked", || index.opened("a/b"));
     index.wait_state(IndexState::UpToDate);
     assert_eq!(ready(&index, "a"), 110);
     assert!(search_paths(&index, "b.bin").contains(&index.key("a/b/b.bin")));
@@ -292,7 +292,7 @@ fn records_from_a_walk_in_flight_cannot_recreate_an_excluded_subtree() {
     let mut index = Harness::new();
     index.blocker.block(&index.path("a/b"));
     index.start();
-    wait_until("walk reaches a/b", || index.opened("a/b"));
+    wait_until(WAIT_TIMEOUT, "walk reaches a/b", || index.opened("a/b"));
 
     add(&index, &["a"]);
     index.blocker.release(&index.path("a/b"));
@@ -310,7 +310,7 @@ fn an_exclusion_cancels_a_boost_running_inside_it_and_answers_unknown() {
     index.wait_state(IndexState::UpToDate);
     index.blocker.block(&index.path("a/b"));
     let boost = index.request(&["a"], RequestMode::Refresh);
-    wait_until("boost running", || index.opened("a/b"));
+    wait_until(WAIT_TIMEOUT, "boost running", || index.opened("a/b"));
 
     add(&index, &["a"]);
     index.blocker.release(&index.path("a/b"));
@@ -364,7 +364,7 @@ fn exclusions_survive_a_restart_and_are_reconciled_without_a_full_rescan() {
     index.opened.lock().unwrap().clear();
     index.start();
     finish_history_replay(&index);
-    wait_until("a re-walked", || index.opened("a/b"));
+    wait_until(WAIT_TIMEOUT, "a re-walked", || index.opened("a/b"));
     index.wait_state(IndexState::UpToDate);
     assert!(!index.opened(""), "no full rescan");
     assert_eq!(ready(&index, "a"), 110);

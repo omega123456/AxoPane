@@ -1,5 +1,5 @@
 import { act, waitFor } from '@testing-library/react'
-import { vi } from 'vitest'
+import { beforeEach, vi } from 'vitest'
 import { ipc } from '../ipc-mock'
 import { useConfigStore } from '@/stores/config-store'
 import { initializeTheme, useThemeStore } from '@/stores/theme-store'
@@ -58,5 +58,28 @@ describe('theme-store native title bar', () => {
     act(() => useThemeStore.getState().setThemePreference('light'))
     act(() => media.switchTo(true))
     expect(useThemeStore.getState().theme).toBe('light')
+  })
+})
+
+describe('theme-store', () => {
+  beforeEach(() => {
+    useConfigStore.getState().reset()
+    document.documentElement.classList.remove('dark')
+  })
+
+  it('applies, toggles, and initializes the theme', () => {
+    useThemeStore.getState().setTheme('dark')
+    expect(document.documentElement).toHaveClass('dark')
+
+    useThemeStore.getState().toggleTheme()
+    expect(useThemeStore.getState().theme).toBe('light')
+    expect(document.documentElement).not.toHaveClass('dark')
+
+    useThemeStore.getState().toggleTheme()
+    expect(useThemeStore.getState().theme).toBe('dark')
+
+    useConfigStore.setState({ theme: 'light' })
+    initializeTheme()
+    expect(document.documentElement).not.toHaveClass('dark')
   })
 })

@@ -9,6 +9,8 @@ use axopane_lib::directory_session::{
 };
 use axopane_lib::watch::patch::SessionPatch;
 
+use crate::common::wait::{WAIT_TIMEOUT, wait_until};
+
 fn view_params() -> ViewParams {
     ViewParams {
         sort_key: SortKey::Name,
@@ -121,34 +123,40 @@ fn mutation_during_snapshot_creation_is_present_in_the_established_baseline() {
 
 #[test]
 fn capture_reconciliation_never_drops_a_racing_mutation_via_direct_unit_check() {
-    // Exercises `directory_session`'s reconciliation path directly (not just
-    // through begin_navigation) using the real watch-capture primitive so the
-    // "either folded into the baseline, or a resnapshot happens" contract is
-    // proven independent of timing luck in the end-to-end test above.
     let dir = tempdir().expect("temp dir");
     write_files(dir.path(), 2);
+    let stale_entries =
+        enumerate_snapshot_for_tests(dir.path(), &view_params()).expect("enumerate stale snapshot");
 
     let capture = axopane_lib::watch::capture_handle_for_tests(dir.path()).expect("begin capture");
     fs::write(dir.path().join("new-during-capture.txt"), b"x").expect("write file");
-    // Give the OS watcher a brief, bounded moment to deliver the event before
-    // we drain — this is not a fixed-delay wait for correctness (the
-    // assertion below tolerates either outcome the contract allows), it only
-    // avoids flaking on slow CI filesystem-event delivery.
-    std::thread::sleep(std::time::Duration::from_millis(50));
-    let mutated = axopane_lib::watch::drain_captured_mutations_for_tests(capture);
+    wait_until(WAIT_TIMEOUT, "the capture to observe the new file", || {
+        axopane_lib::watch::pending_capture_events_for_tests(&capture) > 0
+    });
+    let drained = axopane_lib::watch::drain_captured_mutations_for_tests(capture);
+    assert_ne!(drained, Some(std::collections::HashSet::new()));
 
-    // Whatever the capture reported (a resolved mutation set, or `None`
-    // meaning "resnapshot required"), a fresh enumeration afterward must
-    // reflect the new file either way.
-    let _ = mutated;
-    let entries =
-        axopane_lib::directory_session::enumerate_snapshot_for_tests(dir.path(), &view_params())
-            .expect("enumerate snapshot");
+    let view = view_params();
+    let target = EnumerationTarget {
+        path: dir.path(),
+        view: &view,
+    };
+    let Reconciled {
+        snapshot: resolved,
+        watch_revision,
+    } = axopane_lib::directory_session::resolve_reconciliation_for_tests(
+        target,
+        stale_entries,
+        drained,
+    )
+    .expect("reconciliation resolves");
+
     assert!(
-        entries
+        resolved
             .iter()
             .any(|entry| entry.name == "new-during-capture.txt")
     );
+    assert_eq!(watch_revision.0, 1);
 }
 
 #[test]

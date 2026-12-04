@@ -7,7 +7,7 @@ import type {
 
 /**
  * Fixture payloads for the Phase 5 directory state screenshots. Specs select
- * one of these via `window.__PLAYWRIGHT_IPC_OVERRIDES__` so the screenshot
+ * one of these via `window.__PLAYWRIGHT_IPC_SCENARIO__` so the screenshot
  * router stays free of inline domain data.
  */
 export const emptyListDir: ListDirResponse = {

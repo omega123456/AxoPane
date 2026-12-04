@@ -208,6 +208,8 @@ describe('ipc client + command wrappers (Tauri IPC bridge)', () => {
   })
 
   it('logs and rethrows when a command fails', async () => {
+    const frontendLog = vi.fn(() => undefined)
+    ipc.override('log_frontend', frontendLog)
     ipc.override('list_dir', () => {
       throw new Error('boom')
     })
@@ -222,6 +224,11 @@ describe('ipc client + command wrappers (Tauri IPC bridge)', () => {
         includeItemCounts: true,
       }),
     ).rejects.toThrow('boom')
+    await waitFor(() =>
+      expect(frontendLog).toHaveBeenCalledWith(
+        expect.objectContaining({ level: 'error', message: 'ipc ✗ list_dir' }),
+      ),
+    )
   })
 
   it('subscribes through the global bridge and cleans up listeners', async () => {

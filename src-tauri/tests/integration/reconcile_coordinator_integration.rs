@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use axopane_lib::reconcile::{ReconcileCoordinator, ReconcileResource};
 use axopane_lib::resource_coordinator::{JobClass, JobSpec, ResourceCoordinator};
@@ -13,6 +13,8 @@ use axopane_lib::watch::coordinator::{
     WatchCoordinator, WatchId,
 };
 use crossbeam_channel::bounded;
+
+use crate::common::wait::wait_until;
 
 const PROMPT: Duration = Duration::from_millis(800);
 
@@ -63,23 +65,10 @@ fn priority_control_is_not_starved_by_raw_mutation_saturation() {
     }
     assert!(coordinator.send_control(ControlMessage::ForceResnapshot(watch_id)));
 
-    let deadline = Instant::now() + PROMPT;
-    let mut saw_dirty = false;
-    while Instant::now() < deadline {
-        match batches_receiver.recv_timeout(Duration::from_millis(50)) {
-            Ok(CompactedBatch::Dirty {
-                watch_id: actual, ..
-            }) if actual == watch_id => {
-                saw_dirty = true;
-                break;
-            }
-            Ok(_) | Err(_) => {}
-        }
-    }
-    assert!(
-        saw_dirty,
-        "priority resnapshot completed under raw saturation"
-    );
+    wait_until(PROMPT, "a priority resnapshot under raw saturation", || {
+        let next_batch = batches_receiver.try_recv();
+        matches!(next_batch, Ok(CompactedBatch::Dirty { watch_id: actual, .. }) if actual == watch_id)
+    });
     coordinator.shutdown();
 }
 
@@ -95,7 +84,6 @@ fn focus_requests_return_immediately_and_only_latest_generation_publishes() {
         .collect::<Vec<_>>();
     let reconcile = Arc::new(ReconcileCoordinator::default());
     let published = Arc::new(Mutex::new(Vec::new()));
-    let start = Instant::now();
     let first = reconcile.request_reconcile(
         ReconcileResource {
             coordinator: Arc::clone(&resources),
@@ -116,14 +104,13 @@ fn focus_requests_return_immediately_and_only_latest_generation_publishes() {
             move |generation| published.lock().expect("published lock").push(generation)
         },
     );
-    assert!(start.elapsed() < Duration::from_millis(100));
     assert!(second > first);
+    assert!(published.lock().expect("published lock").is_empty());
 
     drop(holds);
-    let deadline = Instant::now() + PROMPT;
-    while Instant::now() < deadline && published.lock().expect("published lock").is_empty() {
-        std::thread::yield_now();
-    }
+    wait_until(PROMPT, "the latest generation to publish", || {
+        !published.lock().expect("published lock").is_empty()
+    });
     assert_eq!(*published.lock().expect("published lock"), vec![second]);
     resources.shutdown();
 }

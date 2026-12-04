@@ -1,7 +1,8 @@
+import { clearMocks, mockIPC } from '@tauri-apps/api/mocks'
 import { afterEach, vi } from 'vitest'
 import type { IpcCommandMap, IpcEventMap, ListDirResponse } from '@/lib/types/ipc'
 import { SESSION_PAGE_SIZE } from '@/lib/types/ipc'
-import { fixtures } from './fixtures'
+import { fixtures, pluginFixtures, type PluginCommandMap } from './fixtures'
 
 type OverrideMap = Partial<{
   [CommandName in keyof IpcCommandMap]:
@@ -11,8 +12,20 @@ type OverrideMap = Partial<{
 
 type EventListeners = Record<string, Set<(payload: unknown) => void> | undefined>
 
+type PluginResponder<CommandName extends keyof PluginCommandMap> =
+  | PluginCommandMap[CommandName]['response']
+  | ((
+      request: PluginCommandMap[CommandName]['request'],
+    ) => PluginCommandMap[CommandName]['response'])
+
+type PluginOverrideMap = Partial<{
+  [CommandName in keyof PluginCommandMap]: PluginResponder<CommandName>
+}>
+
 const overrides: OverrideMap = {}
+const pluginOverrides: PluginOverrideMap = {}
 const listeners: EventListeners = {}
+const TAURI_RUNTIME_GLOBALS = ['__TAURI_INTERNALS__', '__TAURI_EVENT_PLUGIN_INTERNALS__']
 
 function cloneValue<T>(value: T): T {
   return structuredClone(value)
@@ -183,7 +196,48 @@ function getResponse<CommandName extends keyof IpcCommandMap>(
   return cloneValue(fixture)
 }
 
+function isPluginCommand(command: string): command is keyof PluginCommandMap {
+  return Object.hasOwn(pluginFixtures, command)
+}
+
+function resolvePluginCommand<CommandName extends keyof PluginCommandMap>(
+  command: CommandName,
+  request: PluginCommandMap[CommandName]['request'],
+): PluginCommandMap[CommandName]['response'] {
+  const override: PluginResponder<CommandName> | undefined = pluginOverrides[command]
+  if (typeof override === 'function') {
+    return override(request)
+  }
+  if (override !== undefined) {
+    return cloneValue(override)
+  }
+  return cloneValue(pluginFixtures[command])
+}
+
+function respondToPluginCommand(command: string, request: unknown) {
+  if (!isPluginCommand(command)) {
+    throw new Error(`[vitest] Unmocked Tauri IPC command: ${command}`)
+  }
+  return resolvePluginCommand(command, request as PluginCommandMap[typeof command]['request'])
+}
+
+function removeTauriRuntime() {
+  clearMocks()
+  for (const globalName of TAURI_RUNTIME_GLOBALS) {
+    Reflect.deleteProperty(window, globalName)
+  }
+}
+
 export const ipc = {
+  installTauriRuntime() {
+    mockIPC(respondToPluginCommand)
+  },
+  overridePlugin<CommandName extends keyof PluginCommandMap>(
+    command: CommandName,
+    response: PluginResponder<CommandName>,
+  ) {
+    Object.assign(pluginOverrides, { [command]: response })
+  },
   install() {
     vi.stubGlobal('__TAURI_IPC__', {
       invoke: (command: keyof IpcCommandMap, payload?: unknown) =>
@@ -235,6 +289,12 @@ export const ipc = {
     for (const key of Object.keys(overrides) as (keyof OverrideMap)[]) {
       delete overrides[key]
     }
+
+    for (const key of Object.keys(pluginOverrides) as (keyof PluginOverrideMap)[]) {
+      delete pluginOverrides[key]
+    }
+
+    removeTauriRuntime()
 
     for (const eventName of Object.keys(listeners) as (keyof EventListeners)[]) {
       listeners[eventName]?.clear()

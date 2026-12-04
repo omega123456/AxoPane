@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use axopane_lib::ipc::types::ThumbnailPriority;
 use axopane_lib::resource_coordinator::ResourceCoordinator;
@@ -13,6 +13,8 @@ use axopane_lib::thumbnails::scheduler::{
     ScopeRequest, ThumbnailScheduler, ThumbnailSubscriber,
 };
 use axopane_lib::thumbnails::types::{ThumbnailCandidate, ThumbnailFingerprint, ThumbnailState};
+
+use crate::common::wait::{WAIT_TIMEOUT, wait_until};
 
 fn candidate(name: &str) -> ThumbnailCandidate {
     ThumbnailCandidate::new(
@@ -86,11 +88,9 @@ fn shares_work_and_preserves_live_subscriber_context() {
     );
     scheduler.submit(subscriber("a", 1), candidate("shared.png"));
     scheduler.submit(subscriber("b", 1), candidate("shared.png"));
-    let deadline = Instant::now() + Duration::from_secs(1);
-    while results.lock().expect("results").is_empty() {
-        assert!(Instant::now() < deadline, "completion timed out");
-        std::thread::yield_now();
-    }
+    wait_until(WAIT_TIMEOUT, "the shared thumbnail to complete", || {
+        !results.lock().expect("results").is_empty()
+    });
     assert_eq!(results.lock().expect("results")[0].len(), 2);
 }
 

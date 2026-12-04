@@ -1,5 +1,3 @@
-use crate::common;
-
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -94,8 +92,6 @@ fn folder_request(request_id: &str, path: &str) -> LoadNativeMenuRequest {
 
 #[test]
 fn warming_a_fresh_type_inserts_and_repeat_is_a_no_op() {
-    assert_eq!(common::bootstrap_message(), "phase-1-common");
-
     let provider = Arc::new(RecordingProvider::default());
     let service = NativeMenuService::new(provider.clone());
     let handle = service.warm_handle();

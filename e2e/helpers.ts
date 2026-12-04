@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page } from '@playwright/test'
-import type { PlaywrightScenario } from '../src/tests/playwright-fixtures/e2e'
+import type { PlaywrightScenario } from '../src/tests/playwright-fixtures'
 
 async function injectScenario(page: Page, scenario: PlaywrightScenario) {
   await page.addInitScript((value) => {

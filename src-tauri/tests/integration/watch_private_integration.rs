@@ -668,11 +668,15 @@ mod tests {
 
     #[test]
     fn raw_mutations_for_event_covers_access_remove_unresolved_and_changed_kinds() {
+        let fixture = tempdir().expect("temp dir");
+        let watched_root = fixture.path().join("watched");
+        std::fs::create_dir(&watched_root).expect("watched dir");
+        let elsewhere_root = fixture.path().join("elsewhere");
         let watched = WatchedTab {
             watch_id: WatchId(7),
             target: WatchTarget {
                 tab_id: "left-1".to_string(),
-                path: "/watched".to_string(),
+                path: watched_root.to_string_lossy().into_owned(),
                 sort_key: SortKey::Name,
                 sort_direction: SortDirection::Asc,
                 filter: String::new(),
@@ -687,7 +691,7 @@ mod tests {
         assert!(raw_mutations_for_event(&access, &watched).is_empty());
 
         // A remove event for a direct child becomes a `Removed` mutation.
-        let removed_child = PathBuf::from("/watched/gone.txt");
+        let removed_child = watched_root.join("gone.txt");
         let remove_event =
             Event::new(EventKind::Remove(RemoveKind::File)).add_path(removed_child.clone());
         let removed = raw_mutations_for_event(&remove_event, &watched);
@@ -699,8 +703,8 @@ mod tests {
         // child identity: exactly one `Unresolved` mutation with an empty
         // child path, regardless of how many paths the event carried.
         let unresolved_event = Event::new(EventKind::Any)
-            .add_path(PathBuf::from("/watched/a.txt"))
-            .add_path(PathBuf::from("/watched/b.txt"));
+            .add_path(watched_root.join("a.txt"))
+            .add_path(watched_root.join("b.txt"));
         let unresolved = raw_mutations_for_event(&unresolved_event, &watched);
         assert_eq!(unresolved.len(), 1);
         assert_eq!(unresolved[0].kind, MutationKind::Unresolved);
@@ -708,15 +712,15 @@ mod tests {
 
         // A rename-both event that resolves both paths but is not a
         // direct child of the watched target contributes nothing.
-        let outside_child = PathBuf::from("/elsewhere/child.txt");
+        let outside_child = elsewhere_root.join("child.txt");
         let outside_rename = Event::new(EventKind::Modify(ModifyKind::Name(RenameMode::Both)))
             .add_path(outside_child.clone())
-            .add_path(PathBuf::from("/elsewhere/child2.txt"));
+            .add_path(elsewhere_root.join("child2.txt"));
         assert!(raw_mutations_for_event(&outside_rename, &watched).is_empty());
 
         // A direct-child data-change event resolves to one `Changed`
         // mutation carrying the child path.
-        let changed_child = PathBuf::from("/watched/changed.txt");
+        let changed_child = watched_root.join("changed.txt");
         let changed_event = Event::new(EventKind::Modify(ModifyKind::Data(DataChange::Content)))
             .add_path(changed_child.clone());
         let changed = raw_mutations_for_event(&changed_event, &watched);
@@ -727,11 +731,14 @@ mod tests {
 
     #[test]
     fn raw_mutations_for_event_flags_need_rescan_events_as_unresolved() {
+        let fixture = tempdir().expect("temp dir");
+        let watched_root = fixture.path().join("watched");
+        std::fs::create_dir(&watched_root).expect("watched dir");
         let watched = WatchedTab {
             watch_id: WatchId(9),
             target: WatchTarget {
                 tab_id: "left-1".to_string(),
-                path: "/watched".to_string(),
+                path: watched_root.to_string_lossy().into_owned(),
                 sort_key: SortKey::Name,
                 sort_direction: SortDirection::Asc,
                 filter: String::new(),
@@ -741,7 +748,7 @@ mod tests {
             snapshot: HashMap::new(),
         };
         let mut rescan_event = Event::new(EventKind::Modify(ModifyKind::Data(DataChange::Content)))
-            .add_path(PathBuf::from("/watched/x.txt"));
+            .add_path(watched_root.join("x.txt"));
         rescan_event = rescan_event.set_flag(Flag::Rescan);
 
         let mutations = raw_mutations_for_event(&rescan_event, &watched);

@@ -5,6 +5,7 @@ import { ipc } from '@/tests/ipc-mock'
 import { ActionDialog } from '@/components/dialogs/ActionDialog'
 import { ContextMenu } from '@/components/menus/ContextMenu'
 import { FilePane } from '@/components/pane/FilePane'
+import { VISIBLE_RANGE_REQUEST_DEBOUNCE_MS } from '@/components/pane/use-visible-range-requests'
 import { CommandBar } from '@/components/shell/CommandBar'
 import { executeCommand } from '@/lib/commands'
 import { resolveCommandForEvent } from '@/lib/keymap'
@@ -92,6 +93,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   setPlatform(originalPlatform)
 })
 
@@ -1658,15 +1660,15 @@ describe('FilePane visible-row icon requests', () => {
     await waitFor(() => {
       expect(requestIcons).toHaveBeenCalledTimes(1)
     })
+    vi.useFakeTimers()
 
     act(() => {
       usePanesStore
         .getState()
         .applyIconStates([{ path: 'C:\\root\\readme.txt', iconDataUrl: null }])
     })
+    await act(() => vi.advanceTimersByTimeAsync(VISIBLE_RANGE_REQUEST_DEBOUNCE_MS))
 
-    // Give the debounced effect plenty of room to re-fire if the bug regresses.
-    await new Promise((resolve) => setTimeout(resolve, 300))
     expect(requestIcons).toHaveBeenCalledTimes(1)
   })
 })
@@ -1736,10 +1738,11 @@ describe('FilePane visible-row native-menu warming', () => {
     ])
 
     warm.mockClear()
+    vi.useFakeTimers()
 
-    // Re-revealing already-warmed types (a no-op rerender) fires nothing further.
     view.rerender(<FilePane paneId="left" />)
-    await new Promise((resolve) => setTimeout(resolve, 300))
+    await act(() => vi.advanceTimersByTimeAsync(VISIBLE_RANGE_REQUEST_DEBOUNCE_MS))
+
     expect(warm).not.toHaveBeenCalled()
   })
 })

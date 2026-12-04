@@ -1,5 +1,3 @@
-use crate::common;
-
 use axopane_lib::ipc::commands;
 use axopane_lib::ipc::types::{
     InvokeNativeMenuRequest, LoadNativeMenuRequest, NativeMenuIconKind, NativeMenuTargetKind,
@@ -14,7 +12,6 @@ fn as_state<'a, T: Send + Sync + 'static>(value: &'a T) -> tauri::State<'a, T> {
 #[test]
 fn command_contracts_return_safe_test_utils_behavior() {
     let service = NativeMenuService::default();
-    assert_eq!(common::bootstrap_message(), "phase-1-common");
 
     let response = commands::load_native_menu(
         LoadNativeMenuRequest {

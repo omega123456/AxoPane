@@ -71,6 +71,7 @@ beforeEach(() => {
   usePanesStore.getState().reset()
   useSelectionStore.getState().reset()
   useTabsStore.getState().reset()
+  useConfigStore.getState().reset()
   useConfigStore.setState({ autoFolderSize: true })
   ipc.override('list_dir', responder)
   ipc.override('list_tree_children', treeResponder)
@@ -1701,7 +1702,6 @@ describe('panes-store navigation', () => {
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
 
     expect(request).not.toHaveBeenCalled()
-    useConfigStore.getState().hydrate({ ...useConfigStore.getState(), autoFolderSize: true })
   })
 
   it('suppresses duplicate eager requests while pending and after terminal size states', async () => {
@@ -2784,7 +2784,7 @@ describe('panes-store active items sort', () => {
     expect(pane.itemsSortStatus).toBe('complete')
   })
 
-  it('rejects stale active items results after navigation, filter settle, or tab switch', async () => {
+  it('rejects stale active items results after navigation', async () => {
     let resolveSort:
       | ((value: {
           kind: 'ready'

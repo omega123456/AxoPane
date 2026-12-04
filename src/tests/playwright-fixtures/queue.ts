@@ -9,7 +9,7 @@ function bytesFor(percent: number) {
 
 /**
  * Phase 6 queue screenshot fixtures. Specs select one via
- * `window.__PLAYWRIGHT_IPC_OVERRIDES__` so the screenshot router stays free of
+ * `window.__PLAYWRIGHT_IPC_SCENARIO__` so the screenshot router stays free of
  * inline domain data.
  */
 

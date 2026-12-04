@@ -19,7 +19,9 @@ use axopane_lib::size::{
 use tempfile::tempdir;
 
 use crate::ipc_state_manager_integration::as_state;
-use crate::size_index_service_integration::{Harness, fresh_total, ready, wait_until};
+use crate::size_index_service_integration::{
+    Harness, WAIT_TIMEOUT, fresh_total, ready, wait_until,
+};
 
 const FIRST_EVENT_ID: u64 = 100;
 const REPLAYED_EVENT_ID: u64 = 300;
@@ -78,7 +80,7 @@ fn finish_history_replay(index: &Harness) {
 fn restart_with_scope(index: &Harness, scope: IndexScope) {
     let starts_before = index.platform.stream_starts().len();
     index.service().set_index_scope(scope);
-    wait_until("stream restart", || {
+    wait_until(WAIT_TIMEOUT, "stream restart", || {
         index.platform.stream_starts().len() > starts_before
     });
 }
@@ -189,7 +191,7 @@ fn turning_the_file_index_on_rescans_and_saves_the_file_names() {
     forget_opened_folders(&index);
 
     restart_with_scope(&index, IndexScope::FoldersAndFiles);
-    wait_until("file names indexed", || {
+    wait_until(WAIT_TIMEOUT, "file names indexed", || {
         status(&index).file_names_available && index.state() == IndexState::UpToDate
     });
 
@@ -198,7 +200,7 @@ fn turning_the_file_index_on_rescans_and_saves_the_file_names() {
         indexed_file_names(&index, "a"),
         Some(vec!["a.bin".to_string()])
     );
-    wait_until("the names are saved", || {
+    wait_until(WAIT_TIMEOUT, "the names are saved", || {
         saved_file_names_flag(&index) == Some(true)
     });
 }
@@ -208,7 +210,7 @@ fn turning_the_file_index_off_removes_saved_names_and_keeps_the_sizes() {
     let mut index = Harness::new();
     index.start();
     index.wait_state(IndexState::UpToDate);
-    wait_until("the names are saved", || {
+    wait_until(WAIT_TIMEOUT, "the names are saved", || {
         saved_file_names_flag(&index) == Some(true)
     });
     forget_opened_folders(&index);
@@ -221,7 +223,7 @@ fn turning_the_file_index_off_removes_saved_names_and_keeps_the_sizes() {
     assert!(!status(&index).file_names_available);
     assert!(!index.opened(""), "sizes resume from the snapshot");
     assert_eq!(ready(&index, "a"), BYTES_IN_A);
-    wait_until("the saved names are purged", || {
+    wait_until(WAIT_TIMEOUT, "the saved names are purged", || {
         saved_names_are_purged(&index)
     });
 }

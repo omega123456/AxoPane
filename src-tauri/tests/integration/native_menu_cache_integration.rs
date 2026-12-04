@@ -1,5 +1,3 @@
-use crate::common;
-
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -125,7 +123,6 @@ impl NativeMenuProvider for RecordingProvider {
 
 #[test]
 fn second_load_of_same_file_type_hits_cache_and_rebinds_paths() {
-    assert_eq!(common::bootstrap_message(), "phase-1-common");
     let provider = Arc::new(RecordingProvider::default());
     let service = NativeMenuService::new(provider.clone());
 

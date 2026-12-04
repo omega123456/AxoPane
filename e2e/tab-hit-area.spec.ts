@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { gotoScenario } from './helpers'
-import { screenshotScenarios } from '../src/tests/playwright-fixtures/e2e'
+import { screenshotScenarios } from '../src/tests/playwright-fixtures'
 
 test('switches tabs from anywhere on the tab, not just its label', async ({ page }) => {
   await gotoScenario(page, screenshotScenarios.tabs.light)

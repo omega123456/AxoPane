@@ -89,6 +89,11 @@ pub fn capture_handle_for_tests(path: &Path) -> Result<CaptureHandle, String> {
 }
 
 #[cfg(feature = "test-utils")]
+pub fn pending_capture_events_for_tests(handle: &CaptureHandle) -> usize {
+    handle.receiver.len()
+}
+
+#[cfg(feature = "test-utils")]
 pub fn drain_captured_mutations_for_tests(handle: CaptureHandle) -> Option<HashSet<PathBuf>> {
     drain_captured_mutations(handle)
 }

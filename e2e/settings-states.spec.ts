@@ -1,7 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { gotoScenario, openSettingsSection } from './helpers'
-import { screenshotScenarios } from '../src/tests/playwright-fixtures/e2e'
-import { macIndexStatuses, noFolderSizeBackend } from '../src/tests/playwright-fixtures/states'
+import { playwrightFixtures, screenshotScenarios } from '../src/tests/playwright-fixtures'
 import { folderSizeStatusLabel } from '../src/lib/folder-size-status'
 
 const browsing = screenshotScenarios.browsing.light
@@ -10,7 +9,10 @@ test('layout hides the auto folder size toggle without a backend', async ({ page
   await gotoScenario(page, {
     ...browsing,
     platform: 'macos',
-    commands: { ...browsing.commands, folder_size_index_status: noFolderSizeBackend },
+    commands: {
+      ...browsing.commands,
+      folder_size_index_status: playwrightFixtures.states.noFolderSizeBackend,
+    },
   })
   await openSettingsSection(page, 'layout')
   await expect(page.getByText('Default pane mode')).toBeVisible()
@@ -19,7 +21,7 @@ test('layout hides the auto folder size toggle without a backend', async ({ page
   ).toHaveCount(0)
 })
 
-for (const [name, status] of Object.entries(macIndexStatuses)) {
+for (const [name, status] of Object.entries(playwrightFixtures.states.macIndexStatuses)) {
   test(`index progress on macOS reports ${name}`, async ({ page }) => {
     await gotoScenario(page, {
       ...browsing,

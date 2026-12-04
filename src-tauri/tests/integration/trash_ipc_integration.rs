@@ -2,19 +2,13 @@ use std::fs;
 
 use axopane_lib::ipc::commands;
 use axopane_lib::ipc::types::{DeleteFromTrashRequest, RestoreTrashRequest, TrashEntriesRequest};
-use axopane_lib::trash::set_fake_trash_dir_for_tests;
 use tempfile::tempdir;
 
-// nextest runs each test in its own process, so this override never reaches another test.
-fn use_isolated_fake_trash_dir() -> tempfile::TempDir {
-    let override_dir = tempdir().expect("override trash dir");
-    set_fake_trash_dir_for_tests(override_dir.path());
-    override_dir
-}
+use crate::common::trash::{FakeTrashOverride, isolated_fake_trash};
 
 #[test]
 fn list_restore_and_empty_round_trip_through_the_command_layer() {
-    let _override_dir = use_isolated_fake_trash_dir();
+    let _isolated_trash = isolated_fake_trash();
 
     let source = tempdir().expect("source dir");
     let file = source.path().join("round-trip.txt");
@@ -68,7 +62,7 @@ fn list_restore_and_empty_round_trip_through_the_command_layer() {
 
 #[test]
 fn restore_from_trash_surfaces_errors_for_unknown_ids() {
-    let _override_dir = use_isolated_fake_trash_dir();
+    let _isolated_trash = isolated_fake_trash();
 
     let error = commands::restore_from_trash(RestoreTrashRequest {
         ids: vec!["missing".to_string()],
@@ -80,7 +74,7 @@ fn restore_from_trash_surfaces_errors_for_unknown_ids() {
 
 #[test]
 fn delete_from_trash_removes_the_item_through_the_command_layer() {
-    let _override_dir = use_isolated_fake_trash_dir();
+    let _isolated_trash = isolated_fake_trash();
 
     let source = tempdir().expect("source dir");
     let file = source.path().join("delete-me.txt");
@@ -109,7 +103,7 @@ fn delete_from_trash_removes_the_item_through_the_command_layer() {
 
 #[test]
 fn delete_from_trash_surfaces_errors_for_unknown_ids() {
-    let _override_dir = use_isolated_fake_trash_dir();
+    let _isolated_trash = isolated_fake_trash();
 
     let error = commands::delete_from_trash(DeleteFromTrashRequest {
         ids: vec!["missing".to_string()],
@@ -124,7 +118,7 @@ fn list_trash_surfaces_errors_when_the_fake_trash_override_is_a_file() {
     let fixture = tempdir().expect("temp dir");
     let blocker = fixture.path().join("not-a-directory");
     fs::write(&blocker, b"blocker").expect("blocker file");
-    set_fake_trash_dir_for_tests(&blocker);
+    let _blocked_trash = FakeTrashOverride::install(&blocker);
 
     let error = commands::list_trash().expect_err("file override should fail");
 

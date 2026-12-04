@@ -598,3 +598,32 @@ export const fixtures: {
   set_log_level: undefined,
   start_native_drag: undefined,
 }
+
+export type UpdateMetadataFixture = {
+  rid: number
+  currentVersion: string
+  version: string
+  date?: string
+  body?: string
+  rawJson: Record<string, unknown>
+}
+
+type PluginCommand<Request, Response> = { request: Request; response: Response }
+
+export type PluginCommandMap = {
+  'plugin:app|version': PluginCommand<Record<string, never>, string>
+  'plugin:updater|check': PluginCommand<Record<string, unknown>, UpdateMetadataFixture | null>
+  'plugin:updater|download_and_install': PluginCommand<{ rid: number }, null>
+  'plugin:process|restart': PluginCommand<Record<string, never>, null>
+  'plugin:resources|close': PluginCommand<{ rid: number }, null>
+}
+
+export const pluginFixtures: {
+  [CommandName in keyof PluginCommandMap]: PluginCommandMap[CommandName]['response']
+} = {
+  'plugin:app|version': '0.1.0',
+  'plugin:updater|check': null,
+  'plugin:updater|download_and_install': null,
+  'plugin:process|restart': null,
+  'plugin:resources|close': null,
+}

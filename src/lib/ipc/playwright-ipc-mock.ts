@@ -1,9 +1,11 @@
 import type { IpcCommandMap, IpcEventMap } from '@/lib/types/ipc'
 import { SESSION_PAGE_SIZE } from '@/lib/types/ipc'
 import { TRASH_PATH } from '@/lib/trash'
-import { getFixtureResponse, resolveThumbnailFixtureBatch } from '@/tests/playwright-fixtures'
-import type { PlaywrightScenario } from '@/tests/playwright-fixtures/e2e'
-import type { TreeChildrenByPath } from '@/tests/playwright-fixtures/tree-states'
+import {
+  getFixtureResponse,
+  resolveThumbnailFixtureBatch,
+} from '@/tests/playwright-fixtures/command-registry'
+import type { PlaywrightScenario, TreeChildrenByPath } from '@/tests/playwright-fixtures'
 
 let v2SessionIdCounter = 0
 

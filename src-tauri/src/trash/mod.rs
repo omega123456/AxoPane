@@ -73,11 +73,13 @@ static FAKE_TRASH_DIR_OVERRIDE: std::sync::Mutex<Option<std::path::PathBuf>> =
     std::sync::Mutex::new(None);
 
 #[cfg(feature = "test-utils")]
-pub fn set_fake_trash_dir_for_tests(path: &std::path::Path) {
+pub fn replace_fake_trash_dir_for_tests(
+    next: Option<std::path::PathBuf>,
+) -> Option<std::path::PathBuf> {
     let mut override_dir = FAKE_TRASH_DIR_OVERRIDE
         .lock()
         .expect("fake trash dir override lock");
-    *override_dir = Some(path.to_path_buf());
+    std::mem::replace(&mut *override_dir, next)
 }
 
 #[cfg(feature = "test-utils")]

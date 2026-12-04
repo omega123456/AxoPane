@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, vi } from 'vitest'
 import { ipc } from '@/tests/ipc-mock'
+import { mockElementFromPoint, restoreElementFromPoint } from '@/tests/utils/element-from-point'
 import { endNativeDragBridge, subscribeNativeDragPositions } from '@/lib/native-drag-bridge'
 import { FilePane } from '@/components/pane/FilePane'
 import { useDragStore } from '@/stores/drag-store'
@@ -95,6 +96,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   ;(await unsubscribeDragPositions)()
+  restoreElementFromPoint()
 })
 
 /** A position payload that resolves to viewport point (x, y) — no window chrome. */
@@ -127,7 +129,7 @@ async function dragPointerOnto(
   x = 10,
   y = 20,
 ) {
-  document.elementFromPoint = vi.fn(() => element)
+  mockElementFromPoint(() => element)
   await act(async () => {
     ipc.emit('drag://position', dragPosition(x, y, modifiers))
     await Promise.resolve()
@@ -372,7 +374,7 @@ describe('FilePane in-app drops during an OS-owned drag', () => {
 
     await dragPointerOnto(pane.getByRole('row', { name: /Target/ }))
     // Pointer leaves the webview — the file belongs to whatever app is under it.
-    document.elementFromPoint = vi.fn(() => null)
+    mockElementFromPoint(() => null)
     await act(async () => {
       ipc.emit('drag://position', dragPosition(4000, 20))
       await Promise.resolve()

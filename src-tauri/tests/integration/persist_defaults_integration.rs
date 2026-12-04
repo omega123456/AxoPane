@@ -1,5 +1,3 @@
-use crate::common;
-
 use axopane_lib::persist::{
     Config, LayoutConfig, default_column_widths, default_columns, default_date_format,
     default_favourites_height_px, default_pane_split, default_sort_direction, default_sort_key,
@@ -45,5 +43,4 @@ fn persistence_defaults_match_the_frontend_contract() {
     assert_eq!(config.columns, columns);
     assert_eq!(config.layout, LayoutConfig::default());
     assert_eq!(config.layout.default_view_mode, "details");
-    assert_eq!(common::bootstrap_message(), "phase-1-common");
 }

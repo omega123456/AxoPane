@@ -146,6 +146,8 @@ export const stickyTreeChildrenByPath: Record<string, ListTreeChildrenResponse> 
 // A ten-level active path whose middle levels fold into one "levels hidden"
 // row. Each path folder sits among real-looking siblings so the folded
 // "other folders" counts match what a user would see.
+const FIXTURE_SORT_LOCALE = 'en'
+
 const DEEP_TREE_LEVELS: { name: string; siblings: string[] }[] = [
   { name: 'Users', siblings: ['PerfLogs', 'Program Files', 'Windows'] },
   { name: 'Omega', siblings: ['Default', 'Public'] },
@@ -196,7 +198,9 @@ export const deepTreeChildrenByPath: Record<string, ListTreeChildrenResponse> = 
   DEEP_TREE_LEVELS.map((level, index) => {
     const parent = deepTreePaths[index]
     const parentPrefix = parent.replace(/\\$/, '')
-    const names = [...level.siblings, level.name].sort((left, right) => left.localeCompare(right))
+    const names = [...level.siblings, level.name].sort((left, right) =>
+      left.localeCompare(right, FIXTURE_SORT_LOCALE),
+    )
     return [
       parent,
       {

@@ -1,10 +1,10 @@
-use crate::common;
-
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use crate::common::trash::isolated_fake_trash;
+use crate::common::wait::{WAIT_TIMEOUT, wait_for_value};
 
 use axopane_lib::fs::{SortDirection, SortKey};
 use axopane_lib::ipc::commands;
@@ -146,20 +146,12 @@ impl TestApp<tauri::test::MockRuntime> {
     }
 
     fn wait_for_op(&self, id: &str, predicate: impl Fn(&OpSnapshot) -> bool) -> OpSnapshot {
-        let deadline = Instant::now() + Duration::from_secs(2);
-
-        loop {
-            let matching = self
-                .queue_snapshot()
+        wait_for_value(WAIT_TIMEOUT, &format!("op {id}"), || {
+            self.queue_snapshot()
                 .into_iter()
                 .find(|snapshot| snapshot.progress.operation_id == id)
-                .filter(|snapshot| predicate(snapshot));
-
-            match matching {
-                Some(snapshot) => return snapshot,
-                None => wait_before_retry(deadline, id),
-            }
-        }
+                .filter(|snapshot| predicate(snapshot))
+        })
     }
 }
 
@@ -222,11 +214,6 @@ fn path_text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
-fn wait_before_retry(deadline: Instant, id: &str) {
-    assert!(Instant::now() < deadline, "timed out waiting for op {id}");
-    thread::sleep(Duration::from_millis(10));
-}
-
 fn op_item(path: &Path) -> OpItem {
     let metadata = fs::metadata(path).expect("metadata");
     OpItem {
@@ -266,7 +253,6 @@ fn ipc_commands_round_trip_config_and_session() {
 
     let shell: InitialShellResponse = test_app.invoke("get_initial_shell").expect("shell");
     assert_eq!(shell.panes.len(), 2);
-    assert_eq!(common::bootstrap_message(), "phase-1-common");
 
     let initial_config: AppConfig = test_app.invoke("load_config").expect("load config");
     assert_eq!(initial_config.theme, "system");
@@ -325,6 +311,7 @@ fn created_entry_name(
 
 #[test]
 fn ipc_commands_cover_filesystem_entry_lifecycle() {
+    let _isolated_trash = isolated_fake_trash();
     let test_app = TestApp::new();
     let fixture = tempdir().expect("temp dir");
     let root = fixture.path();

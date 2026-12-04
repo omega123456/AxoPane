@@ -1,13 +1,12 @@
-use crate::common;
-
 use std::fs;
 use std::path::Path;
 
 use axopane_lib::fs::{
     ListDirOptions, ListTreeChildrenOptions, SortDirection, SortKey, TreeExpandability,
-    canonicalize_dir, default_start_dir, display_path_from_text, expand_env_vars_with,
+    canonicalize_dir, default_start_dir_with_home, display_path_from_text, expand_env_vars_with,
     expand_home_path_with, list_dir, list_tree_children,
 };
+use axopane_lib::volumes::list_volumes;
 use tempfile::tempdir;
 
 #[test]
@@ -44,7 +43,7 @@ fn lists_sorted_filtered_entries_with_metadata() {
     assert_eq!(file_entry.item_count, None);
     assert_eq!(file_entry.type_label, "TXT file");
     assert!(file_entry.modified_at.is_some());
-    assert!(file_entry.created_at.is_some() || cfg!(target_os = "linux"));
+    assert!(file_entry.created_at.is_some());
 }
 
 #[test]
@@ -108,7 +107,6 @@ fn keeps_folders_first_and_respects_hidden_toggle() {
             .iter()
             .any(|attribute| attribute == "hidden")
     );
-    assert_eq!(common::bootstrap_message(), "phase-1-common");
 }
 
 #[test]
@@ -359,6 +357,10 @@ fn list_dir_rejects_relative_dot_without_real_directory() {
 /// junctions. Counting their children must never abort the parent listing: the
 /// unreadable child has to appear with an unknown (`None`) item count instead.
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "elevated Windows sessions bypass the icacls deny this test relies on"
+)]
 fn lists_parent_even_when_a_subdirectory_is_unreadable() {
     let fixture = tempdir().expect("temp dir");
     let root = fixture.path();
@@ -368,9 +370,11 @@ fn lists_parent_even_when_a_subdirectory_is_unreadable() {
     let locked = root.join("locked");
     fs::create_dir(&locked).expect("locked");
 
-    if !deny_read(&locked) {
-        return;
-    }
+    deny_read(&locked);
+    assert!(
+        fs::read_dir(&locked).is_err(),
+        "precondition: the locked folder must be unreadable for this user"
+    );
 
     let response = list_dir(&ListDirOptions {
         path: root.to_string_lossy().into_owned(),
@@ -405,10 +409,9 @@ fn lists_parent_even_when_a_subdirectory_is_unreadable() {
 }
 
 #[cfg(unix)]
-fn deny_read(path: &Path) -> bool {
+fn deny_read(path: &Path) {
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(path, fs::Permissions::from_mode(0o000)).expect("deny read");
-    true
 }
 
 #[cfg(unix)]
@@ -418,7 +421,7 @@ fn restore_read(path: &Path) {
 }
 
 #[cfg(windows)]
-fn deny_read(path: &Path) -> bool {
+fn deny_read(path: &Path) {
     let user = std::env::var("USERNAME").expect("USERNAME set");
     let output = std::process::Command::new("icacls")
         .arg(path)
@@ -426,18 +429,7 @@ fn deny_read(path: &Path) -> bool {
         .arg(format!("{user}:(RX)"))
         .output()
         .expect("run icacls /deny");
-    if !output.status.success() {
-        return false;
-    }
-    // Elevated / Administrator sessions bypass an ACL deny, so the directory
-    // stays readable and the test's precondition never holds. Verify the deny
-    // is actually effective; if the read still succeeds, restore access and
-    // skip so the test is deterministic regardless of the host's privilege.
-    if fs::read_dir(path).is_ok() {
-        restore_read(path);
-        return false;
-    }
-    true
+    assert!(output.status.success(), "icacls /deny failed");
 }
 
 #[cfg(windows)]
@@ -451,10 +443,23 @@ fn restore_read(path: &Path) {
 }
 
 #[test]
-fn default_start_dir_is_a_real_absolute_directory() {
-    let start = default_start_dir();
-    assert!(start.is_absolute());
-    assert!(start.is_dir());
+fn default_start_dir_prefers_an_existing_home_directory() {
+    let home = tempdir().expect("home dir");
+
+    let start = default_start_dir_with_home(Some(home.path().to_path_buf()));
+
+    assert_eq!(start, home.path());
+}
+
+#[test]
+fn default_start_dir_falls_back_to_the_first_volume_without_a_home_directory() {
+    let fixture = tempdir().expect("temp dir");
+    let missing_home = fixture.path().join("missing-home");
+    let first_volume = list_volumes().into_iter().next().expect("fixture volume");
+
+    let start = default_start_dir_with_home(Some(missing_home));
+
+    assert_eq!(start, Path::new(&first_volume.mount_root));
 }
 
 #[test]

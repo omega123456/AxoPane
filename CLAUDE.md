@@ -57,6 +57,7 @@ Keep every test in a dedicated file under the appropriate test root (`src/tests/
 ### Vitest (TypeScript)
 
 - Test files mirror source: `src/components/Foo.tsx` → `src/tests/components/Foo.test.tsx`.
+- One test file tests one source module. When a module needs several test files, they live in a folder named after it, one file per area: `src/tests/components/pane/FilePane/drag-drop.test.tsx`.
 - Setup file `src/tests/setup.ts` provides jsdom polyfills (`ResizeObserver`, `matchMedia`, `scrollIntoView`) and wires Vitest IPC through the shared `src/tests/ipc-mock.ts` harness. A missing IPC fixture throws `[vitest] Unmocked Tauri IPC command: <cmd>`.
 - Always test real behavior through the public API with the shared harness. Use `ipc.override(...)` for per-test behavior and `ipc.emit(...)` for events. If a test needs a new IPC response, extend `src/tests/fixtures.ts` or override only that command in the test.
 - After `render`, use `waitFor` / `findBy*` for async-mounted state. Use `const user = userEvent.setup()` and await interactions to avoid React `act(...)` warnings. **`pnpm test:coverage` must complete with zero `act(...)` warnings** — fix or wrap async updates (including `ipc.emit` and fake-timer advances) rather than leaving warnings in stderr.

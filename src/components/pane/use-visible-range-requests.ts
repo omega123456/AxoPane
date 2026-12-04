@@ -5,7 +5,7 @@ import { useNativeMenuWarmStore } from '@/stores/native-menu-warm-store'
 import { usePanesStore } from '@/stores/panes-store'
 import type { PaneId, VisibleRange } from '@/types/pane'
 
-const VISIBLE_RANGE_REQUEST_DEBOUNCE_MS = 100
+export const VISIBLE_RANGE_REQUEST_DEBOUNCE_MS = 100
 
 type VisibleRangeOptions = {
   paneId: PaneId

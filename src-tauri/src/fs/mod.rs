@@ -167,7 +167,11 @@ pub fn display_path_from_text(path: &str) -> String {
 }
 
 pub fn default_start_dir() -> PathBuf {
-    if let Some(home) = home_dir()
+    default_start_dir_with_home(home_dir())
+}
+
+pub fn default_start_dir_with_home(home: Option<PathBuf>) -> PathBuf {
+    if let Some(home) = home
         && home.is_dir()
     {
         return home;

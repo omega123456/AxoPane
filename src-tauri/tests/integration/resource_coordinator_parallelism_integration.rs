@@ -49,7 +49,22 @@ fn detected_policies_stay_inside_their_bounds_and_never_change() {
     assert!((2..=8).contains(&walker_job_threads()));
     assert!((2..=16).contains(&walker_helper_budget()));
     assert!((1..=8).contains(&scan_workers()));
-    assert_eq!(walker_job_threads(), walker_job_threads());
+    let detected_cpus = std::thread::available_parallelism()
+        .ok()
+        .map(|cpus| cpus.get());
+    assert_eq!(
+        walker_job_threads(),
+        walker_job_threads_for_tests(detected_cpus)
+    );
+    assert_eq!(
+        max_throughput_slots(),
+        throughput_slots_for_parallelism_for_tests(detected_cpus)
+    );
+    assert_eq!(
+        walker_helper_budget(),
+        walker_helper_budget_for_tests(detected_cpus)
+    );
+    assert_eq!(scan_workers(), scan_workers_for_tests(detected_cpus));
     assert!(walker_job_threads() <= walker_helper_budget());
     assert_eq!(throughput_slots_for_parallelism_for_tests(UNDETECTED), 2);
 }

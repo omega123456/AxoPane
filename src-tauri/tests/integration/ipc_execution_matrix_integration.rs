@@ -5,9 +5,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use crate::common::wait_until;
+use crate::common::wait::wait_until;
 use axopane_lib::ipc::executor::{Cancellation, IpcExecutor, LatencyRequest};
 use axopane_lib::reconcile::{ReconcileCoordinator, ReconcileResource};
 use axopane_lib::resource_coordinator::{JobClass, JobSpec, ResourceCoordinator};
@@ -87,14 +87,11 @@ fn fixed_ipc_queue_rejects_overload_without_spawning_more_workers() {
             tauri::async_runtime::block_on(executor.latency(format!("queued-{index}"), || Ok(())))
         }));
     }
-    let deadline = Instant::now() + Duration::from_secs(1);
-    while executor.queued_len() != 32 {
-        assert!(
-            Instant::now() < deadline,
-            "IPC queue did not reach its fixed capacity"
-        );
-        thread::yield_now();
-    }
+    wait_until(
+        Duration::from_secs(1),
+        "the IPC queue to reach its fixed capacity",
+        || executor.queued_len() == 32,
+    );
 
     let overload = tauri::async_runtime::block_on(executor.latency("overflow".into(), || Ok(())));
     assert_eq!(overload.unwrap_err(), "IPC latency queue is full");
@@ -210,7 +207,7 @@ fn saturate_queue(executor: &Arc<IpcExecutor>) -> Vec<CallerHandle> {
             })
         })
         .collect();
-    wait_until(Duration::from_millis(500), "queue did not saturate", || {
+    wait_until(Duration::from_millis(500), "the queue to saturate", || {
         executor.queued_len() == QUEUED_CALLERS
     });
     queued
@@ -227,7 +224,7 @@ fn shutdown_in_background(executor: &Arc<IpcExecutor>) -> mpsc::Receiver<()> {
     });
     wait_until(
         Duration::from_millis(500),
-        "shutdown did not cross the admission boundary",
+        "shutdown to cross the admission boundary",
         || executor.is_shutting_down(),
     );
     shutdown_done_receiver

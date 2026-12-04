@@ -12,7 +12,9 @@ use crate::size_index_names_service_integration::{
     barrier, base_segment, blur, create_more_folders_than_a_small_overlay_holds, files_on_disk,
     finish_replay, indexed_names, indexing_runs, owned, relaunch, saved, scan_and_save,
 };
-use crate::size_index_service_integration::{Harness, fresh_total, terminal, wait_until};
+use crate::size_index_service_integration::{
+    Harness, WAIT_TIMEOUT, fresh_total, terminal, wait_until,
+};
 
 const SPILL_EVERY_SECOND_FOLDER: usize = 1;
 const EVENT_ID: u64 = 500;
@@ -123,7 +125,9 @@ fn an_event_inside_a_running_walk_is_applied_again_after_the_graft() {
     index.opened.lock().unwrap().clear();
     index.blocker.block(&index.path("a/b/c/d"));
     let updates = index.request(&["a/b/c"], RequestMode::Refresh);
-    wait_until("the walk lists c and reaches d", || index.opened("a/b/c/d"));
+    wait_until(WAIT_TIMEOUT, "the walk lists c and reaches d", || {
+        index.opened("a/b/c/d")
+    });
 
     fs::write(index.path("a/b/c/late.bin"), b"late").unwrap();
     index.event("a/b/c", ChangeFlags::default());
@@ -146,7 +150,9 @@ fn too_many_events_inside_a_running_walk_requeue_the_walk() {
     index.opened.lock().unwrap().clear();
     index.blocker.block(&index.path("a/b/c/d"));
     let updates = index.request(&["a/b/c"], RequestMode::Refresh);
-    wait_until("the walk reaches d", || index.opened("a/b/c/d"));
+    wait_until(WAIT_TIMEOUT, "the walk reaches d", || {
+        index.opened("a/b/c/d")
+    });
 
     let events = (0..MORE_EVENTS_THAN_A_WALK_LOGS)
         .map(|number| RawEvent {
@@ -161,9 +167,11 @@ fn too_many_events_inside_a_running_walk_requeue_the_walk() {
     index.blocker.release(&index.path("a/b/c/d"));
     terminal(&updates, &index.key("a/b/c"));
 
-    wait_until("the walk runs again in the background", || {
-        times_opened(&index, "a/b/c") == 2
-    });
+    wait_until(
+        WAIT_TIMEOUT,
+        "the walk runs again in the background",
+        || times_opened(&index, "a/b/c") == 2,
+    );
     index.wait_state(IndexState::UpToDate);
 }
 
@@ -192,14 +200,18 @@ fn a_quit_mid_scan_resumes_only_the_unscanned_subtrees() {
     index.platform.set_event_id(EVENT_ID);
     index.blocker.block(&index.path("a/b/c"));
     index.start();
-    wait_until("the scan reaches the subtree c", || index.opened("a/b/c"));
+    wait_until(WAIT_TIMEOUT, "the scan reaches the subtree c", || {
+        index.opened("a/b/c")
+    });
     index.platform.signal(PowerSignal::Conditions {
         low_power: true,
         thermal_pressure: false,
     });
     index.wait_state(IndexState::Paused);
     index.blocker.release(&index.path("a/b/c"));
-    wait_until("walk parked", || index.parked.load(Ordering::SeqCst) > 0);
+    wait_until(WAIT_TIMEOUT, "walk parked", || {
+        index.parked.load(Ordering::SeqCst) > 0
+    });
     index.service().flush_index();
     assert!(saved(&index).meta.full_scan_running);
     fs::write(cache_directory(&index).join(ORPHAN_WALK_SPILL), b"run").unwrap();
@@ -211,7 +223,7 @@ fn a_quit_mid_scan_resumes_only_the_unscanned_subtrees() {
         thermal_pressure: false,
     });
     finish_replay(&index);
-    wait_until("the resumed scan finished", || {
+    wait_until(WAIT_TIMEOUT, "the resumed scan finished", || {
         indexing_runs(&index) == 1 && index.state() == IndexState::UpToDate
     });
 
@@ -274,7 +286,7 @@ fn a_full_scan_batch_that_cannot_be_written_is_walked_again() {
     set_mode(&cache, READ_ONLY);
     index.start();
     let scanned = || index.state() == IndexState::UpToDate && indexing_runs(&index) == 1;
-    wait_until("the scan finished", scanned);
+    wait_until(WAIT_TIMEOUT, "the scan finished", scanned);
     set_mode(&cache, WRITABLE);
 
     assert!(
@@ -316,9 +328,11 @@ fn a_full_overlay_is_compacted_while_the_scan_is_still_running() {
     create_more_folders_than_a_small_overlay_holds(&mut index);
     index.blocker.block(&index.path("a/b/c"));
     index.start();
-    wait_until("the scan reaches the subtree c", || index.opened("a/b/c"));
+    wait_until(WAIT_TIMEOUT, "the scan reaches the subtree c", || {
+        index.opened("a/b/c")
+    });
 
-    wait_until("a compaction saved a base mid-scan", || {
+    wait_until(WAIT_TIMEOUT, "a compaction saved a base mid-scan", || {
         persist::load(&index.snapshot).is_some_and(|snapshot| {
             snapshot.meta.full_scan_running && !snapshot.segments.is_empty()
         })

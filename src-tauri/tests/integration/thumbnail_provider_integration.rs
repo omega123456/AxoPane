@@ -1,5 +1,3 @@
-use crate::common;
-
 use std::path::Path;
 
 use axopane_lib::thumbnails::platform_provider;
@@ -31,7 +29,6 @@ fn test_utils_always_selects_the_safe_fake_provider() {
         generate(provider.as_ref(), &candidate("directory.png", true)),
         ThumbnailState::Unavailable
     );
-    assert_eq!(common::bootstrap_message(), "phase-1-common");
 }
 
 #[test]

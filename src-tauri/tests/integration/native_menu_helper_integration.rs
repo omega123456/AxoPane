@@ -1,5 +1,3 @@
-use crate::common;
-
 use axopane_lib::ipc::types::{LoadNativeMenuRequest, NativeMenuTargetKind};
 use axopane_lib::native_menu::helper_entry::{dispatch_for_tests, run_framed_stdio};
 use axopane_lib::native_menu::helper_protocol::{
@@ -27,7 +25,6 @@ fn request(id: &str, extension: &str) -> LoadNativeMenuRequest {
 
 #[test]
 fn framed_protocol_round_trips_request_ids_and_rejects_oversized_input() {
-    assert_eq!(common::bootstrap_message(), "phase-1-common");
     let request = HelperRequest {
         request_id: 42,
         operation: HelperOperation::Discover(request("one", "txt")),

@@ -1,10 +1,10 @@
-use crate::common;
-
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use crate::common::trash::isolated_fake_trash;
+use crate::common::wait::{WAIT_TIMEOUT, wait_for_value};
 
 use axopane_lib::fs::{SortDirection, SortKey};
 use axopane_lib::ipc::commands;
@@ -46,20 +46,13 @@ pub(crate) fn as_state<'a, T: Send + Sync + 'static>(value: &'a T) -> tauri::Sta
 }
 
 fn wait_for_op(service: &OpsService, id: &str, predicate: impl Fn(OpStatus) -> bool) -> OpStatus {
-    let deadline = Instant::now() + Duration::from_secs(2);
-    loop {
-        let status = commands::queue_snapshot(as_state(service))
+    wait_for_value(WAIT_TIMEOUT, &format!("op {id}"), || {
+        commands::queue_snapshot(as_state(service))
             .into_iter()
             .find(|snapshot| snapshot.progress.operation_id == id)
-            .map(|snapshot| snapshot.progress.status);
-
-        if let Some(status) = status.filter(|status| predicate(*status)) {
-            return status;
-        }
-
-        assert!(Instant::now() < deadline, "timed out waiting for op {id}");
-        thread::sleep(Duration::from_millis(10));
-    }
+            .map(|snapshot| snapshot.progress.status)
+            .filter(|status| predicate(*status))
+    })
 }
 
 fn path_text(path: &Path) -> String {
@@ -97,7 +90,6 @@ fn commands_round_trip_config_through_persistence() {
 
     let shell = commands::get_initial_shell();
     assert_eq!(shell.panes.len(), 2);
-    assert_eq!(common::bootstrap_message(), "phase-1-common");
 
     let initial_config = commands::load_config(as_state(&persistence));
     assert_eq!(initial_config.theme, "system");
@@ -147,6 +139,7 @@ fn commands_round_trip_session_through_persistence() {
 
 #[test]
 fn commands_cover_filesystem_entry_lifecycle() {
+    let _isolated_trash = isolated_fake_trash();
     let fixture = tempdir().expect("temp dir");
     let root = fixture.path();
     let create_request = |name: &str| CreateEntryRequest {
@@ -217,11 +210,46 @@ fn has_ready_or_na(state: axopane_lib::size::SizeStateKind) -> bool {
     )
 }
 
-fn expected_auto_size_state() -> axopane_lib::size::SizeStateKind {
-    if cfg!(target_os = "macos") {
-        return axopane_lib::size::SizeStateKind::Unknown;
-    }
-    axopane_lib::size::SizeStateKind::Ready
+fn last_auto_size_state(
+    size_service: &SizeService,
+    size_root: &Path,
+) -> Option<axopane_lib::size::SizeStateKind> {
+    let auto_batches = commands::request_folder_sizes(
+        axopane_lib::ipc::types::FolderSizesRequest {
+            paths: vec![path_text(size_root)],
+            mode: Some(axopane_lib::size::RequestMode::Auto),
+        },
+        as_state(size_service),
+    );
+    auto_batches
+        .iter()
+        .flatten()
+        .map(|event| event.state)
+        .next_back()
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn auto_sizing_without_the_folder_index_leaves_the_size_unknown() {
+    let size_service = SizeService::default();
+    let (_fixture, size_root) = size_fixture();
+
+    assert_eq!(
+        last_auto_size_state(&size_service, &size_root),
+        Some(axopane_lib::size::SizeStateKind::Unknown)
+    );
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn auto_sizing_without_an_available_index_calculates_the_size() {
+    let size_service = SizeService::default();
+    let (_fixture, size_root) = size_fixture();
+
+    assert_eq!(
+        last_auto_size_state(&size_service, &size_root),
+        Some(axopane_lib::size::SizeStateKind::Ready)
+    );
 }
 
 fn fixture_network_root() -> String {
@@ -232,9 +260,8 @@ fn fixture_network_root() -> String {
 }
 
 #[test]
-fn commands_report_unavailable_size_index_and_auto_sizing() {
+fn commands_report_an_unavailable_size_index() {
     let size_service = SizeService::default();
-    let (_fixture, size_root) = size_fixture();
 
     let status = commands::folder_size_index_status(as_state(&size_service));
     assert!(!status.is_available);
@@ -254,19 +281,6 @@ fn commands_report_unavailable_size_index_and_auto_sizing() {
         as_state(&size_service),
     );
 
-    let auto_batches = commands::request_folder_sizes(
-        axopane_lib::ipc::types::FolderSizesRequest {
-            paths: vec![path_text(&size_root)],
-            mode: Some(axopane_lib::size::RequestMode::Auto),
-        },
-        as_state(&size_service),
-    );
-    let auto_state = auto_batches
-        .iter()
-        .flatten()
-        .map(|event| event.state)
-        .next_back();
-    assert_eq!(auto_state, Some(expected_auto_size_state()));
     let listed_volumes = commands::list_volumes().expect("list volumes");
     assert!(!listed_volumes.is_empty());
 }

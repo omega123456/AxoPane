@@ -1,4 +1,5 @@
 use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -7,57 +8,57 @@ use axopane_lib::traversal::{
 };
 use tempfile::tempdir;
 
-#[test]
-fn serial_walk_includes_hidden_files_and_never_follows_directory_links() {
-    let fixture = tempdir().expect("fixture");
-    let root = fixture.path();
-    fs::create_dir(root.join("nested")).expect("nested");
-    fs::write(root.join(".visible-to-axopane"), b"hidden").expect("hidden");
-    fs::write(root.join("nested/file.txt"), b"file").expect("file");
-
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(root, root.join("nested/cycle")).expect("cycle link");
-
-    let entries = walk(
+fn walked_relative_paths(root: &Path) -> Vec<PathBuf> {
+    walk(
         root,
         TraversalOptions::default(),
         Arc::new(AtomicBool::new(false)),
     )
     .expect("walk")
-    .collect::<Result<Vec<_>, _>>()
-    .expect("entries");
-    let names = entries
+    .map(|entry| {
+        entry
+            .expect("entry")
+            .path
+            .strip_prefix(root)
+            .expect("relative")
+            .to_path_buf()
+    })
+    .collect()
+}
+
+#[test]
+fn serial_walk_includes_hidden_and_nested_files() {
+    let fixture = tempdir().expect("fixture");
+    let root = fixture.path();
+    let hidden_file = Path::new(".visible-to-axopane");
+    let nested_file = Path::new("nested").join("file.txt");
+    fs::create_dir(root.join("nested")).expect("nested");
+    fs::write(root.join(hidden_file), b"hidden").expect("hidden");
+    fs::write(root.join(&nested_file), b"file").expect("file");
+
+    let names = walked_relative_paths(root);
+
+    assert!(names.iter().any(|path| path == hidden_file));
+    assert!(names.contains(&nested_file));
+}
+
+#[cfg(unix)]
+#[test]
+fn serial_walk_lists_a_directory_link_without_following_it() {
+    let fixture = tempdir().expect("fixture");
+    let root = fixture.path();
+    let cycle_link = Path::new("nested").join("cycle");
+    fs::create_dir(root.join("nested")).expect("nested");
+    std::os::unix::fs::symlink(root, root.join(&cycle_link)).expect("cycle link");
+
+    let names = walked_relative_paths(root);
+
+    assert!(names.contains(&cycle_link));
+    let link_target_inside_cycle = cycle_link.join("nested");
+    let followed_the_link = names
         .iter()
-        .map(|entry| {
-            entry
-                .path
-                .strip_prefix(root)
-                .expect("relative")
-                .to_path_buf()
-        })
-        .collect::<Vec<_>>();
-    assert!(
-        names
-            .iter()
-            .any(|path| path == std::path::Path::new(".visible-to-axopane"))
-    );
-    assert!(
-        names
-            .iter()
-            .any(|path| path == std::path::Path::new("nested/file.txt"))
-    );
-    #[cfg(unix)]
-    assert!(
-        names
-            .iter()
-            .any(|path| path == std::path::Path::new("nested/cycle"))
-    );
-    #[cfg(unix)]
-    assert!(
-        !names
-            .iter()
-            .any(|path| path.starts_with("nested/cycle/nested"))
-    );
+        .any(|path| path.starts_with(&link_target_inside_cycle));
+    assert!(!followed_the_link);
 }
 
 #[test]

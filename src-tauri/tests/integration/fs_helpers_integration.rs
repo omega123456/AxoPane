@@ -1,5 +1,3 @@
-use crate::common;
-
 use std::cmp::Ordering;
 use std::fs;
 use std::time::SystemTime;
@@ -69,7 +67,6 @@ fn helper_validation_and_labels_cover_private_branches() {
             .expect("timestamp")
             .starts_with("1970-01-01T00:00:00")
     );
-    assert_eq!(common::bootstrap_message(), "phase-1-common");
 }
 
 #[test]

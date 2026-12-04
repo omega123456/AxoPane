@@ -9,11 +9,8 @@ import {
   rightClickPane,
   unionClip,
 } from './helpers'
-import { screenshotScenarios } from '../src/tests/playwright-fixtures/e2e'
-import { RELATIVE_DATES_NOW } from '../src/tests/playwright-fixtures/relative-dates'
-import { everythingAvailable } from '../src/tests/playwright-fixtures/states'
-import { searchIndexTypedInsideExisting } from '../src/tests/playwright-fixtures/search-index'
-import { expandedQueueFinalProgressEvent } from '../src/tests/playwright-fixtures/queue'
+import { formatCount } from '../src/lib/format'
+import { playwrightFixtures, screenshotScenarios } from '../src/tests/playwright-fixtures'
 
 for (const mode of ['light', 'dark'] as const) {
   test(`full app ${mode}`, async ({ page }) => {
@@ -240,7 +237,7 @@ for (const mode of ['light', 'dark'] as const) {
   test(`relative dates ${mode}`, async ({ page }) => {
     // Pin the wall clock so each entry's age — and therefore its colour-coded
     // relative phrase — is deterministic regardless of when the run happens.
-    await page.clock.setFixedTime(new Date(RELATIVE_DATES_NOW))
+    await page.clock.setFixedTime(new Date(playwrightFixtures.relativeDates.RELATIVE_DATES_NOW))
     await gotoScenario(page, screenshotScenarios.relativeDates[mode])
     await expect(page.getByText('15 minutes ago').first()).toBeVisible()
     await expect(page.getByText('1 day ago').first()).toBeVisible()
@@ -283,11 +280,11 @@ for (const mode of ['light', 'dark'] as const) {
     await expect(page.getByRole('region', { name: 'Job queue' })).toBeVisible()
     await expect(
       page.getByRole('progressbar', {
-        name: `Copying ${expandedQueueFinalProgressEvent.totalItems.toLocaleString()} items`,
+        name: `Copying ${formatCount(playwrightFixtures.queue.expandedQueueFinalProgressEvent.totalItems)} items`,
       }),
     ).toHaveAttribute(
       'aria-valuenow',
-      String(Math.round(expandedQueueFinalProgressEvent.progressPercent)),
+      String(Math.round(playwrightFixtures.queue.expandedQueueFinalProgressEvent.progressPercent)),
     )
     await page.getByRole('button', { name: 'Show items' }).first().click()
     await expect(page.getByRole('button', { name: 'Hide items' }).first()).toHaveAttribute(
@@ -298,7 +295,10 @@ for (const mode of ['light', 'dark'] as const) {
     // seeded percent before capturing (condition-based, no fixed delay).
     await expect(
       page.locator('[data-testid="throughput-chart-fill-extent"]').first(),
-    ).toHaveAttribute('width', String(expandedQueueFinalProgressEvent.progressPercent))
+    ).toHaveAttribute(
+      'width',
+      String(playwrightFixtures.queue.expandedQueueFinalProgressEvent.progressPercent),
+    )
     await expect(page.locator('[data-testid="throughput-chart"]').first()).toHaveAttribute(
       'data-scale-settled',
       'true',
@@ -339,7 +339,7 @@ for (const mode of ['light', 'dark'] as const) {
       platform: 'windows',
       commands: {
         ...screenshotScenarios.browsing[mode].commands,
-        folder_size_index_status: everythingAvailable,
+        folder_size_index_status: playwrightFixtures.states.everythingAvailable,
       },
     })
     await openSettingsSection(page, 'layout')
@@ -358,7 +358,7 @@ for (const mode of ['light', 'dark'] as const) {
     await gotoScenario(page, screenshotScenarios.searchIndexValidation[mode])
     await openSettingsSection(page, 'searchIndex')
     const field = page.getByRole('textbox', { name: 'Folder to exclude' })
-    await field.fill(searchIndexTypedInsideExisting)
+    await field.fill(playwrightFixtures.searchIndex.searchIndexTypedInsideExisting)
     await field.press('Enter')
     await expect(
       page.locator('li[data-tone]').filter({ hasText: /Already inside node_modules/ }),

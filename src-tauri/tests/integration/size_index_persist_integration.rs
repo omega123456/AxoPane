@@ -5,9 +5,9 @@ use std::sync::Arc;
 use axopane_lib::size::index::names::{FileNameStore, PackedNames, SavedNames};
 use axopane_lib::size::index::persist::{
     ChangeEvent, ChangeFlags, CurrentVolume, FORMAT_VERSION, LaunchState, Manifest, ReplayOutcome,
-    RescanCause, RescanReason, SegmentRef, Snapshot, SnapshotMeta, decode, encode,
-    flags_rescan_reason, launch_rescan_reason, load, plan_batch, plan_catch_up, save_encoded,
-    temp_path, volume_rescan_reason, write_temp,
+    RescanCause, RescanReason, SegmentRef, Snapshot, SnapshotMeta, append_checksum_for_tests,
+    decode, encode, flags_rescan_reason, launch_rescan_reason, load, plan_batch, plan_catch_up,
+    save_encoded, temp_path, volume_rescan_reason, write_temp,
 };
 use axopane_lib::size::index::tree::{DirectoryListing, FolderSizeTree};
 use tempfile::{TempDir, tempdir};
@@ -127,12 +127,6 @@ fn restored_names(snapshot_names: axopane_lib::size::index::names::SavedNames) -
     let mut names = names_store();
     names.restore(snapshot_names);
     names
-}
-
-fn fnv1a(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-    })
 }
 
 fn put_u32(out: &mut Vec<u8>, value: u32) {
@@ -260,8 +254,7 @@ impl Crafted {
         out.extend_from_slice(&self.names);
         put_u32(&mut out, 0);
         out.extend_from_slice(&self.trailing);
-        let checksum = fnv1a(&out);
-        out.extend_from_slice(&checksum.to_le_bytes());
+        append_checksum_for_tests(&mut out);
         out
     }
 

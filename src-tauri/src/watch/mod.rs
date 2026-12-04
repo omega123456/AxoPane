@@ -17,7 +17,9 @@ use crate::fs::{DirectoryEntry, SortDirection, SortKey};
 
 pub use capture::{CaptureHandle, begin_capture, drain_captured_mutations};
 #[cfg(feature = "test-utils")]
-pub use capture::{capture_handle_for_tests, drain_captured_mutations_for_tests};
+pub use capture::{
+    capture_handle_for_tests, drain_captured_mutations_for_tests, pending_capture_events_for_tests,
+};
 #[cfg(feature = "test-utils")]
 pub use classification::{
     canonical_dir_for_tests, first_error_path_for_tests, handle_debounce_result_for_tests,

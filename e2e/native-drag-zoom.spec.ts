@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { gotoScenario } from './helpers'
-import { screenshotScenarios } from '../src/tests/playwright-fixtures/e2e'
+import { screenshotScenarios } from '../src/tests/playwright-fixtures'
 
 /** Matches the badge's `translate-x-4` / `translate-y-5`, which the zoom scales too. */
 const BADGE_OFFSET = { x: 16, y: 20 }

@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, vi } from 'vitest'
+import { afterEach, beforeEach } from 'vitest'
 import { ipc } from '@/tests/ipc-mock'
+import { mockElementFromPoint, restoreElementFromPoint } from '@/tests/utils/element-from-point'
 import {
   beginNativeDragBridge,
   endNativeDragBridge,
@@ -13,7 +14,7 @@ const noModifiers = { ctrlKey: false, shiftKey: false, altKey: false, metaKey: f
  * the element standing at that spot.
  */
 function hitTest(points: Record<number, Element | null>) {
-  document.elementFromPoint = vi.fn((x: number) => points[x] ?? null)
+  mockElementFromPoint((x: number) => points[x] ?? null)
 }
 
 function target(id: string) {
@@ -63,6 +64,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   ;(await unsubscribe)()
+  restoreElementFromPoint()
 })
 
 describe('native drag bridge', () => {
@@ -87,7 +89,7 @@ describe('native drag bridge', () => {
     // shift every hit down by its height — one row, in practice.
     hitTest({ 10: row })
     const hits: number[] = []
-    document.elementFromPoint = vi.fn((x: number, y: number) => {
+    mockElementFromPoint((x: number, y: number) => {
       hits.push(y)
       return x === 10 && y === 20 ? row : null
     })

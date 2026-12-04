@@ -7,7 +7,7 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 use axopane_lib::resource_coordinator::ResourceCoordinator;
 use axopane_lib::search::service::{
@@ -32,34 +32,9 @@ use axopane_lib::size::{
 };
 use tempfile::{TempDir, tempdir};
 
-const WAIT: Duration = Duration::from_secs(1);
+pub(crate) use crate::common::wait::{WAIT_TIMEOUT, notify_change, wait_until};
+
 const GATE_POLL: Duration = Duration::from_millis(2);
-
-/// Bumped by every fake, hook and emitter callback, so waits re-check their
-/// condition on each change instead of polling.
-static CHANGES: Mutex<u64> = Mutex::new(0);
-static CHANGED: Condvar = Condvar::new();
-
-fn notify() {
-    *CHANGES.lock().unwrap() += 1;
-    CHANGED.notify_all();
-}
-
-pub(crate) fn wait_until(what: &str, mut condition: impl FnMut() -> bool) {
-    let deadline = Instant::now() + WAIT;
-    loop {
-        let seen = *CHANGES.lock().unwrap();
-        if condition() {
-            return;
-        }
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        assert!(!remaining.is_zero(), "timed out waiting for {what}");
-        let changes = CHANGES.lock().unwrap();
-        let _ = CHANGED
-            .wait_timeout_while(changes, remaining, |now| *now == seen)
-            .unwrap();
-    }
-}
 
 /// Directories listed in it block in `before_dir_open` until released.
 #[derive(Default)]
@@ -109,7 +84,7 @@ impl CompactionGate {
 
     fn pass(&self, cancelled: &AtomicBool) {
         self.started.fetch_add(1, Ordering::SeqCst);
-        notify();
+        notify_change();
         let mut held = self.held.lock().unwrap();
         while keeps_compaction_waiting(*held, cancelled) {
             held = self.changed.wait_timeout(held, GATE_POLL).unwrap().0;
@@ -211,24 +186,24 @@ impl Harness {
             coordinator: Arc::new(ResourceCoordinator::new()),
             emit_sizes: Arc::new(move |updates| {
                 live.lock().unwrap().extend(updates);
-                notify();
+                notify_change();
             }),
             emit_status: Arc::new(move |status| {
                 statuses.lock().unwrap().push(status);
-                notify();
+                notify_change();
             }),
             walk_hooks: TestHooks {
                 buffer_size: 4096,
                 before_dir_open: Some(Arc::new(move |dir: &Path| {
                     opened.lock().unwrap().push(dir.to_path_buf());
-                    notify();
+                    notify_change();
                     blocker.wait(dir);
                 })),
                 device_of: None,
             },
             on_background_parked: Arc::new(move || {
                 parked.fetch_add(1, Ordering::SeqCst);
-                notify();
+                notify_change();
             }),
             on_compaction_started: Arc::new(move |cancelled| compactions.pass(cancelled)),
         };
@@ -236,7 +211,7 @@ impl Harness {
             Duration::from_secs(1),
             options,
         ));
-        wait_until("stream start", || {
+        wait_until(WAIT_TIMEOUT, "stream start", || {
             self.platform.stream_starts().len() > starts
         });
         self.service()
@@ -267,7 +242,9 @@ impl Harness {
     }
 
     pub(crate) fn wait_state(&self, state: IndexState) {
-        wait_until(&format!("{state:?}"), || self.state() == state);
+        wait_until(WAIT_TIMEOUT, &format!("{state:?}"), || {
+            self.state() == state
+        });
     }
 
     fn lanes(&self) -> LaneSnapshot {
@@ -303,7 +280,7 @@ impl Harness {
             request,
             Arc::new(move |batch| {
                 sink.lock().unwrap().extend(batch);
-                notify();
+                notify_change();
             }),
         );
         updates
@@ -327,12 +304,22 @@ impl Harness {
             .cloned()
             .collect()
     }
+
+    fn has_live_update(&self, relative: &str) -> bool {
+        !self.live_for(relative).is_empty()
+    }
+
+    fn has_live_size(&self, relative: &str, size_bytes: u64) -> bool {
+        self.live_for(relative)
+            .iter()
+            .any(|update| update.size_bytes == Some(size_bytes))
+    }
 }
 
 /// The last terminal update for `path` (waits for it).
 pub(crate) fn terminal(updates: &Arc<Mutex<Vec<SizeUpdate>>>, path: &str) -> SizeUpdate {
     let mut found = None;
-    wait_until(&format!("terminal update for {path}"), || {
+    wait_until(WAIT_TIMEOUT, &format!("terminal update for {path}"), || {
         found = updates
             .lock()
             .unwrap()
@@ -367,7 +354,7 @@ fn cold_scan_reports_progress_states_and_saves_the_pre_scan_event_id() {
     index.platform.set_event_id(500);
     index.blocker.block(&index.path(""));
     index.start();
-    wait_until("cold scan", || index.opened(""));
+    wait_until(WAIT_TIMEOUT, "cold scan", || index.opened(""));
     // Events after the capture must not move the saved ID.
     index.platform.set_event_id(900);
     index.blocker.release(&index.path(""));
@@ -392,7 +379,9 @@ fn cold_scan_reports_progress_states_and_saves_the_pre_scan_event_id() {
     assert!(status.is_available);
     assert_eq!(index.platform.stream_starts(), vec![None]);
 
-    wait_until("snapshot", || persist::load(&index.snapshot).is_some());
+    wait_until(WAIT_TIMEOUT, "snapshot", || {
+        persist::load(&index.snapshot).is_some()
+    });
     let saved = persist::load(&index.snapshot).expect("snapshot");
     assert_eq!(saved.meta.event_id, 500);
     assert_eq!(saved.meta.volume_uuid, "FAKE-VOLUME");
@@ -447,7 +436,7 @@ fn a_boost_is_served_while_background_work_is_stuck() {
     let mut index = Harness::new();
     index.blocker.block(&index.path(""));
     index.start();
-    wait_until("cold scan", || index.opened(""));
+    wait_until(WAIT_TIMEOUT, "cold scan", || index.opened(""));
 
     let key = index.key("a");
     let updates = index.request(&["a"], RequestMode::Auto);
@@ -475,7 +464,7 @@ fn one_boost_runs_at_a_time_newest_first() {
 
     index.blocker.block(&index.path("a"));
     let first = index.request(&["a"], RequestMode::Refresh);
-    wait_until("first boost", || index.opened("a"));
+    wait_until(WAIT_TIMEOUT, "first boost", || index.opened("a"));
     let second = index.request(&["s"], RequestMode::Refresh);
     let third = index.request(&["home"], RequestMode::Refresh);
     let lanes = index.lanes();
@@ -532,8 +521,10 @@ fn a_boost_skips_indexed_subtrees_and_ignores_the_power_gate() {
     fs::write(index.path("a/new/n.bin"), vec![0; 3]).unwrap();
     index.opened.lock().unwrap().clear();
     index.event("a", ChangeFlags::default());
-    wait_until("re-read", || index.opened("a"));
-    wait_until("paused", || index.state() == IndexState::Paused);
+    wait_until(WAIT_TIMEOUT, "re-read", || index.opened("a"));
+    wait_until(WAIT_TIMEOUT, "paused", || {
+        index.state() == IndexState::Paused
+    });
 
     let key = index.key("a");
     let answer = terminal(&index.request(&["a"], RequestMode::Auto), &key);
@@ -547,7 +538,9 @@ fn background_work_pauses_for_power_and_resumes() {
     let mut index = Harness::new();
     index.platform.set_initial_conditions(true, false);
     index.start();
-    wait_until("paused", || index.state() == IndexState::Paused);
+    wait_until(WAIT_TIMEOUT, "paused", || {
+        index.state() == IndexState::Paused
+    });
     let status = index.service().folder_size_index_status();
     assert_eq!(status.pause_reason, Some(PauseReason::LowPowerMode));
     let held = LaneSnapshot {
@@ -564,7 +557,7 @@ fn background_work_pauses_for_power_and_resumes() {
         low_power: false,
         thermal_pressure: true,
     });
-    wait_until("thermal", || {
+    wait_until(WAIT_TIMEOUT, "thermal", || {
         index.service().folder_size_index_status().pause_reason == Some(PauseReason::Thermal)
     });
     index.platform.signal(PowerSignal::WillSleep);
@@ -572,7 +565,9 @@ fn background_work_pauses_for_power_and_resumes() {
         low_power: false,
         thermal_pressure: false,
     });
-    wait_until("asleep", || index.state() == IndexState::Indexing);
+    wait_until(WAIT_TIMEOUT, "asleep", || {
+        index.state() == IndexState::Indexing
+    });
     assert_eq!(index.lanes(), held, "sleep still holds the gate");
     assert!(index.opened.lock().unwrap().is_empty(), "asleep");
 
@@ -585,15 +580,19 @@ fn a_running_background_walk_stops_at_the_next_folder_while_paused() {
     let mut index = Harness::new();
     index.blocker.block(&index.path("a"));
     index.start();
-    wait_until("walk reaches a", || index.opened("a"));
+    wait_until(WAIT_TIMEOUT, "walk reaches a", || index.opened("a"));
     index.platform.signal(PowerSignal::Conditions {
         low_power: true,
         thermal_pressure: false,
     });
-    wait_until("paused", || index.state() == IndexState::Paused);
+    wait_until(WAIT_TIMEOUT, "paused", || {
+        index.state() == IndexState::Paused
+    });
     let before = index.opened.lock().unwrap().len();
     index.blocker.release(&index.path("a"));
-    wait_until("walk parked", || index.parked.load(Ordering::SeqCst) > 0);
+    wait_until(WAIT_TIMEOUT, "walk parked", || {
+        index.parked.load(Ordering::SeqCst) > 0
+    });
     assert!(index.lanes().background_running);
     assert_eq!(
         index.opened.lock().unwrap().len(),
@@ -621,7 +620,7 @@ fn subscribed_folders_get_live_updates_and_others_do_not() {
         current_path: Some(index.key("")),
         folders: vec![index.key("a")],
     });
-    wait_until("current totals on subscribe", || {
+    wait_until(WAIT_TIMEOUT, "current totals on subscribe", || {
         !index.live_for("a").is_empty()
     });
     assert_eq!(index.live_for("a")[0].size_bytes, Some(110));
@@ -630,7 +629,9 @@ fn subscribed_folders_get_live_updates_and_others_do_not() {
     fs::write(index.path("s/more.bin"), vec![0; 40]).unwrap();
     index.event("a", ChangeFlags::default());
     index.event("s", ChangeFlags::default());
-    wait_until("live update", || index.live_for("a").len() == 2);
+    wait_until(WAIT_TIMEOUT, "live update", || {
+        index.live_for("a").len() == 2
+    });
     assert_eq!(index.live_for("a")[1].size_bytes, Some(150));
     assert!(index.live_for("s").is_empty(), "not subscribed");
 
@@ -640,12 +641,14 @@ fn subscribed_folders_get_live_updates_and_others_do_not() {
         current_path: Some(index.key("")),
         folders: vec![index.key("s")],
     });
-    wait_until("s subscribed", || index.live_for("s").len() == 1);
+    wait_until(WAIT_TIMEOUT, "s subscribed", || {
+        index.live_for("s").len() == 1
+    });
     fs::write(index.path("a/again.bin"), vec![0; 1]).unwrap();
     index.event("a", ChangeFlags::default());
     fs::write(index.path("s/again.bin"), vec![0; 1]).unwrap();
     index.event("s", ChangeFlags::default());
-    wait_until("s update", || index.live_for("s").len() == 2);
+    wait_until(WAIT_TIMEOUT, "s update", || index.live_for("s").len() == 2);
     assert_eq!(index.live_for("a").len(), 2, "a no longer subscribed");
 
     // Clearing the set (Trash, tab close) stops updates.
@@ -661,7 +664,9 @@ fn subscribed_folders_get_live_updates_and_others_do_not() {
         current_path: None,
         folders: vec![index.key("a")],
     });
-    wait_until("right pane", || index.live_for("a").len() == 3);
+    wait_until(WAIT_TIMEOUT, "right pane", || {
+        index.live_for("a").len() == 3
+    });
     assert_eq!(index.live_for("s").len(), 2);
 }
 
@@ -687,7 +692,9 @@ fn live_events_add_prune_and_rescan_and_follow_the_data_volume_prefix() {
         flags: ChangeFlags::default(),
         history_done: false,
     }]);
-    wait_until("new folder sized", || !index.live_for("a/new").is_empty());
+    wait_until(WAIT_TIMEOUT, "new folder sized", || {
+        !index.live_for("a/new").is_empty()
+    });
     assert_eq!(ready(&index, "a"), 113);
 
     // A removed folder is pruned and subtracted.
@@ -707,7 +714,7 @@ fn live_events_add_prune_and_rescan_and_follow_the_data_volume_prefix() {
             ..ChangeFlags::default()
         },
     );
-    wait_until("rescan", || {
+    wait_until(WAIT_TIMEOUT, "rescan", || {
         index
             .live_for("s")
             .iter()
@@ -723,7 +730,7 @@ fn live_events_add_prune_and_rescan_and_follow_the_data_volume_prefix() {
             ..ChangeFlags::default()
         },
     );
-    wait_until("full rescan", || {
+    wait_until(WAIT_TIMEOUT, "full rescan", || {
         index
             .statuses
             .lock()
@@ -777,7 +784,7 @@ fn unvisited_protected_folders_are_unknown_until_visited() {
         &index.key("home/Documents"),
     );
     assert_eq!(docs.size_bytes, Some(1000));
-    wait_until("home resolves", || {
+    wait_until(WAIT_TIMEOUT, "home resolves", || {
         index
             .live_for("home")
             .iter()
@@ -807,7 +814,9 @@ fn full_disk_access_lifts_the_skip_list() {
 
     index.platform.set_full_disk_access(true);
     index.service().window_focus_changed(true);
-    wait_until("documents scanned", || index.opened("home/Documents"));
+    wait_until(WAIT_TIMEOUT, "documents scanned", || {
+        index.opened("home/Documents")
+    });
     index.wait_state(IndexState::UpToDate);
     let home = terminal(
         &index.request(&["home"], RequestMode::Auto),
@@ -872,7 +881,7 @@ fn progress_is_throttled_by_the_injected_clock() {
     };
 
     // The first root's records land while the clock stands still: no tick.
-    wait_until("second root", || {
+    wait_until(WAIT_TIMEOUT, "second root", || {
         index.opened.lock().unwrap().contains(&second)
     });
     index.service().flush_index();
@@ -901,7 +910,9 @@ fn relaunch_replays_history_and_weekly_verification_rescans() {
     index.opened.lock().unwrap().clear();
     index.statuses.lock().unwrap().clear();
     index.start();
-    wait_until("catch-up", || index.state() == IndexState::Updating);
+    wait_until(WAIT_TIMEOUT, "catch-up", || {
+        index.state() == IndexState::Updating
+    });
     assert_eq!(ready(&index, "a/b"), 100, "old totals served at once");
     assert_eq!(index.platform.stream_starts().last(), Some(&Some(500)));
     index.platform.emit(vec![
@@ -931,7 +942,7 @@ fn relaunch_replays_history_and_weekly_verification_rescans() {
     // Eight days later, focus triggers the weekly full rescan.
     *index.now.lock().unwrap() += Duration::from_secs(8 * 24 * 60 * 60);
     index.service().window_focus_changed(true);
-    wait_until("weekly rescan", || index.opened(""));
+    wait_until(WAIT_TIMEOUT, "weekly rescan", || index.opened(""));
     index.wait_state(IndexState::UpToDate);
 }
 
@@ -964,7 +975,7 @@ fn replay_fallbacks_force_a_full_rescan() {
             history_done: true,
         },
     ]);
-    wait_until("rescan", || index.opened(""));
+    wait_until(WAIT_TIMEOUT, "rescan", || index.opened(""));
     index.wait_state(IndexState::UpToDate);
     index.stop();
 
@@ -1031,7 +1042,9 @@ fn a_failed_stream_makes_the_index_unavailable_and_routes_manually() {
     let mut index = Harness::new();
     index.platform.fail_stream();
     index.start();
-    wait_until("unavailable", || index.state() == IndexState::Unavailable);
+    wait_until(WAIT_TIMEOUT, "unavailable", || {
+        index.state() == IndexState::Unavailable
+    });
     let status = index.service().folder_size_index_status();
     assert!(!status.is_available);
     assert_eq!(status.backend, IndexBackend::MacIndex);
@@ -1060,7 +1073,7 @@ fn missing_and_failed_walks_report_errors() {
     // A cancelled boost answers nothing.
     index.blocker.block(&index.path("a"));
     let cancelled = index.request(&["a"], RequestMode::Refresh);
-    wait_until("boost running", || index.opened("a"));
+    wait_until(WAIT_TIMEOUT, "boost running", || index.opened("a"));
     assert_eq!(index.service().cancel_many(&[index.key("a")]), 1);
     assert!(index.service().cancel(&index.key("unrelated")).eq(&false));
     index.blocker.release(&index.path("a"));
@@ -1156,14 +1169,13 @@ fn symlinked_folders_are_sized_as_their_resolved_target() {
         current_path: Some(index.key("")),
         folders: vec![index.key("link-a"), outside.to_string_lossy().into_owned()],
     });
-    wait_until("link subscribed", || !index.live_for("link-a").is_empty());
+    wait_until(WAIT_TIMEOUT, "link subscribed", || {
+        index.has_live_update("link-a")
+    });
     fs::write(index.path("a/more.bin"), vec![0; 40]).unwrap();
     index.event("a", ChangeFlags::default());
-    wait_until("link live update", || {
-        index
-            .live_for("link-a")
-            .iter()
-            .any(|update| update.size_bytes == Some(150))
+    wait_until(WAIT_TIMEOUT, "link live update", || {
+        index.has_live_size("link-a", 150)
     });
 }
 
@@ -1224,7 +1236,9 @@ fn search_reads_the_tree_hiding_protected_roots_until_visited() {
         current_path: Some(index.key("home/Documents/inner")),
         folders: Vec::new(),
     });
-    wait_until("documents visited", || blocked_now(&index).is_empty());
+    wait_until(WAIT_TIMEOUT, "documents visited", || {
+        blocked_now(&index).is_empty()
+    });
 }
 
 #[test]
@@ -1233,7 +1247,9 @@ fn full_disk_access_shows_every_protected_root_to_search() {
     index.platform.set_full_disk_access(true);
     index.start();
     index.service().window_focus_changed(true);
-    wait_until("access detected", || blocked_now(&index).is_empty());
+    wait_until(WAIT_TIMEOUT, "access detected", || {
+        blocked_now(&index).is_empty()
+    });
 }
 
 #[test]
@@ -1241,7 +1257,9 @@ fn search_cannot_read_an_index_whose_stream_failed() {
     let mut index = Harness::new();
     index.platform.fail_stream();
     index.start();
-    wait_until("unavailable", || index.state() == IndexState::Unavailable);
+    wait_until(WAIT_TIMEOUT, "unavailable", || {
+        index.state() == IndexState::Unavailable
+    });
     let tree_index = index.service().folder_size_index().expect("index attached");
     assert_eq!(
         tree_index.read_index(|_| ()).map(|_| ()),
@@ -1297,7 +1315,9 @@ fn try_again_with_a_still_failing_stream_stays_unavailable_and_reports_it() {
     let mut index = Harness::new();
     index.platform.fail_stream();
     index.start();
-    wait_until("unavailable", || index.state() == IndexState::Unavailable);
+    wait_until(WAIT_TIMEOUT, "unavailable", || {
+        index.state() == IndexState::Unavailable
+    });
     let reported = index.statuses.lock().unwrap().len();
 
     assert_eq!(index.service().retry_folder_size_index(), Ok(()));
@@ -1317,7 +1337,9 @@ fn try_again_after_the_stream_recovers_starts_the_full_scan() {
     let mut index = Harness::new();
     index.platform.fail_stream();
     index.start();
-    wait_until("unavailable", || index.state() == IndexState::Unavailable);
+    wait_until(WAIT_TIMEOUT, "unavailable", || {
+        index.state() == IndexState::Unavailable
+    });
     index.platform.restore_stream();
 
     assert_eq!(index.service().retry_folder_size_index(), Ok(()));
@@ -1350,7 +1372,9 @@ fn try_again_resumes_from_the_saved_snapshot_when_it_is_resumable() {
 
     index.platform.fail_stream();
     index.start();
-    wait_until("unavailable", || index.state() == IndexState::Unavailable);
+    wait_until(WAIT_TIMEOUT, "unavailable", || {
+        index.state() == IndexState::Unavailable
+    });
     index.platform.restore_stream();
     index.platform.set_event_id(300);
     index.opened.lock().unwrap().clear();

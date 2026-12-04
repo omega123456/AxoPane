@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { gotoScenario } from './helpers'
-import { screenshotScenarios } from '../src/tests/playwright-fixtures/e2e'
+import { screenshotScenarios } from '../src/tests/playwright-fixtures'
 
 test('deep path levels fold into one row', async ({ page }) => {
   await gotoScenario(page, screenshotScenarios.deepTree.light)

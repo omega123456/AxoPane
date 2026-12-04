@@ -116,9 +116,10 @@ pub fn paths_in(directory: &Path) -> SegmentPaths {
 pub fn file_names_of(segment: &MappedSegment, id: u32) -> Vec<String> {
     let names = segment.file_names();
     let block_index = names.blocks_covering(id..id + 1).start;
-    if block_index >= names.block_count() {
-        return Vec::new();
-    }
+    assert!(
+        block_index < names.block_count(),
+        "no names block covers folder id {id}"
+    );
     let touched = names
         .touch_block(block_index)
         .expect("names block verifies");

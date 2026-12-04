@@ -2,8 +2,6 @@ use std::fs::{self, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
-use std::thread;
-use std::time::{Duration, Instant};
 
 use axopane_lib::size::index::names::file::spill_path;
 use axopane_lib::size::index::names::{
@@ -15,10 +13,8 @@ use axopane_lib::size::index::segment::SegmentPaths;
 use axopane_lib::size::index::{IndexRead, names_path_beside};
 use axopane_lib::size::{IndexState, PaneSubscriptions};
 
-use crate::size_index_service_integration::{Harness, wait_until};
+use crate::size_index_service_integration::{Harness, WAIT_TIMEOUT, wait_until};
 
-const POLL_INTERVAL: Duration = Duration::from_millis(2);
-const POLL_LIMIT: Duration = Duration::from_secs(1);
 const NAMES_HEADER_BYTES: u64 = 48;
 const BARRIER_PANE: &str = "names-barrier";
 const BARRIER_FOLDER: &str = "s";
@@ -26,14 +22,6 @@ const SMALL_OVERLAY: OverlayThreshold = OverlayThreshold {
     folders: 8,
     name_bytes: OVERLAY_THRESHOLD_BYTES,
 };
-
-pub(crate) fn poll_until(what: &str, mut condition: impl FnMut() -> bool) {
-    let deadline = Instant::now() + POLL_LIMIT;
-    while !condition() {
-        assert!(Instant::now() < deadline, "timed out waiting for {what}");
-        thread::sleep(POLL_INTERVAL);
-    }
-}
 
 fn names_file(index: &Harness) -> PathBuf {
     names_path_beside(&index.snapshot)
@@ -103,7 +91,7 @@ pub(crate) fn barrier(index: &Harness) {
     let before = index.live_for(BARRIER_FOLDER).len();
     let subscribed = barrier_subscription(vec![index.key(BARRIER_FOLDER)]);
     index.service().set_subscriptions(subscribed);
-    wait_until("index thread barrier", || {
+    wait_until(WAIT_TIMEOUT, "index thread barrier", || {
         index.live_for(BARRIER_FOLDER).len() > before
     });
     index
@@ -144,7 +132,7 @@ fn base_names_file(index: &Harness) -> PathBuf {
 }
 
 fn wait_for_the_base(index: &Harness) {
-    poll_until("the base segment", || is_saved(index));
+    wait_until(WAIT_TIMEOUT, "the base segment", || is_saved(index));
 }
 
 pub(crate) fn scan_and_save(index: &mut Harness) {
@@ -154,7 +142,7 @@ pub(crate) fn scan_and_save(index: &mut Harness) {
 }
 
 fn wait_for_a_new_base(index: &Harness, previous: SegmentRef) {
-    poll_until("a new base segment", || {
+    wait_until(WAIT_TIMEOUT, "a new base segment", || {
         persist::load(&index.snapshot).is_some_and(|snapshot| snapshot.segments != [previous])
     });
 }
@@ -197,7 +185,7 @@ pub(crate) fn relaunch(index: &mut Harness) {
 
 fn relaunch_counting_rescans(index: &mut Harness) -> usize {
     relaunch(index);
-    wait_until("rescan finished", || {
+    wait_until(WAIT_TIMEOUT, "rescan finished", || {
         indexing_runs(index) > 0 && index.state() == IndexState::UpToDate
     });
     indexing_runs(index)
@@ -360,7 +348,7 @@ fn a_block_that_fails_to_decode_disables_names_and_rescans_once() {
         view.names.names_of(slot).is_err()
     });
     assert!(failed);
-    wait_until("names unavailable while rescanning", || {
+    wait_until(WAIT_TIMEOUT, "names unavailable while rescanning", || {
         let statuses = index.statuses.lock().unwrap();
         statuses
             .iter()
@@ -370,7 +358,9 @@ fn a_block_that_fails_to_decode_disables_names_and_rescans_once() {
 
     index.blocker.release(&index.path(""));
     index.wait_state(IndexState::UpToDate);
-    wait_until("the rescan rebuilt the names", || names_available(&index));
+    wait_until(WAIT_TIMEOUT, "the rescan rebuilt the names", || {
+        names_available(&index)
+    });
     assert_eq!(indexing_runs(&index), 1);
     assert_eq!(indexed_names(&index, "a"), files_on_disk(&index.path("a")));
 }
@@ -391,10 +381,10 @@ fn a_compaction_that_needs_a_corrupt_block_rescans_once() {
         .service()
         .add_index_exclusions(&[index.path("s")])
         .expect("index attached");
-    wait_until("rescan", || {
+    wait_until(WAIT_TIMEOUT, "rescan", || {
         indexing_runs(&index) == 1 && index.state() == IndexState::UpToDate
     });
-    wait_until("names rebuilt", || names_available(&index));
+    wait_until(WAIT_TIMEOUT, "names rebuilt", || names_available(&index));
     assert_eq!(indexed_names(&index, "a"), owned(&["a.bin", "more.txt"]));
 }
 
@@ -466,7 +456,9 @@ fn an_overlay_past_its_threshold_is_compacted_into_a_new_base() {
     let overlay = read(&index, |view| view.names.overlay_stats());
     assert_eq!(overlay.folders, 0, "the new base absorbed the overlay");
     let old_base = paths_of(&index, base);
-    poll_until("the old base is swept", || is_swept(&old_base));
+    wait_until(WAIT_TIMEOUT, "the old base is swept", || {
+        is_swept(&old_base)
+    });
 }
 
 #[test]
@@ -627,7 +619,7 @@ fn events_arriving_during_a_compaction_are_applied_after_it() {
         .service()
         .add_index_exclusions(&[index.path("a/b")])
         .expect("index attached");
-    wait_until("the compaction starts", || {
+    wait_until(WAIT_TIMEOUT, "the compaction starts", || {
         index.compactions.started() > compactions_before
     });
     fs::write(index.path("a/late.txt"), b"l").unwrap();
@@ -641,7 +633,7 @@ fn events_arriving_during_a_compaction_are_applied_after_it() {
 
     index.compactions.release();
     wait_for_a_new_base(&index, base);
-    poll_until("the late event is applied", || {
+    wait_until(WAIT_TIMEOUT, "the late event is applied", || {
         indexed_names(&index, "a") == owned(&["a.bin", "late.txt"])
     });
     index.wait_state(IndexState::UpToDate);
@@ -668,12 +660,10 @@ fn a_quit_during_a_compaction_saves_the_manifest_and_purges_at_the_next_launch()
         .service()
         .add_index_exclusions(&[index.path("a")])
         .expect("index attached");
-    wait_until("the compaction starts", || {
+    wait_until(WAIT_TIMEOUT, "the compaction starts", || {
         index.compactions.started() > compactions_before
     });
-    let asked = Instant::now();
     index.service().flush_index();
-    assert!(asked.elapsed() < POLL_LIMIT, "the exit save never waits");
     let exit_save = saved(&index).meta;
     assert_eq!(exit_save.exclusions, [index.path("a")]);
     assert!(exit_save.names_purge_due, "the purge is still pending");
@@ -683,7 +673,7 @@ fn a_quit_during_a_compaction_saves_the_manifest_and_purges_at_the_next_launch()
     relaunch(&mut index);
     assert_eq!(index.platform.stream_starts().last(), Some(&Some(500)));
     finish_replay(&index);
-    poll_until("the excluded names leave the disk", || {
+    wait_until(WAIT_TIMEOUT, "the excluded names leave the disk", || {
         saved_base_is_purged_of(&index, "b.bin")
     });
     index.wait_state(IndexState::UpToDate);

@@ -1,5 +1,3 @@
-use crate::common;
-
 use std::sync::Arc;
 
 use axopane_lib::ipc::types::{
@@ -36,7 +34,6 @@ fn top_level_token(response: &axopane_lib::ipc::types::LoadNativeMenuResponse) -
 #[test]
 fn fake_provider_covers_backend_dedupe_and_submenus() {
     let service = NativeMenuService::new(Arc::new(FakeNativeMenuProvider));
-    assert_eq!(common::bootstrap_message(), "phase-1-common");
 
     let response = service.load_menu(fixture_folder_request("req-provider"));
 

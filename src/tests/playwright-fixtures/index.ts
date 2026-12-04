@@ -1,32 +1,37 @@
-import type { IpcCommandMap } from '@/lib/types/ipc'
-import { fixtures } from '../fixtures'
-import { contextMenuFixtures } from './context-menu'
-import { itemsSortReadyResponse } from './item-counts'
-import { searchIndexCommandFixtures } from './search-index'
-import { shellFixtures } from './shell'
+import * as breadcrumbs from './breadcrumbs'
+import * as contextMenu from './context-menu'
+import * as fileTypes from './file-types'
+import * as itemCounts from './item-counts'
+import * as paneViews from './pane-views'
+import * as queue from './queue'
+import * as relativeDates from './relative-dates'
+import * as search from './search'
+import * as searchIndex from './search-index'
+import * as shell from './shell'
+import * as states from './states'
+import * as tree from './tree'
+import * as treeStates from './tree-states'
 
-export { resolveThumbnailFixtureBatch, thumbnailFixture } from './pane-views'
+export {
+  getFixtureResponse,
+  resolveThumbnailFixtureBatch,
+  thumbnailFixture,
+} from './command-registry'
+export { screenshotScenarios, type PlaywrightScenario } from './e2e'
+export type { TreeChildrenByPath } from './tree-states'
 
-const registry: Partial<{
-  [CommandName in keyof IpcCommandMap]: IpcCommandMap[CommandName]['response']
-}> = {
-  ...fixtures,
-  ...shellFixtures,
-  ...searchIndexCommandFixtures,
-  request_visible_item_counts: undefined,
-  sort_active_items: itemsSortReadyResponse,
-  load_native_menu: contextMenuFixtures.emptyNativeExtras,
-}
-
-export function getFixtureResponse<CommandName extends keyof IpcCommandMap>(command: CommandName) {
-  if (!(command in registry)) {
-    throw new Error(`[playwright] Unmocked Tauri IPC command: ${String(command)}`)
-  }
-
-  const response = registry[command]
-  if (response === undefined) {
-    return undefined as IpcCommandMap[CommandName]['response']
-  }
-
-  return structuredClone(response)
+export const playwrightFixtures = {
+  breadcrumbs,
+  contextMenu,
+  fileTypes,
+  itemCounts,
+  paneViews,
+  queue,
+  relativeDates,
+  search,
+  searchIndex,
+  shell,
+  states,
+  tree,
+  treeStates,
 }

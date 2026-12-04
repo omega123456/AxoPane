@@ -1,10 +1,10 @@
+use crate::common::wait::{WAIT_TIMEOUT, wait_until};
 use axopane_lib::ops::{OpItem, OpKind, OpStatus, OpsService, StartOpRequest};
 use axopane_lib::volumes::VolumeInfo;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tempfile::tempdir;
 use zip::ZipArchive;
 
@@ -48,23 +48,8 @@ fn archive_work_is_queued_and_reports_completion_through_ops() {
             .any(|entry| entry.progress.operation_id == id)
     );
 
-    let deadline = Instant::now() + Duration::from_secs(1);
-    while Instant::now() < deadline {
-        if service.snapshot().iter().any(|entry| {
-            entry.progress.operation_id == id && entry.progress.status == OpStatus::Completed
-        }) {
-            break;
-        }
-        thread::yield_now();
-    }
+    wait_for_completion(&service, &id);
     assert!(archive_dir.join("source.zip").exists());
-    assert!(
-        service
-            .snapshot()
-            .iter()
-            .any(|entry| entry.progress.operation_id == id
-                && entry.progress.status == OpStatus::Completed)
-    );
 }
 
 fn nested_payload(root: &std::path::Path) -> std::path::PathBuf {
@@ -91,10 +76,9 @@ fn is_completed(service: &OpsService, id: &str) -> bool {
 }
 
 fn wait_for_completion(service: &OpsService, id: &str) {
-    let deadline = Instant::now() + Duration::from_secs(1);
-    while Instant::now() < deadline && !is_completed(service, id) {
-        thread::yield_now();
-    }
+    wait_until(WAIT_TIMEOUT, "the archive operation to complete", || {
+        is_completed(service, id)
+    });
 }
 
 fn archive_members(archive_path: &std::path::Path) -> BTreeMap<String, Vec<u8>> {

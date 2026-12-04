@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use base64::Engine;
 use time::OffsetDateTime;
@@ -16,6 +16,8 @@ use axopane_lib::thumbnails::{
     MAX_RESULT_BYTES_PER_BATCH, MAX_RESULTS_PER_BATCH, ThumbnailService,
 };
 use tempfile::tempdir;
+
+use crate::common::wait::{WAIT_TIMEOUT, wait_until};
 
 fn candidate(path: &Path) -> ThumbnailCandidate {
     let metadata = fs::metadata(path).expect("metadata");
@@ -80,13 +82,11 @@ fn fake_provider_emits_contextual_ready_and_negative_results_in_a_timed_batch() 
     service.flush_due();
     assert!(events.lock().expect("events").is_empty());
     *now.lock().expect("clock") = 16;
-    let deadline = Instant::now() + Duration::from_secs(1);
-    while events.lock().expect("events").len() < 3 {
+    wait_until(WAIT_TIMEOUT, "all three thumbnail events", || {
         service.flush_due();
-        assert!(Instant::now() < deadline, "events timed out");
         *now.lock().expect("clock") += 16;
-        std::thread::yield_now();
-    }
+        events.lock().expect("events").len() >= 3
+    });
     let events = events.lock().expect("events");
     assert!(
         events
@@ -120,11 +120,9 @@ fn eight_results_flush_immediately_without_advancing_the_clock() {
         })
         .collect();
     service.request(requests);
-    let deadline = Instant::now() + Duration::from_secs(1);
-    while batches.lock().expect("batches").is_empty() {
-        assert!(Instant::now() < deadline, "batch timed out");
-        std::thread::yield_now();
-    }
+    wait_until(WAIT_TIMEOUT, "the full batch to flush", || {
+        !batches.lock().expect("batches").is_empty()
+    });
     assert_eq!(
         batches.lock().expect("batches")[0].len(),
         MAX_RESULTS_PER_BATCH
@@ -177,13 +175,11 @@ fn progressive_provider_emits_low_then_high_quality() {
         received.lock().expect("events").extend(batch)
     }));
     service.request(vec![(subscriber("tab"), candidate(&path))]);
-    let deadline = Instant::now() + Duration::from_secs(1);
-    while events.lock().expect("events").len() < 2 {
+    wait_until(WAIT_TIMEOUT, "both progressive provider results", || {
         *now.lock().expect("clock") += 16;
         service.flush_due();
-        std::thread::yield_now();
-        assert!(Instant::now() < deadline, "provider did not run");
-    }
+        events.lock().expect("events").len() >= 2
+    });
     let qualities = events
         .lock()
         .expect("events")
@@ -265,11 +261,9 @@ fn immediate_progressive_results_respect_the_byte_batch_limit() {
         .expect("provider started");
     release_sender.send(()).expect("release provider");
 
-    let deadline = Instant::now() + Duration::from_secs(1);
-    while batches.lock().expect("batches").len() < 2 {
-        assert!(Instant::now() < deadline, "preview batches timed out");
-        std::thread::yield_now();
-    }
+    wait_until(WAIT_TIMEOUT, "both preview batches", || {
+        batches.lock().expect("batches").len() >= 2
+    });
     let batches = batches.lock().expect("batches");
     assert_eq!(batches[0].len(), 1);
     assert_eq!(batches[1].len(), 1);

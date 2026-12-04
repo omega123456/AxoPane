@@ -1,5 +1,3 @@
-use crate::common;
-
 use std::collections::{HashSet, VecDeque};
 use std::fs;
 use std::path::Path;
@@ -13,6 +11,8 @@ use axopane_lib::ops::{
 };
 use axopane_lib::volumes::VolumeInfo;
 use tempfile::tempdir;
+
+use crate::common::wait::{WAIT_TIMEOUT, wait_for_value, wait_until};
 
 fn volume(mount: &str) -> VolumeInfo {
     VolumeInfo {
@@ -127,32 +127,43 @@ fn pending_delete_state(id: &str, items: Vec<OpItem>) -> OpState {
     )
 }
 
-/// Wait for a predicate over the latest progress snapshot, polling quickly.
-///
-/// The deadline is a safety-net ceiling, not the expected runtime (passing
-/// runs settle in well under 100ms) — it's set generously above that so the
-/// background worker thread has headroom to get scheduled under the CPU
-/// contention of a full parallel `cargo nextest` run, rather than spuriously
-/// timing out under load while still failing fast on a genuine hang.
 fn wait_for<F>(service: &OpsService, id: &str, predicate: F)
 where
     F: Fn(&OpProgress) -> bool,
 {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        let reached = service
+    wait_until(WAIT_TIMEOUT, &format!("operation {id}"), || {
+        service
             .snapshot()
             .into_iter()
             .find(|snapshot| snapshot.progress.operation_id == id)
-            .is_some_and(|snapshot| predicate(&snapshot.progress));
-        if reached {
-            return;
-        }
-        if Instant::now() >= deadline {
-            panic!("timed out waiting for operation {id}");
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
+            .is_some_and(|snapshot| predicate(&snapshot.progress))
+    });
+}
+
+fn is_listed(service: &OpsService, id: &str) -> bool {
+    service
+        .snapshot()
+        .iter()
+        .any(|snapshot| snapshot.progress.operation_id == id)
+}
+
+fn wait_for_auto_removal(service: &OpsService, removed_ids: &Mutex<Vec<String>>, id: &str) {
+    wait_until(
+        WAIT_TIMEOUT,
+        &format!("operation {id} to be auto-removed"),
+        || !is_listed(service, id),
+    );
+    wait_until(
+        WAIT_TIMEOUT,
+        &format!("a removed event for operation {id}"),
+        || {
+            removed_ids
+                .lock()
+                .expect("removed lock")
+                .iter()
+                .any(|removed| removed == id)
+        },
+    );
 }
 
 fn unsized_item(path: &Path, name: &str) -> OpItem {
@@ -194,8 +205,6 @@ fn copies_files_into_destination_and_completes() {
         progress.status == OpStatus::Completed
     });
     assert!(dest.join("alpha.txt").exists());
-
-    assert_eq!(common::bootstrap_message(), "phase-1-common");
 }
 
 #[cfg(unix)]
@@ -1062,32 +1071,7 @@ fn completed_jobs_auto_remove_after_retention() {
         progress.status == OpStatus::Completed
     });
 
-    let deadline = Instant::now() + Duration::from_secs(2);
-    loop {
-        let present = service
-            .snapshot()
-            .iter()
-            .any(|snapshot| snapshot.progress.operation_id == id);
-        if !present {
-            break;
-        }
-        if Instant::now() >= deadline {
-            panic!("completed operation was not auto-removed");
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-
-    // The UI is told to prune the card via the removed emitter.
-    let deadline = Instant::now() + Duration::from_secs(2);
-    loop {
-        if removed_ids.lock().expect("removed lock").contains(&id) {
-            break;
-        }
-        if Instant::now() >= deadline {
-            panic!("completed operation did not emit a removed event");
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    wait_for_auto_removal(&service, &removed_ids, &id);
 }
 
 #[test]
@@ -1121,31 +1105,7 @@ fn cancelled_jobs_auto_remove_after_retention() {
         progress.status == OpStatus::Cancelled
     });
 
-    let deadline = Instant::now() + Duration::from_secs(2);
-    loop {
-        let present = service
-            .snapshot()
-            .iter()
-            .any(|snapshot| snapshot.progress.operation_id == pending);
-        if !present {
-            break;
-        }
-        if Instant::now() >= deadline {
-            panic!("cancelled operation was not auto-removed");
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-
-    let deadline = Instant::now() + Duration::from_secs(2);
-    loop {
-        if removed_ids.lock().expect("removed lock").contains(&pending) {
-            break;
-        }
-        if Instant::now() >= deadline {
-            panic!("cancelled operation did not emit a removed event");
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    wait_for_auto_removal(&service, &removed_ids, &pending);
 
     service.resolve_conflict(
         &blocker,
@@ -1197,14 +1157,18 @@ fn failed_jobs_persist_and_can_retry() {
     assert!(failure.contains(missing.to_string_lossy().as_ref()));
     assert!(failure.contains(dest.join("missing.txt").to_string_lossy().as_ref()));
 
-    // It persists (retention does not remove failed ops).
-    std::thread::sleep(Duration::from_millis(80));
-    assert!(
-        service
-            .snapshot()
-            .iter()
-            .any(|snapshot| snapshot.progress.operation_id == id)
+    let later_source = dir.path().join("later.txt");
+    let later = service.start_op(StartOpRequest {
+        kind: OpKind::Copy,
+        destination_dir: dest.to_string_lossy().into_owned(),
+        items: vec![seed_file(&later_source, 1)],
+    });
+    wait_until(
+        WAIT_TIMEOUT,
+        "the later completed operation to outlive its retention",
+        || !is_listed(&service, &later),
     );
+    assert!(is_listed(&service, &id));
 
     // Now create the source and retry; it should succeed.
     fs::write(&missing, b"now-present").expect("create source");
@@ -1891,27 +1855,17 @@ fn pause_during_active_copy_halts_then_resumes() {
         items,
     });
 
-    // Pause repeatedly until we observe the Paused status (or the op finishes,
-    // in which case pausing was a harmless no-op).
-    let deadline = Instant::now() + Duration::from_secs(2);
-    let mut saw_pause = false;
-    loop {
+    let settled_status = wait_for_value(WAIT_TIMEOUT, "the copy to pause or finish", || {
         service.pause_op(&id);
-        let status = service
+        service
             .snapshot()
             .into_iter()
             .find(|snapshot| snapshot.progress.operation_id == id)
-            .map(|snapshot| snapshot.progress.status);
-        if status == Some(OpStatus::Paused) {
-            saw_pause = true;
-            break;
-        }
-        if status == Some(OpStatus::Completed) || Instant::now() >= deadline {
-            break;
-        }
-    }
+            .map(|snapshot| snapshot.progress.status)
+            .filter(|status| matches!(status, OpStatus::Paused | OpStatus::Completed))
+    });
 
-    if saw_pause {
+    if settled_status == OpStatus::Paused {
         service.resume_op(&id);
     }
     wait_for(&service, &id, |progress| {
