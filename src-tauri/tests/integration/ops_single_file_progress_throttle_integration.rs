@@ -1,11 +1,3 @@
-// Whitebox integration tests for Phase 1 of the Tier-1 performance plan:
-// throttling single-file transfer progress and capping `OpProgress.item_names`.
-//
-// These tests need access to private items (`TransferThrottle`, the throttled
-// emit helpers, `compress_item_with_progress`, `extract_item_with_progress`),
-// so `ops_private_integration.rs` loads this file as a child of its single
-// source-included ops module.
-
 #[cfg(test)]
 mod tests {
     use super::super::archive::*;
@@ -59,9 +51,6 @@ mod tests {
         }
     }
 
-    /// `OpProgress.item_names` carries a bounded preview of the top-level
-    /// names for the card's expandable selection list; `total_items` (which the
-    /// UI's "+K more" count reads) still reflects the full count.
     #[test]
     fn op_progress_lists_item_names_within_the_preview_limit() {
         let items = vec![
@@ -82,13 +71,9 @@ mod tests {
                 "d.txt".to_string()
             ]
         );
-        // The "+K more" count comes from `total_items`, which stays the full
-        // top-level item count even though `item_names` is only a preview.
         assert_eq!(progress.total_items, 4);
     }
 
-    /// A single top-level item still reports its one name (no truncation
-    /// artifact for the common case).
     #[test]
     fn op_progress_keeps_a_single_item_name_untouched() {
         let state =
@@ -98,13 +83,6 @@ mod tests {
         assert_eq!(progress.total_items, 1);
     }
 
-    /// Directly exercises the throttle guard (`maybe_emit_transfer`, driven
-    /// through `begin_file_progress` / `report_chunk_progress` /
-    /// `finish_file_progress`) with a manually stepped clock: emissions spaced
-    /// under the 90 ms interval are swallowed; once the interval elapses, the
-    /// next call emits. This is the same throttle now shared by the
-    /// single-file transfer path (Phase 1 threads it through
-    /// `copy_path_with_total_discovery`'s non-directory branch).
     #[test]
     fn single_file_transfer_throttle_spaces_emissions_by_the_interval() {
         let ControllableClock {
@@ -122,8 +100,6 @@ mod tests {
 
         let mut throttle = TransferThrottle::new(base, PROGRESS_EMIT_INTERVAL);
 
-        // t=0: begin fires at the same instant the throttle was created, so it
-        // is swallowed (0ms elapsed < 90ms interval).
         begin_file_progress(
             &context,
             FileProgressStart {
@@ -137,7 +113,6 @@ mod tests {
             "begin at t=0 should be throttled"
         );
 
-        // t=50ms: still under the interval, swallowed.
         *clock.lock().expect("clock lock") = base + Duration::from_millis(50);
         report_chunk_progress(&context, 10, Some(&mut throttle));
         assert!(
@@ -145,7 +120,6 @@ mod tests {
             "chunk at t=50ms should still be throttled"
         );
 
-        // t=100ms: interval elapsed (>= 90ms since last_emit at t=0), emits.
         *clock.lock().expect("clock lock") = base + Duration::from_millis(100);
         report_chunk_progress(&context, 10, Some(&mut throttle));
         {
@@ -153,7 +127,6 @@ mod tests {
             assert_eq!(log.len(), 1, "chunk at t=100ms should emit exactly once");
         }
 
-        // t=150ms: only 50ms since the last emit (t=100ms) — throttled again.
         *clock.lock().expect("clock lock") = base + Duration::from_millis(150);
         report_chunk_progress(&context, 10, Some(&mut throttle));
         assert_eq!(
@@ -162,7 +135,6 @@ mod tests {
             "chunk at t=150ms should still be throttled (only 50ms since last emit)"
         );
 
-        // t=300ms: interval elapsed again, `finish_file_progress` emits.
         *clock.lock().expect("clock lock") = base + Duration::from_millis(300);
         finish_file_progress(&context, Some(&mut throttle));
         assert_eq!(
@@ -171,8 +143,6 @@ mod tests {
             "finish at t=300ms should emit"
         );
 
-        // The operation terminal snapshot is unconditional: `advance_item`
-        // always emits regardless of the throttle's internal state.
         *clock.lock().expect("clock lock") = base + Duration::from_millis(301);
         let tracked_item = { context.shared_operation.lock().expect("op lock").items[0].clone() };
         advance_item(&context, &tracked_item);
@@ -183,14 +153,6 @@ mod tests {
         );
     }
 
-    /// Compressing a many-small-member source tree shares a single throttle
-    /// across every member (Phase 1's `compress_item_with_progress` change).
-    /// With real (fast) wall-clock timing, the whole operation completes in
-    /// well under the 90 ms interval, so the intra-member emit helpers
-    /// (`begin_file_progress`/`finish_file_progress`/`report_chunk_progress`)
-    /// collectively emit at most once — not twice per member (which an
-    /// unthrottled or per-member-fresh-throttle implementation would do for
-    /// 6 members: up to 12 intra-member events).
     #[test]
     fn compress_shares_one_throttle_across_many_small_members() {
         let fixture = tempdir().expect("temp dir");
@@ -230,9 +192,6 @@ mod tests {
         );
     }
 
-    /// Extracting a many-small-member archive shares a single throttle across
-    /// every archive entry (Phase 1's `extract_item_with_progress` change),
-    /// mirroring the compress-side assertion above.
     #[test]
     fn extract_shares_one_throttle_across_many_small_members() {
         let fixture = tempdir().expect("temp dir");
@@ -287,10 +246,6 @@ mod tests {
         );
     }
 
-    /// `OpState::progress()` no longer clones every top-level item name: this
-    /// is a behavioral proxy (rather than an allocation-counting test) that
-    /// confirms the preview stays capped even when the operation has far more
-    /// items than the preview size, so the per-tick clone is bounded.
     #[test]
     fn op_progress_preview_stays_bounded_for_large_selections() {
         let items: Vec<OpItem> = (0..500)

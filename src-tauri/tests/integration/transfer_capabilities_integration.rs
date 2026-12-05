@@ -1,6 +1,3 @@
-//! Capability and rename-first integration coverage.  These tests use only
-//! adapter facts/fakes; no platform copy API or machine-global service runs.
-
 use std::io;
 use std::path::Path;
 
@@ -33,8 +30,6 @@ fn portable_adapter_always_selects_portable_unsupported_platform() {
         adapter.select(TransferRequirements::default()),
         AdapterSelection::Portable(PortableReason::UnsupportedPlatform)
     );
-    // Confirms the selection is unconditional regardless of requested
-    // requirements (the portable adapter never claims native capabilities).
     assert_eq!(
         adapter.select(TransferRequirements {
             sparse: true,
@@ -229,12 +224,6 @@ fn manifests_and_admission_are_progressive_and_atomic() {
     assert!(admission.classes.contains(&JobClass::Throughput));
 }
 
-/// A real file copy must run the capability-adapter selection decision
-/// (`worker::select_adapter`) rather than leaving it dead scaffolding.
-/// `select_adapter` is `test-utils`-gated to always resolve to
-/// `Portable(UnsupportedPlatform)`, so this observes the decision via the
-/// `test-utils`-only call counter instead of the (unreachable in tests)
-/// native selection outcome.
 #[test]
 fn real_file_copy_invokes_capability_adapter_selection() {
     let fixture = tempfile::tempdir().expect("temp dir");
@@ -252,10 +241,6 @@ fn real_file_copy_invokes_capability_adapter_selection() {
     assert_eq!(std::fs::read(&target).expect("dest contents"), b"payload");
 }
 
-/// `move_path` on the same filesystem must go through the shared
-/// `rename_or_cross_device` helper and land via a plain rename: the source
-/// disappears, the destination has the exact original bytes, and no
-/// leftover copy/delete side effects occur.
 #[test]
 fn move_path_same_filesystem_uses_rename_first() {
     let fixture = tempfile::tempdir().expect("temp dir");

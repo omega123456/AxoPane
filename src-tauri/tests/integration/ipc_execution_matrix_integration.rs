@@ -1,6 +1,3 @@
-//! Execution-matrix regression coverage. These assertions exercise owned,
-//! in-memory executors only; `test-utils` never reaches machine-global APIs.
-
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
@@ -63,8 +60,6 @@ fn fixed_ipc_queue_rejects_overload_without_spawning_more_workers() {
     let started = Arc::new(AtomicUsize::new(0));
     let mut callers = Vec::new();
 
-    // Occupy every fixed worker first. Each task waits on a channel rather
-    // than a delay, so the queue state is deterministic on every platform.
     for index in 0..4 {
         let executor = Arc::clone(&executor);
         let started = Arc::clone(&started);

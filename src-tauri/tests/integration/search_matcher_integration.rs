@@ -50,7 +50,6 @@ fn fuzzy_needs_three_characters_and_picks_the_tightest_window() {
     assert_eq!(found.tier, CONTAINS);
     let fuzzy = token("abc", "a_xab-c", FILE).expect("fuzzy");
     assert_eq!(fuzzy.tier, FUZZY);
-    // a(3) b(4) c(6), not the first `a` at 0.
     assert_eq!(fuzzy.ranges, vec![(3, 5), (6, 7)]);
     assert_eq!(token("", "anything", FILE), None);
 }

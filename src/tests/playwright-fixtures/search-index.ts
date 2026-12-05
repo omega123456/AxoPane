@@ -10,10 +10,8 @@ import { macIndexStatus } from '@/tests/utils/index-status-fixtures'
 const BUILD_CACHE = '/Users/alex/Projects/app/build-cache'
 const NODE_MODULES = '/Users/alex/Projects/web/node_modules'
 
-/** The excluded folders the Search index screenshots start with. */
 export const searchIndexExclusions = [BUILD_CACHE, NODE_MODULES]
 
-/** The path typed into the add field for the validation-message screenshot. */
 export const searchIndexTypedInsideExisting = `${NODE_MODULES}/react`
 
 export const searchIndexUpToDate: FolderSizeIndexStatus = macIndexStatus()
@@ -32,7 +30,6 @@ export const searchIndexOff: FolderSizeIndexStatus = macIndexStatus({
   fileNamesAvailable: false,
 })
 
-/** Both index toggles on, as the running-index scenarios need. */
 export const searchIndexTogglesOn = { indexFolders: true, indexFiles: true }
 
 export const searchIndexInsideExisting: AddIndexExclusionResponse = {
@@ -48,7 +45,6 @@ export const searchIndexAfterRemovingBuildCache: IndexExclusionsResponse = {
 
 const noPickedFolders: PickIndexExclusionsResponse = { paths: [] }
 
-/** The saved index the Search index screenshots describe. */
 export const searchIndexStorage: FolderSizeIndexStorage = {
   directory: '/Users/alex/Library/Caches/com.axopane.app',
   sizeBytes: 78_643_200,
@@ -56,7 +52,6 @@ export const searchIndexStorage: FolderSizeIndexStorage = {
   fileCount: 4_193_422,
 }
 
-/** Defaults for the exclusion commands; scenarios override them per screenshot. */
 export const searchIndexCommandFixtures = {
   add_index_exclusion: { exclusions: [], outcomes: [] } satisfies AddIndexExclusionResponse,
   remove_index_exclusion: { exclusions: [] } satisfies IndexExclusionsResponse,

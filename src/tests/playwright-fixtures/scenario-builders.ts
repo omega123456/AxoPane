@@ -14,7 +14,6 @@ export type CommandMap = Partial<{
   [CommandName in keyof IpcCommandMap]: IpcCommandMap[CommandName]['response']
 }>
 
-/** A message (thrown as an `Error`) or a typed rejection thrown as-is. */
 export type ErrorMap = Partial<Record<keyof IpcCommandMap, string | { kind: string }>>
 export type DelayMap = Partial<Record<keyof IpcCommandMap, number>>
 export type EventMap = Partial<{
@@ -28,10 +27,6 @@ export type PlaywrightScenario = {
   events?: EventMap
   treeChildrenByPath?: TreeChildrenByPath
   thumbnailFixture?: ThumbnailFixture
-  // Forces the app's platform detection for this scenario regardless of the
-  // host OS the Playwright run happens on. The native shell-extension menu
-  // section only exists on Windows, so the native-menu scenarios pin
-  // `'windows'` to stay deterministic on macOS CI/dev machines too.
   platform?: PlatformOs
 }
 

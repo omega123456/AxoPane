@@ -217,7 +217,6 @@ describe('buildAppContextMenuContent', () => {
         'Calculate size',
       )
 
-    // No size state yet (e.g. a pane over the auto-size cap) counts as unknown.
     expect(folderCalculateRow()?.hidden).toBe(false)
     usePanesStore
       .getState()
@@ -250,7 +249,6 @@ describe('buildAppContextMenuContent', () => {
       )
     const treeRow = () => rowNamed(treeMenu(folderEntry.path, 'macos'), 'Calculate size')
 
-    // A folder with no size state counts as unknown.
     expect(calculateRow()?.hidden).toBe(false)
     expect(treeRow()?.hidden).toBe(false)
 

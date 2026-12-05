@@ -1,8 +1,3 @@
-//! Coverage for `watch::patch`'s revisioned delta / replace-view /
-//! metadata-only patch construction (Phase 5's watch-driven directory-session
-//! updates). Exercises `classify_patch` end-to-end through its public
-//! surface, plus the `SessionPatch` accessor methods.
-
 use crate::common::fs_fixtures::directory_entry_fixture;
 use crate::common::{LEFT_PANE, RIGHT_PANE};
 use axopane_lib::directory_session::model::{
@@ -38,15 +33,7 @@ const SNAKE_CASE_PATCH_KEYS: [&str; 5] = [
     "total_rows",
 ];
 
-/// Guards the Rust->TypeScript wire contract: the frontend reads `paneId` /
-/// `tabId` / `previousBaseline` / `nextBaseline` / `totalRows` (and, for the
-/// nested row deltas, `rowIndex`). A plain `#[serde(rename_all = "camelCase")]`
-/// on a tagged enum only renames the *variant tags*, not the fields inside
-/// struct variants, so without `rename_all_fields` these serialize as
-/// snake_case and the frontend silently drops every patch (its pane/tab guard
-/// sees `undefined`). This asserts the serialized JSON, not a Rust round-trip
-/// (a round-trip agrees with itself regardless of casing and would not catch
-/// the cross-language mismatch).
+// serde's rename_all on a tagged enum renames only variant tags, not struct-variant fields.
 #[test]
 fn session_patch_serializes_struct_variant_fields_as_camel_case() {
     let patch = classify_patch(ClassifyPatchInput {
@@ -281,7 +268,6 @@ fn classify_patch_falls_back_to_replace_view_for_multiple_changes() {
 
 #[test]
 fn classify_patch_falls_back_to_replace_view_when_removal_row_count_mismatches() {
-    // Row count shrank by 2 while only 1 removal was reported: ambiguous.
     let previous = vec![
         directory_entry_fixture("/a", "a"),
         directory_entry_fixture("/b", "b"),
@@ -306,9 +292,6 @@ fn classify_patch_falls_back_to_replace_view_when_removal_row_count_mismatches()
 
 #[test]
 fn classify_patch_falls_back_to_replace_view_when_removed_row_still_present() {
-    // Reported "removed" path is still present at the same index in
-    // next_view (a different row was actually removed): something more
-    // than a simple removal happened.
     let previous = vec![
         directory_entry_fixture("/a", "a"),
         directory_entry_fixture("/b", "b"),
@@ -336,7 +319,6 @@ fn classify_patch_falls_back_to_replace_view_when_removed_row_still_present() {
 
 #[test]
 fn classify_patch_falls_back_to_replace_view_when_insert_row_count_mismatches() {
-    // Row count grew by 2 for a single reported changed path: ambiguous.
     let previous = vec![directory_entry_fixture("/a", "a")];
     let next = vec![
         directory_entry_fixture("/a", "a"),
@@ -361,8 +343,6 @@ fn classify_patch_falls_back_to_replace_view_when_insert_row_count_mismatches() 
 
 #[test]
 fn classify_patch_falls_back_to_replace_view_when_insert_reorders_surrounding_rows() {
-    // A single new path but the surrounding rows do not line up 1:1 in
-    // order: treated as ambiguous rather than a pure insert.
     let previous = vec![
         directory_entry_fixture("/a", "a"),
         directory_entry_fixture("/z", "z"),
@@ -390,8 +370,6 @@ fn classify_patch_falls_back_to_replace_view_when_insert_reorders_surrounding_ro
 
 #[test]
 fn classify_patch_falls_back_to_replace_view_when_update_moves_row() {
-    // Changed path exists in both views but at a different index: an
-    // in-place update cannot be expressed unambiguously.
     let previous = vec![
         directory_entry_fixture("/a", "a"),
         directory_entry_fixture("/b", "b"),
@@ -420,9 +398,6 @@ fn classify_patch_falls_back_to_replace_view_when_update_moves_row() {
 
 #[test]
 fn classify_patch_falls_back_to_replace_view_when_changed_path_missing_from_next_view() {
-    // Reported "changed" path is not even present in next_view (e.g. it was
-    // both changed and then immediately removed by a later event) — cannot
-    // resolve to a single delta.
     let previous = vec![
         directory_entry_fixture("/a", "a"),
         directory_entry_fixture("/b", "b"),

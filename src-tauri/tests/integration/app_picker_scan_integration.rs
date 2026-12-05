@@ -1,8 +1,3 @@
-//! `app_picker::scan` is pure and takes its roots as a parameter, so these
-//! tests build a synthetic directory tree under a `tempfile::TempDir` instead
-//! of touching the real `/Applications`, satisfying the project's rule that
-//! tests never depend on real machine-global filesystem state.
-
 use axopane_lib::app_picker::scan::scan_app_roots;
 use std::fs;
 use std::path::PathBuf;

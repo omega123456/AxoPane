@@ -51,8 +51,6 @@ fn rebuild_found_the_unreported_file(index: &Harness) -> bool {
     found && index.state() == IndexState::UpToDate
 }
 
-/// Names merged by the rebuild are only seen after it published `Indexing`,
-/// so `UpToDate` afterwards means the rebuild finished.
 fn wait_for_rebuild_to_find_the_unreported_file(index: &Harness) {
     wait_until(WAIT_TIMEOUT, "rebuild finished", || {
         rebuild_found_the_unreported_file(index)

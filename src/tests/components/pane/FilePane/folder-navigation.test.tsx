@@ -128,11 +128,7 @@ describe('FilePane folder navigation and focus', () => {
     await user.dblClick(within(pane).getByRole('row', { name: /Alpha/ }))
     await screen.findByRole('row', { name: /Nested A/ })
 
-    // Selecting inside the child must not defeat the highlight on the way up.
     await user.click(within(pane).getByRole('row', { name: /Nested A/ }))
-    // Navigate up one level directly (goUp delegates here; other tests in this
-    // file stub the goUp action on the store, and zustand reset() does not
-    // restore actions, so the wrapper itself is covered by the store tests).
     await act(async () => {
       await usePanesStore.getState().navigatePane('left', TEST_ROOT)
     })

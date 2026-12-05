@@ -196,9 +196,6 @@ fn manual_sizer_does_not_follow_symlinks() {
     assert_eq!(size, 7);
 }
 
-// Under `test-utils`, the Windows Everything backend must compile to an
-// in-memory fake that never loads the real DLL and always reports the service as
-// unavailable — asserting the safe fallback, never a real-API success.
 #[cfg(all(windows, feature = "test-utils"))]
 #[test]
 fn everything_stub_reports_unavailable_under_test_utils() {
@@ -380,12 +377,7 @@ fn size_service_cancel_removes_a_requested_manual_job() {
     let target = root.to_string_lossy().into_owned();
     request_manual(&service, vec![target.clone()]);
 
-    // The job is registered synchronously by `request_paths`, so cancelling
-    // immediately — before its walk could finish — reliably finds and removes
-    // it. (A mid-walk cancel actually aborting the traversal is covered by
-    // `manual_sizer_honors_cancellation`.)
     assert!(service.cancel(&target));
-    // The registry entry is gone, so a second cancel finds nothing.
     assert!(!service.cancel(&target));
 }
 
@@ -408,11 +400,6 @@ fn size_service_cancel_many_removes_only_requested_in_flight_jobs() {
     let service = manual_only_service(Duration::from_secs(5));
     request_manual(&service, roots.clone());
 
-    // `request_paths` registers every job synchronously before it returns, so
-    // cancelling right away — before any multi-file walk could possibly finish
-    // — deterministically reports exactly the requested-and-registered jobs.
-    // Cancelling alpha/beta plus a path that was never requested reports only
-    // the two real jobs.
     let cancelled = service.cancel_many(&[
         roots[0].clone(),
         roots[1].clone(),
@@ -424,18 +411,12 @@ fn size_service_cancel_many_removes_only_requested_in_flight_jobs() {
     ]);
     assert_eq!(cancelled, 2);
 
-    // gamma was left untouched, so a follow-up batch still finds it cancellable.
     assert_eq!(service.cancel_many(&[roots[2].clone()]), 1);
-    // Every job is now gone from the registry.
     assert_eq!(service.cancel_many(&roots), 0);
 }
 
 #[test]
 fn queued_manual_jobs_are_skipped_once_cancelled() {
-    // Reproduce the "huge folder, then navigate away" case: far more jobs than
-    // the worker pool can run at once, cancelled the instant they are queued.
-    // The backlog must be skipped without walking every folder, so the
-    // registry drains promptly and almost nothing produces a Ready result.
     let fixture = TempTree::new();
     let mut paths = Vec::new();
     for index in 0..200 {
@@ -448,11 +429,8 @@ fn queued_manual_jobs_are_skipped_once_cancelled() {
     let service = manual_only_service(Duration::from_secs(5));
     let updates = request_manual(&service, paths.clone());
 
-    // Cancel the whole batch immediately; the vast majority are still queued
-    // behind the bounded pool and must take the pre-work skip branch.
     service.cancel_many(&paths);
 
-    // The registry drains quickly precisely because skipped jobs do no I/O.
     wait_until(WAIT_TIMEOUT, "the cancelled registry to drain", || {
         service.cancel_many(&paths) == 0
     });
@@ -630,14 +608,11 @@ fn everything_query_honors_cancellation_predicate() {
     let path = KNOWN_EVERYTHING_FOLDER.to_string();
     let handle = EverythingHandle::test_available(HashMap::from([(path.clone(), Some(99_u64))]));
 
-    // Not cancelled: the query runs and resolves the known size.
     let ready = handle
         .query_folder_sizes(std::slice::from_ref(&path), &|| false)
         .expect("query");
     assert_eq!(ready.get(&path).copied().flatten(), Some(99));
 
-    // Cancelled up front: the query short-circuits instead of issuing IPC for
-    // the batch, so no size is resolved for the path.
     let cancelled = handle
         .query_folder_sizes(std::slice::from_ref(&path), &|| true)
         .expect("query");
@@ -812,20 +787,10 @@ fn wait_for_updates(
     });
 }
 
-/// `SizeService::with_resource_coordinator` (and the injectable
-/// `with_everything_handle_and_coordinator` test constructor) must route
-/// manual-size traversal through the *caller-supplied* coordinator instead
-/// of a private one it builds internally. Proven here by pre-occupying every
-/// `Throughput` slot on an externally held coordinator and observing that a
-/// manual size request stays parked at `Calculating` (admission blocked)
-/// until the external holder releases its slots — a private coordinator
-/// would never see this occupancy and the job would complete immediately.
 #[test]
 fn size_service_manual_jobs_are_admitted_through_the_injected_coordinator() {
     let coordinator = Arc::new(ResourceCoordinator::new());
 
-    // Saturate every throughput slot the coordinator has so any job routed
-    // through *this* coordinator instance cannot be admitted yet.
     let mut occupying_handles = Vec::new();
     for index in 0..max_throughput_slots() {
         occupying_handles.push(
@@ -861,9 +826,6 @@ fn size_service_manual_jobs_are_admitted_through_the_injected_coordinator() {
             .all(|update| !is_terminal_size_state(update.state))
     );
 
-    // Releasing the external occupancy frees the shared coordinator's
-    // throughput lane, letting the size worker's queued admission resolve
-    // and the job complete.
     drop(occupying_handles);
     wait_for_updates(&updates, |updates| {
         updates
@@ -872,16 +834,6 @@ fn size_service_manual_jobs_are_admitted_through_the_injected_coordinator() {
     });
 }
 
-/// Regression test for the "phantom cancellation token" audit finding: two
-/// overlapping `request_paths` calls for the *same* still-in-flight path
-/// must coalesce onto one real job rather than the second call fabricating a
-/// disconnected token. Proven by holding the manual worker pool's only
-/// throughput admission open (a controlled first path occupies it) while a
-/// second request for a *different* long-running path is issued twice in a
-/// row before either could possibly complete — the second, duplicate
-/// request must not produce its own independent terminal event, and
-/// cancelling one of the two overlapping registrations must not orphan the
-/// other (the path must still resolve to exactly one terminal state).
 #[test]
 fn overlapping_requests_for_the_same_in_flight_path_coalesce_to_one_completion() {
     let fixture = TempTree::new();
@@ -894,15 +846,8 @@ fn overlapping_requests_for_the_same_in_flight_path_coalesce_to_one_completion()
 
     let service = manual_only_service(Duration::from_secs(5));
 
-    // First request registers and (once a pool worker claims it) starts
-    // walking `target`.
     let updates = request_manual(&service, vec![target.clone()]);
 
-    // A second, overlapping request for the exact same path arrives before
-    // the first could possibly have finished walking 300 files. Per the
-    // coalescing contract this must find the existing in-flight job and
-    // return its same tracked token rather than registering (or silently
-    // dropping) a second one.
     record_manual(&service, vec![target.clone()], &updates);
 
     wait_for_updates(&updates, |updates| {
@@ -922,40 +867,26 @@ fn overlapping_requests_for_the_same_in_flight_path_coalesce_to_one_completion()
          terminal event, not one per request: {recorded:?}"
     );
 
-    // The job is fully completed and untracked, not orphaned: a fresh
-    // request for the same path now starts a brand-new job instead of
-    // silently coalescing onto stale state.
     assert!(!service.cancel(&target));
 }
 
-/// A path the scheduler cannot admit as a new entry (capacity exhausted)
-/// must not leave the caller with no terminal event at all — this was the
-/// concrete, reachable form of the phantom-token bug: `register_job`
-/// returning a freshly fabricated, disconnected cancel token for a path that
-/// was never actually tracked in the scheduler or `SizeService`'s own job
-/// map, so nothing would ever call `complete_job` for it and the request
-/// would silently vanish with the caller waiting forever. With the fix, a
-/// rejected path is reported as a terminal `Error` immediately instead.
-///
-/// Exercised end-to-end through `SizeService` itself (not just the
-/// scheduler in isolation) using the test-only capacity override, so this
-/// asserts the actual production `register_job`/`enqueue_manual_job` wiring,
-/// not just the underlying data structure.
 #[test]
 fn a_manual_job_rejected_for_capacity_still_reports_a_terminal_event() {
     let coordinator = Arc::new(ResourceCoordinator::new());
-    // Capacity 1: the first path fills the only slot; a second, distinct
-    // path cannot be scheduled and must be rejected by `register_job`.
-    let service = SizeService::with_capacity_for_tests(Duration::from_secs(5), coordinator, 1);
+    let single_scheduler_slot = 1;
+    let service = SizeService::with_capacity_for_tests(
+        Duration::from_secs(5),
+        coordinator,
+        single_scheduler_slot,
+    );
 
     let fixture = TempTree::new();
     let first = fixture.root().join("first");
     let second = fixture.root().join("second");
     fs::create_dir_all(&first).expect("first");
     fs::create_dir_all(&second).expect("second");
-    // Give the first job enough files that it is still in flight (occupying
-    // the scheduler's only slot) when the second request lands.
-    for index in 0..300 {
+    let files_keeping_the_first_job_in_flight = 0..300;
+    for index in files_keeping_the_first_job_in_flight {
         fs::write(first.join(format!("file-{index}.bin")), vec![1_u8; 4096]).expect("seed file");
     }
     let first_path = first.to_string_lossy().into_owned();
@@ -963,9 +894,6 @@ fn a_manual_job_rejected_for_capacity_still_reports_a_terminal_event() {
 
     let updates = request_manual(&service, vec![first_path.clone(), second_path.clone()]);
 
-    // The rejected second path must still resolve to a terminal state
-    // promptly — it never occupies a scheduler slot, so nothing needs to
-    // "finish" for it to report in.
     wait_for_updates(&updates, |updates| {
         updates
             .iter()
@@ -980,8 +908,6 @@ fn a_manual_job_rejected_for_capacity_still_reports_a_terminal_event() {
     assert_eq!(second_terminal.state, SizeStateKind::Error);
     assert_eq!(second_terminal.source, SizeSource::Manual);
 
-    // The first path was unaffected by the rejection and still completes
-    // normally once the (only) worker pool slot processes it.
     wait_for_updates(&updates, |updates| {
         updates
             .iter()
@@ -989,15 +915,6 @@ fn a_manual_job_rejected_for_capacity_still_reports_a_terminal_event() {
     });
 }
 
-/// Confirms the manual worker pool actually joins (no leaked/blocked
-/// threads) when the owning `SizeService` is dropped, mirroring how
-/// `WatchRuntime`'s `Drop` shuts its scheduler/coordinator down
-/// deterministically. Proven by dropping a service with in-flight work
-/// still queued behind the (small) worker pool and observing `drop` itself
-/// returns promptly rather than hanging — if a worker were leaked blocked
-/// on `scheduler.next()`, the scheduler's internal state would still be
-/// reachable but the thread `JoinHandle`s would never resolve, and this
-/// call would hang past the test's own timeout.
 #[test]
 fn dropping_the_service_joins_the_worker_pool_deterministically() {
     let fixture = TempTree::new();

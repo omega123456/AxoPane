@@ -171,7 +171,6 @@ describe('buildTreeFlatModel', () => {
 
     const { rows, offsets } = buildTreeFlatModel(treeNodes, volumes)
 
-    // drives header, C:\ (a drive with a capacity bar), C:\aa, trash
     const expectedOffsets = rows.reduce<number[]>(
       (accumulator, row) => [
         ...accumulator,

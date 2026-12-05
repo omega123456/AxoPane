@@ -1,15 +1,3 @@
-//! Integration coverage for `ResourceCoordinator`: the globally bounded
-//! latency/throughput/CPU admission service later phases route real
-//! subsystem work through instead of each owning an independent thread
-//! pool.
-//!
-//! Every test proves a scheduling/fairness/deadlock-freedom/shutdown
-//! property using synthetic jobs and condition-based synchronization
-//! (crossbeam channels/barriers) — never a fixed `sleep` guess. A "job"
-//! here is just a [`JobHandle`] a test thread holds open (optionally
-//! blocking on a channel to simulate in-flight work) and then releases;
-//! the coordinator itself never runs job bodies.
-
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier};
@@ -25,10 +13,7 @@ use axopane_lib::resource_coordinator::{
 
 use crate::common::wait::{WAIT_TIMEOUT, wait_until};
 
-/// Generous bound for "this must resolve quickly" assertions. Never used as
-/// a required wait — only as an upper bound so a genuinely stuck test fails
-/// fast instead of hanging the suite.
-const PROMPT: Duration = Duration::from_millis(500);
+const STUCK_TEST_UPPER_BOUND: Duration = Duration::from_millis(500);
 
 #[test]
 fn throughput_capacity_uses_one_quarter_of_available_parallelism_with_bounds() {
@@ -56,37 +41,20 @@ fn cpu<S: Into<String>>(resources: impl IntoIterator<Item = S>) -> JobSpec {
     JobSpec::new([JobClass::Cpu], resources.into_iter().map(Into::into))
 }
 
-// ---------------------------------------------------------------------
-// Fairness: latency work is not trapped behind saturated throughput work
-// on the same resource.
-// ---------------------------------------------------------------------
-
 #[test]
 fn latency_job_is_not_starved_behind_saturated_throughput_on_the_same_resource() {
     let coordinator = ResourceCoordinator::new();
 
-    // Saturate the single throughput slot volume X may hold (a resource
-    // occupies at most one throughput slot at a time) with a long-held job.
     let hold_a = coordinator
         .submit(throughput(["vol-x"]))
         .expect("throughput a granted");
 
-    // Queue more throughput work behind the saturated per-resource
-    // throughput lane so there is a backlog contending for the same
-    // class+resource.
     let backlog_await = coordinator.submit_cancellable(throughput(["vol-x"]));
 
-    // A latency job on the SAME resource must still be granted promptly:
-    // latency and throughput are independent lanes/caps, and a resource
-    // holds at most one slot per class, not one slot shared across
-    // classes.
     let latency_handle = coordinator
         .submit(latency(["vol-x"]))
         .expect("latency job must not wait behind throughput backlog");
 
-    // The throughput backlog job must still be genuinely blocked (proves
-    // we didn't accidentally starve *it* either — just that latency work
-    // is independent of it).
     let backlog_result = backlog_await.recv_timeout(Duration::from_millis(50));
     assert!(
         backlog_result.is_err(),
@@ -97,9 +65,7 @@ fn latency_job_is_not_starved_behind_saturated_throughput_on_the_same_resource()
     drop(latency_handle);
     drop(hold_a);
 
-    // Now that the resource's only throughput slot freed up, the backlog
-    // job should resolve.
-    let granted = match backlog_await.recv_timeout(PROMPT) {
+    let granted = match backlog_await.recv_timeout(STUCK_TEST_UPPER_BOUND) {
         Ok(Ok(handle)) => handle,
         Ok(Err(error)) => panic!("expected the backlog job to be granted, got {error:?}"),
         Err(_) => panic!("backlog throughput job did not resolve once a slot freed"),
@@ -137,11 +103,6 @@ fn await_exposes_its_submission_id_for_a_coalesced_job_spec() {
     drop(handle);
     coordinator.shutdown();
 }
-
-// ---------------------------------------------------------------------
-// Global caps: across many distinct resource keys, concurrency never
-// exceeds 4 latency / adaptive throughput / 2 CPU.
-// ---------------------------------------------------------------------
 
 struct ClassLoad {
     count: usize,
@@ -230,10 +191,6 @@ fn global_caps_are_never_exceeded_across_many_resources() {
     coordinator.shutdown();
 }
 
-// ---------------------------------------------------------------------
-// Fair progress: no resource is starved indefinitely while others cycle.
-// ---------------------------------------------------------------------
-
 fn submit_and_count_grant(
     coordinator: &ResourceCoordinator,
     grants: &[AtomicUsize],
@@ -258,7 +215,6 @@ fn every_resource_makes_progress_under_repeated_contention() {
     let resources = ["r0", "r1", "r2", "r3", "r4", "r5"];
     let rounds = 8;
 
-    // Track how many times each resource was granted a throughput slot.
     let grants: Arc<Vec<AtomicUsize>> =
         Arc::new(resources.iter().map(|_| AtomicUsize::new(0)).collect());
 
@@ -290,10 +246,6 @@ fn every_resource_makes_progress_under_repeated_contention() {
 
     coordinator.shutdown();
 }
-
-// ---------------------------------------------------------------------
-// Deadlock freedom: opposing A->B / B->A resource-pair jobs make progress.
-// ---------------------------------------------------------------------
 
 #[test]
 fn opposing_resource_pair_jobs_never_deadlock_or_hold_partial_permits() {
@@ -364,26 +316,17 @@ fn mixed_cpu_and_throughput_reservations_make_progress_without_partial_holding()
     coordinator.shutdown();
 }
 
-// ---------------------------------------------------------------------
-// Cancellation and simulated volume removal release queued/acquired
-// resource sets fully.
-// ---------------------------------------------------------------------
-
 #[test]
 fn cancelling_a_queued_job_releases_no_partial_state_and_unblocks_the_queue() {
     let coordinator = ResourceCoordinator::new();
 
-    // Saturate the single throughput slot on "removable-usb".
     let hold = coordinator
         .submit(throughput(["removable-usb"]))
         .expect("first throughput job granted");
 
-    // Second job for the same resource queues behind it.
     let waiting = coordinator.submit_cancellable(throughput(["removable-usb"]));
     let id = waiting.id();
 
-    // Simulate the volume being removed / the caller abandoning the job
-    // while it is still queued: cancel it explicitly.
     coordinator.cancel(id);
 
     let result = waiting.recv();
@@ -393,9 +336,6 @@ fn cancelling_a_queued_job_releases_no_partial_state_and_unblocks_the_queue() {
         "queued job cancellation must resolve as Cancelled, not hang or silently grant"
     );
 
-    // Releasing the original holder must still work cleanly, and a fresh
-    // submission for that resource must succeed — proving the cancelled
-    // job left no phantom occupancy behind.
     drop(hold);
     let fresh = coordinator
         .submit(throughput(["removable-usb"]))
@@ -416,19 +356,12 @@ fn cancelling_an_already_granted_job_releases_its_permits() {
         .expect("first job on an empty resource is granted immediately");
     assert_eq!(handle.id(), id);
 
-    // Cancel by id even though it is already granted: `cancel` must fall
-    // back to a full release rather than being a no-op, so callers do not
-    // need to track which phase a job is in.
     coordinator.cancel(id);
 
-    // A second job for the same resource must now be immediately grantable
-    // (not blocked behind a phantom permit `cancel` failed to release).
     let second = coordinator
         .submit(throughput(["vol-a"]))
         .expect("resource freed by cancel-after-grant");
     drop(second);
-    // Dropping `handle` after the fact must be a safe no-op (idempotent
-    // release), not a double-release panic or double-decrement.
     drop(handle);
 
     let third = coordinator
@@ -439,17 +372,10 @@ fn cancelling_an_already_granted_job_releases_its_permits() {
     coordinator.shutdown();
 }
 
-// ---------------------------------------------------------------------
-// Coalescing: an equivalent duplicate job identity collapses into one.
-// ---------------------------------------------------------------------
-
 #[test]
 fn duplicate_job_identity_coalesces_into_one_reservation() {
     let coordinator = ResourceCoordinator::new();
 
-    // Saturate the single throughput slot so both coalescing submissions
-    // queue behind it, proving they share one queued reservation rather
-    // than each separately contending for the freed slot.
     let hold = coordinator
         .submit(throughput(["vol-coalesce"]))
         .expect("holder granted");
@@ -473,15 +399,11 @@ fn duplicate_job_identity_coalesces_into_one_reservation() {
         .recv()
         .expect("coalesced submission resolves via the same grant");
 
-    // Both resolve to the *same* underlying grant id, proving only one
-    // reservation was made for the pair.
     assert_eq!(handle_a.id(), handle_b.id());
 
     drop(handle_a);
     drop(handle_b);
 
-    // Resource is free again after both are dropped (idempotent double
-    // release of the same underlying grant does not leak or over-release).
     let fresh = coordinator
         .submit(throughput(["vol-coalesce"]))
         .expect("resource available after both coalesced handles dropped");
@@ -509,23 +431,20 @@ fn dropping_one_coalesced_handle_does_not_release_the_shared_reservation() {
         "coalesced submission shares the target's reservation"
     );
 
-    // Drop only the coalesced co-holder. The underlying reservation must
-    // still be held by `handle_a` — a fresh, non-coalescing submission for
-    // the same resource must queue rather than being granted immediately.
     drop(handle_b);
 
     let await_c = coordinator.submit_cancellable(throughput(["vol-coalesce-refcount"]));
-    wait_until(PROMPT, "the third submission to queue", || {
-        coordinator.pending_len() > 0
-    });
+    wait_until(
+        STUCK_TEST_UPPER_BOUND,
+        "the third submission to queue",
+        || coordinator.pending_len() > 0,
+    );
     assert_eq!(
         coordinator.pending_len(),
         1,
         "third submission must queue: the reservation is still held by the surviving co-holder"
     );
 
-    // Dropping the last live holder finally releases the reservation, which
-    // admits the queued submission.
     drop(handle_a);
     let handle_c = await_c
         .recv()
@@ -535,17 +454,10 @@ fn dropping_one_coalesced_handle_does_not_release_the_shared_reservation() {
     coordinator.shutdown();
 }
 
-// ---------------------------------------------------------------------
-// Bounded queue capacity.
-// ---------------------------------------------------------------------
-
 #[test]
 fn queue_capacity_is_finite_and_rejects_submissions_once_full() {
     let coordinator = ResourceCoordinator::new();
 
-    // Saturate the single throughput slot for "blocker" so every queued
-    // job below (which all contend for the same resource+class) is truly
-    // inadmissible and none of the backlog can drain early.
     let hold = coordinator
         .submit(throughput(["blocker"]))
         .expect("holder granted");
@@ -556,8 +468,6 @@ fn queue_capacity_is_finite_and_rejects_submissions_once_full() {
         awaits.push(waiting);
     }
 
-    // One more over the bound must be rejected immediately rather than
-    // growing the queue further.
     let overflow = coordinator.submit(throughput(["blocker"]));
     assert_eq!(overflow.err(), Some(SubmitError::QueueFull));
 
@@ -568,10 +478,6 @@ fn queue_capacity_is_finite_and_rejects_submissions_once_full() {
 
     coordinator.shutdown();
 }
-
-// ---------------------------------------------------------------------
-// Shutdown: no blocked sender/worker thread survives.
-// ---------------------------------------------------------------------
 
 #[test]
 fn shutdown_resolves_queued_jobs_and_leaves_no_blocked_thread() {
@@ -591,7 +497,7 @@ fn shutdown_resolves_queued_jobs_and_leaves_no_blocked_thread() {
     coordinator.shutdown();
 
     let outcome = done_receiver
-        .recv_timeout(PROMPT)
+        .recv_timeout(STUCK_TEST_UPPER_BOUND)
         .expect("a queued caller must be released by shutdown promptly, not left hanging");
     assert_eq!(outcome, Err(SubmitError::ShuttingDown));
 
@@ -600,11 +506,8 @@ fn shutdown_resolves_queued_jobs_and_leaves_no_blocked_thread() {
         .expect("waiter thread exits after shutdown resolves it");
     drop(hold);
 
-    // A second shutdown call must be a safe no-op (idempotent).
     coordinator.shutdown();
 
-    // Submitting after shutdown must fail fast instead of blocking forever
-    // waiting on a dispatcher that no longer exists.
     let after_shutdown = coordinator.submit(throughput(["vol-shutdown"]));
     assert_eq!(after_shutdown.err(), Some(SubmitError::ShuttingDown));
 }
@@ -614,18 +517,18 @@ fn dropping_the_coordinator_shuts_down_the_dispatcher_thread() {
     let coordinator = ResourceCoordinator::new();
     let handle = coordinator.submit(latency(["vol-drop"])).expect("granted");
     drop(handle);
-    // `Drop` for `ResourceCoordinator` calls `shutdown()`, which blocks
-    // until the dispatcher thread has actually joined — so simply
-    // returning from this test (dropping `coordinator`) is itself the
-    // assertion that no thread is leaked; a hang here fails the test via
-    // the repository's overall suite timing budget rather than needing an
-    // explicit thread-count check unavailable in stable Rust.
-    drop(coordinator);
-}
 
-// ---------------------------------------------------------------------
-// Canonical resource-key ordering: declared order does not matter.
-// ---------------------------------------------------------------------
+    let (dropped_sender, dropped_receiver) = bounded::<()>(1);
+    let dropper = std::thread::spawn(move || {
+        drop(coordinator);
+        let _ = dropped_sender.send(());
+    });
+
+    dropped_receiver
+        .recv_timeout(STUCK_TEST_UPPER_BOUND)
+        .expect("dropping the coordinator joins its dispatcher thread promptly");
+    dropper.join().expect("dropper thread exits");
+}
 
 #[test]
 fn resource_key_order_in_the_job_spec_does_not_affect_admission_identity() {
@@ -668,22 +571,11 @@ fn duplicate_resource_keys_in_a_spec_are_collapsed_before_reservation() {
     coordinator.shutdown();
 }
 
-// ---------------------------------------------------------------------
-// No worker/thread is spawned per resource: many distinct resources still
-// resolve through the same fixed dispatcher without unbounded thread growth
-// (a golden-signal proxy for "no worker spawned per volume/share/mount":
-// every one of these many-resource jobs still respects the same global
-// caps proven above, which would be impossible if each resource got its
-// own independent worker/slot budget).
-// ---------------------------------------------------------------------
-
 #[test]
 fn many_distinct_resources_all_share_the_same_fixed_global_caps() {
     let coordinator = ResourceCoordinator::new();
     let mut handles = Vec::new();
 
-    // The adaptive number of distinct resources should all be grantable
-    // immediately (one slot each).
     for index in 0..max_throughput_slots() {
         let resource = format!("distinct-{index}");
         let handle = coordinator
@@ -692,9 +584,6 @@ fn many_distinct_resources_all_share_the_same_fixed_global_caps() {
         handles.push(handle);
     }
 
-    // One more distinct resource must queue (global cap reached) even
-    // though its own resource key has never been touched before — proving
-    // the cap is global, not per-resource.
     let waiting = coordinator.submit_cancellable(throughput(["distinct-overflow"]));
     let still_pending = waiting.recv_timeout(Duration::from_millis(50));
     assert!(
@@ -711,13 +600,6 @@ fn many_distinct_resources_all_share_the_same_fixed_global_caps() {
 
 #[test]
 fn resources_with_grants_never_leak_after_release() {
-    // Not directly exposed on the public coordinator API (that is
-    // `queue::SchedulerState`'s internal introspection), so this test
-    // instead proves the externally observable equivalent: after every
-    // handle from a batch of distinct-resource jobs is dropped, a fresh
-    // full-cap batch across the *same* resource keys must be immediately
-    // grantable again, which is only possible if release left zero
-    // residual occupancy.
     let coordinator = ResourceCoordinator::new();
     let resources: Vec<String> = (0..MAX_LATENCY_SLOTS)
         .map(|index| format!("leak-check-{index}"))
@@ -739,10 +621,6 @@ fn resources_with_grants_never_leak_after_release() {
     coordinator.shutdown();
 }
 
-// ---------------------------------------------------------------------
-// A cancelled coalesce target also resolves any job coalesced onto it.
-// ---------------------------------------------------------------------
-
 #[test]
 fn cancelling_a_coalesce_target_also_resolves_jobs_coalesced_onto_it() {
     let coordinator = ResourceCoordinator::new();
@@ -758,7 +636,6 @@ fn cancelling_a_coalesce_target_also_resolves_jobs_coalesced_onto_it() {
     let id_a = await_a.id();
     let await_b = coordinator.submit_cancellable(spec_b);
 
-    // Cancel the original (target) job while both are still queued.
     coordinator.cancel(id_a);
 
     let result_a = await_a.recv();
@@ -773,11 +650,6 @@ fn cancelling_a_coalesce_target_also_resolves_jobs_coalesced_onto_it() {
     drop(hold);
     coordinator.shutdown();
 }
-
-// ---------------------------------------------------------------------
-// Sanity: resource_keys empty set / zero classes are legal shapes and do
-// not panic (defensive edge coverage for the canonicalization helper).
-// ---------------------------------------------------------------------
 
 #[test]
 fn job_with_no_resource_keys_only_contends_for_global_class_capacity() {
@@ -809,14 +681,11 @@ fn pending_len_reflects_the_queued_backlog_and_drains_as_jobs_are_granted() {
         awaits.push(waiting);
     }
 
-    // `pending_len` reads scheduler state directly rather than round-
-    // tripping through the dispatcher's message channel, so submission and
-    // the backlog becoming visible are not the same instant. Poll up to
-    // `PROMPT` (condition-based, not a fixed sleep) for the dispatcher to
-    // have drained all five `Submit` messages into the waiting queue.
-    wait_until(PROMPT, "all five submissions to queue", || {
-        coordinator.pending_len() == 5
-    });
+    wait_until(
+        STUCK_TEST_UPPER_BOUND,
+        "all five submissions to queue",
+        || coordinator.pending_len() == 5,
+    );
     assert_eq!(
         coordinator.pending_len(),
         5,
@@ -825,11 +694,6 @@ fn pending_len_reflects_the_queued_backlog_and_drains_as_jobs_are_granted() {
 
     drop(hold);
     for waiting in awaits {
-        // Draining one at a time — receiving, then immediately dropping the
-        // granted handle before moving to the next `recv()` — is what lets
-        // the single per-resource throughput slot cycle through every
-        // queued job deterministically, without racing the dispatcher
-        // thread via a fixed sleep.
         let handle = waiting
             .recv()
             .expect("each queued job is eventually granted");

@@ -1,6 +1,3 @@
-//! The `FileLogger` sink: construction, level gating, daily rollover with
-//! retention pruning, and the `log::Log` trait surface.
-
 use std::fs;
 
 use axopane_lib::logging::{

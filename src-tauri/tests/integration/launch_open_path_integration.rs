@@ -10,6 +10,10 @@ use axopane_lib::launch::{
     should_prompt_open_with,
 };
 
+const SE_ERR_ACCESSDENIED: isize = 5;
+const SE_ERR_ASSOCINCOMPLETE: isize = 27;
+const SE_ERR_NOASSOC: isize = 31;
+
 #[cfg(feature = "test-utils")]
 #[test]
 fn open_path_uses_the_safe_test_fallback_for_existing_paths() {
@@ -65,10 +69,8 @@ fn shell_execute_treats_only_codes_above_thirty_two_as_success() {
 
 #[test]
 fn missing_associations_fall_back_to_the_open_with_picker() {
-    // SE_ERR_NOASSOC (31) is what `.iso` produced before the default verb fix,
-    // and SE_ERR_ASSOCINCOMPLETE (27) is its half-registered sibling.
-    assert!(should_prompt_open_with(31));
-    assert!(should_prompt_open_with(27));
+    assert!(should_prompt_open_with(SE_ERR_NOASSOC));
+    assert!(should_prompt_open_with(SE_ERR_ASSOCINCOMPLETE));
     assert_eq!(OPEN_WITH_VERB, "openas");
 }
 
@@ -92,10 +94,8 @@ fn launch_failure_detail_reports_the_shell_status_code() {
 
 #[test]
 fn a_refused_uac_prompt_reads_as_a_refusal_not_a_status_code() {
-    // SE_ERR_ACCESSDENIED (5) is what a "runas" launch returns when the user
-    // dismisses the UAC prompt.
     assert_eq!(
-        elevation_failure_detail(5),
+        elevation_failure_detail(SE_ERR_ACCESSDENIED),
         "the administrator permission request was refused"
     );
     assert_eq!(RUNAS_VERB, "runas");

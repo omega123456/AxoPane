@@ -134,10 +134,6 @@ fn filesystem_helpers_surface_cleanup_errors() {
     assert!(!source_error.is_empty());
 }
 
-/// `remove_target(_)`/`remove_source(_)`'s `is_dir()` branch calls
-/// `fs::remove_dir_all`, which fails when the directory's parent forbids
-/// unlinking the entry — distinct from the "missing path" case above, which
-/// only exercises the `remove_file` (non-directory) branch.
 #[cfg(unix)]
 #[test]
 fn filesystem_helpers_surface_remove_dir_all_errors_for_directories() {
@@ -173,8 +169,6 @@ fn filesystem_helpers_surface_remove_dir_all_errors_for_directories() {
     );
 }
 
-/// Copy/move preserve a symlink itself, while callers that intentionally walk
-/// targets can opt in to target measurement.
 #[cfg(unix)]
 #[test]
 fn measure_tree_size_follows_symlinks_only_when_asked() {
@@ -192,23 +186,25 @@ fn measure_tree_size_follows_symlinks_only_when_asked() {
 
     let cancel = Arc::new(AtomicBool::new(false));
 
-    // Not following: symlinks contribute their own on-disk lengths, matching
-    // copy/move/delete, which each operate on the link itself.
+    let real_file_bytes = 12 + 5;
     let link_bytes = fs::symlink_metadata(root.join("linked-dir"))
         .expect("directory link metadata")
         .len()
         + fs::symlink_metadata(root.join("link-to-file.bin"))
             .expect("file link metadata")
             .len();
-    assert_eq!(measure_tree_size(root, &cancel, false), 12 + 5 + link_bytes);
+    assert_eq!(
+        measure_tree_size(root, &cancel, false),
+        real_file_bytes + link_bytes
+    );
 
-    // Following: the symlinked directory's contents and the symlinked file's
-    // target are both counted for callers that deliberately traverse targets.
-    assert_eq!(measure_tree_size(root, &cancel, true), 12 + 5 + 12 + 5);
+    let followed_link_target_bytes = 12 + 5;
+    assert_eq!(
+        measure_tree_size(root, &cancel, true),
+        real_file_bytes + followed_link_target_bytes
+    );
 }
 
-/// A symlinked directory that cycles back to an ancestor must not hang the
-/// measurement when following links.
 #[cfg(unix)]
 #[test]
 fn measure_tree_size_guards_against_symlink_cycles_when_following() {

@@ -1,9 +1,3 @@
-//! `app_picker::bundle` parses already-decoded `Info.plist` JSON (the
-//! `plutil -convert json` shell-out itself lives in the macOS-only real
-//! implementation, gated out of test builds). These tests feed `serde_json`
-//! fixtures directly, so they exercise the parsing/fallback logic without any
-//! dependency on a real app bundle.
-
 use axopane_lib::app_picker::bundle::parse_bundle_metadata;
 use serde_json::json;
 use std::fs;

@@ -148,8 +148,6 @@ fn list_dir_returns_canonical_absolute_path() {
     let root = fixture.root();
     fixture.dir("child");
 
-    // A non-canonical request (with a redundant "." segment) must still resolve
-    // to the canonical absolute directory in the response.
     let requested = root.join(".").to_string_lossy().into_owned();
     let response = list_dir(&ListDirOptions {
         path: requested,
@@ -217,7 +215,6 @@ fn expands_windows_environment_variables_in_typed_paths() {
         expand_env_vars_with("%SystemRoot%\\Fonts\\%APPDATA%", lookup),
         "C:\\Windows\\Fonts\\C:\\Users\\ada\\AppData\\Roaming"
     );
-    // Unknown and unterminated names stay as typed so the error names them.
     assert_eq!(expand_env_vars_with("%NOPE%\\x", lookup), "%NOPE%\\x");
     assert_eq!(
         expand_env_vars_with("C:\\100%\\raw", lookup),
@@ -255,7 +252,6 @@ fn list_tree_children_returns_only_lightweight_directory_nodes() {
         .iter()
         .find(|child| child.name == "folder2")
         .expect("folder2");
-    // A parent listing does not open every child to probe grandchildren.
     assert_eq!(
         folder2.expandability,
         axopane_lib::fs::TreeExpandability::Unknown
@@ -300,8 +296,6 @@ fn list_tree_children_handles_hidden_only_and_missing_directories() {
 
 #[test]
 fn list_tree_children_leaves_child_expandability_unknown_without_probing() {
-    // A parent listing returns direct children only. It never probes each
-    // child to derive descendants; expansion resolves that state lazily.
     let fixture = TempTree::new();
     let root = fixture.root();
     let parent = root.join("parent");
@@ -351,16 +345,10 @@ fn list_dir_rejects_relative_dot_without_real_directory() {
     })
     .expect_err("missing directory should error");
 
-    // The error must carry a useful message rather than an opaque value.
     assert!(!error.to_string().is_empty());
 }
 
-/// Regression test for drive roots / home folders failing to load.
-///
-/// Every NTFS drive root contains access-denied folders (`System Volume
-/// Information`, `$RECYCLE.BIN`) and home folders contain access-denied legacy
-/// junctions. Counting their children must never abort the parent listing: the
-/// unreadable child has to appear with an unknown (`None`) item count instead.
+// NTFS drive roots and home folders hold access-denied children like System Volume Information.
 #[test]
 #[cfg_attr(
     windows,
@@ -581,9 +569,7 @@ fn list_dir_reports_readonly_and_plain_file_type_metadata() {
             .any(|attribute| attribute == "readonly")
     );
 
-    // Restore write permission with an explicit mode so the file is not left
-    // world-writable. Windows needs no restore: std's `remove_dir_all`, which
-    // cleans up the temp dir, ignores the read-only attribute there.
+    // Windows needs no restore: std's remove_dir_all ignores the read-only attribute there.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -593,11 +579,7 @@ fn list_dir_reports_readonly_and_plain_file_type_metadata() {
     }
 }
 
-/// A symlinked folder must be listed and treated as navigable — `is_dir` must
-/// be `true` and it must show up in the folder tree — not silently downgraded
-/// to a file. On Windows this guards against `std::fs::Metadata::is_dir()`
-/// being `false` for any reparse point (junctions included) even when it
-/// targets a directory.
+// On Windows, Metadata::is_dir() is false for every reparse point, junctions included.
 #[test]
 fn folder_symlink_is_listed_as_a_navigable_directory() {
     let fixture = TempTree::new();
@@ -644,10 +626,7 @@ fn folder_symlink_is_listed_as_a_navigable_directory() {
     );
 }
 
-/// Creates a directory symlink (Unix) or NTFS junction (Windows) at `link`
-/// pointing at `target`. A junction is used on Windows instead of
-/// `symlink_dir` because junction creation doesn't require elevated
-/// privileges or Developer Mode, keeping the test runnable in CI.
+// Windows junctions need no elevation or Developer Mode, unlike symlink_dir.
 fn create_dir_link(target: &Path, link: &Path) {
     #[cfg(unix)]
     {

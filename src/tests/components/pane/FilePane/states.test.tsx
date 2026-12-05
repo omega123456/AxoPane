@@ -24,7 +24,6 @@ describe('FilePane loading, empty and error states', () => {
     seedPane({ loading: true })
     render(<FilePane paneId="left" />)
 
-    // Suppressed initially to avoid a flash on fast loads.
     expect(screen.queryByRole('status', { name: 'Loading folder' })).not.toBeInTheDocument()
 
     act(() => {
@@ -42,7 +41,6 @@ describe('FilePane loading, empty and error states', () => {
     act(() => {
       vi.advanceTimersByTime(BEFORE_LOADING_SKELETON_MS)
     })
-    // Loading finishes before the delay elapses.
     act(() => {
       seedPane({ loading: false })
       view.rerender(<FilePane paneId="left" />)

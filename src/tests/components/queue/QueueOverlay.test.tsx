@@ -41,7 +41,6 @@ describe('QueueOverlay', () => {
     render(<QueueOverlay />)
 
     expect(await screen.findByText('Deleting 4 items')).toBeInTheDocument()
-    // Percent and time left, in caption text beside the label.
     expect(screen.getByText('25% · 12 sec')).toBeInTheDocument()
   })
 
@@ -98,9 +97,6 @@ describe('QueueOverlay', () => {
     })
     const region = await screen.findByRole('region', { name: 'Job queue' })
 
-    // A fixed height here would leave a large empty gap once the chart and
-    // other active-only sections stop rendering; max-height lets the panel
-    // shrink to its (now shorter) content instead.
     expect(region.className).toContain('max-h-queue-list')
     expect(region.className).not.toMatch(/(?<!max-)h-queue-list/)
   })

@@ -10,11 +10,6 @@ import {
   macIndexStatus,
 } from '@/tests/utils/index-status-fixtures'
 
-/**
- * Fixture payloads for the Phase 5 directory state screenshots. Specs select
- * one of these via `window.__PLAYWRIGHT_IPC_SCENARIO__` so the screenshot
- * router stays free of inline domain data.
- */
 export const emptyListDir: ListDirResponse = {
   path: 'C:\\Users\\Omega',
   entries: [],
@@ -24,7 +19,6 @@ export const everythingUnavailable: FolderSizeIndexStatus = EVERYTHING_INDEX_UNA
 
 export const everythingAvailable: FolderSizeIndexStatus = EVERYTHING_INDEX_READY
 
-/** No folder-size backend (macOS without the index). */
 export const noFolderSizeBackend: FolderSizeIndexStatus = {
   backend: 'none',
   isAvailable: false,
@@ -32,7 +26,6 @@ export const noFolderSizeBackend: FolderSizeIndexStatus = {
   fileNamesAvailable: false,
 }
 
-/** macOS index statuses, one per Settings status line. */
 export const macIndexStatuses = {
   notReady: macIndexStatus({ state: 'notReady', fileNamesAvailable: false }),
   indexing: macIndexStatus({ state: 'indexing', itemsScanned: 1_234_567 }),
@@ -42,10 +35,6 @@ export const macIndexStatuses = {
   pausedThermal: macIndexStatus({ state: 'paused', pauseReason: 'thermal' }),
 } satisfies Record<string, FolderSizeIndexStatus>
 
-/**
- * Drives at each capacity level: under 85% used (accent), 91% (warning) and
- * 96% (danger). Network shares get no bar.
- */
 export const capacityLevelVolumes: VolumeInfo[] = [
   {
     mountRoot: 'C:\\',
@@ -81,7 +70,6 @@ export const capacityLevelVolumes: VolumeInfo[] = [
   },
 ]
 
-/** An eject the OS refused, which surfaces the floating error InfoBar. */
 export const ejectRefused: MenuActionStatus = {
   handled: false,
   message: 'USB Stick (E:) is in use. Close any open files and try again.',

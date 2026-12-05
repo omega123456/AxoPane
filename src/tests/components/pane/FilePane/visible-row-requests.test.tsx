@@ -48,11 +48,7 @@ describe('FilePane visible-row icon requests', () => {
     })
   })
 
-  it('does not loop forever requesting icons that resolve to null (regression)', async () => {
-    // Applying a null-icon result replaces the pane's `entries` array, which
-    // re-fires the visible-window effect. Without permanent per-path
-    // resolution tracking, that re-fire would re-request the same files
-    // forever for any folder mostly made of non-native-icon files.
+  it('does not re-request icons that resolved to null when the replaced entries re-fire the visible-window effect (regression)', async () => {
     const requestIcons = vi.fn(() => undefined)
     ipc.override('request_icons', requestIcons)
     const readmePath = windowsChildPath(TEST_ROOT, 'readme.txt')
@@ -135,7 +131,6 @@ describe('FilePane visible-row native-menu warming', () => {
 
     warm.mockClear()
 
-    // Reveal a new type (a folder) alongside the already-warmed pdf files.
     setPaneState('left', { entries: [file('a.pdf'), file('b.pdf'), folder('Documents')] })
     view.rerender(<FilePane paneId="left" />)
 

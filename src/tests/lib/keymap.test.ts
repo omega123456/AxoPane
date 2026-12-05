@@ -28,9 +28,7 @@ describe('keymap', () => {
     expect(normalizeShortcut('command+,')).toBe('Ctrl+,')
     expect(normalizeShortcut('meta+,')).toBe('Meta+,')
     expect(formatShortcutLabel('Ctrl+R', 'windows')).toBe('Ctrl+R')
-    // The stored primary modifier (Ctrl) renders as ⌘ on macOS.
     expect(formatShortcutLabel('Ctrl+,', 'macos')).toBe('⌘,')
-    // The literal Meta key (never used in defaults) renders as ⌃ on macOS.
     expect(formatShortcutLabel('Meta+,', 'macos')).toBe('⌃,')
   })
 
@@ -76,8 +74,6 @@ describe('keymap', () => {
     expect(isReservedCommand('paste')).toBe(true)
     expect(isReservedCommand('rename')).toBe(false)
 
-    // A stale persisted override for a reserved command is ignored: it always
-    // resolves back to the platform default and never surfaces a conflict.
     const merged = mergeKeymap({ copy: ['Ctrl+Shift+C'], copyToOtherPane: ['Ctrl+C'] })
     expect(merged.copy).toEqual(['Ctrl+C'])
     expect(findKeybindingConflicts(merged)).toEqual([])

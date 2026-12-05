@@ -5,6 +5,7 @@ import { ResizeHandle } from '@/components/shell/ResizeHandle'
 const DEFAULT_VALUE = 204
 const MIN_VALUE = 160
 const MAX_VALUE = 480
+const GRAB_POINT_X = 200
 const FIRST_RESIZE_DELTA = 120
 const SECOND_RESIZE_DELTA = 160
 const HORIZONTAL_RESIZE_DELTA = -30
@@ -42,11 +43,10 @@ describe('ResizeHandle', () => {
 
   it('reports movement relative to the grab point and commits on release', () => {
     const { handle, onDragStart, onResize, onCommit } = setup()
-    fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientX: 200 })
+    fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientX: GRAB_POINT_X })
     expect(onDragStart.mock.calls).toEqual([[]])
-    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 320 })
-    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 360 })
-    // Deltas are measured from the pointerdown X (200), not absolute positions.
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: GRAB_POINT_X + FIRST_RESIZE_DELTA })
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: GRAB_POINT_X + SECOND_RESIZE_DELTA })
     expect(onResize.mock.calls).toEqual([[FIRST_RESIZE_DELTA], [SECOND_RESIZE_DELTA]])
     expect(onCommit).not.toHaveBeenCalled()
     fireEvent.pointerUp(handle, { pointerId: 1 })

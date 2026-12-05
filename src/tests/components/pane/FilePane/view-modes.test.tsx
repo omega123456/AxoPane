@@ -203,8 +203,6 @@ describe('FilePane view modes', () => {
       act(() => {
         useTabsStore.getState().patchActiveTab('left', { viewMode })
       })
-      // Clearing the typing filter re-lists the folder, so the listing has to
-      // resolve back to the same grid the arrow assertions below expect.
       ipc.override('list_dir', (payload) => ({ path: payload.path, entries: entries }))
       seedPane({ entries: entries, focusedEntryId: 'Alpha' })
 

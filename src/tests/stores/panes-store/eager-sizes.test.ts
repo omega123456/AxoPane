@@ -22,8 +22,6 @@ describe('panes-store eager folder sizes', () => {
     ipc.override('request_folder_sizes', request)
     ipc.override('list_dir', () => ({
       path: TEST_ROOT,
-      // Rust is the sort authority for list_dir, so the fixture returns
-      // entries already in the order the backend would produce.
       entries: [
         folderAt(windowsChildPath(TEST_ROOT, 'Alpha')),
         folderAt(windowsChildPath(TEST_ROOT, 'Bravo')),
@@ -159,7 +157,6 @@ describe('panes-store eager folder sizes', () => {
     }))
     usePanesStore.setState({ folderSizeIndexStatus: EVERYTHING_INDEX_READY })
 
-    // Exactly 500 folders is still eagerly sized.
     await usePanesStore.getState().navigatePane('left', 'C:\\few')
     expect(request.mock.calls).toEqual([
       [
@@ -173,7 +170,6 @@ describe('panes-store eager folder sizes', () => {
       ],
     ])
 
-    // 501 folders crosses the limit, so auto-sizing is suppressed for the pane.
     request.mockClear()
     await usePanesStore.getState().navigatePane('left', 'C:\\many')
     expect(request).not.toHaveBeenCalled()

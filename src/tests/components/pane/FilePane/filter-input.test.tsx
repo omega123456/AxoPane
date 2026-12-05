@@ -64,7 +64,6 @@ describe('FilePane filter input', () => {
 
     await user.keyboard('{ArrowDown}')
     expect(usePanesStore.getState().panes.left.focusedEntryId).toBe('Beta')
-    // Arrow navigation must not steal focus away from the filter input.
     expect(document.activeElement).toBe(filter)
 
     await user.keyboard('{ArrowUp}')
@@ -76,7 +75,6 @@ describe('FilePane filter input', () => {
     await waitFor(() => {
       expect(usePanesStore.getState().panes.left.path).toBe(windowsChildPath(TEST_ROOT, 'Beta'))
     })
-    // Opening the folder returns focus to the pane shell so arrow keys keep working.
     expect(document.activeElement).toBe(screen.getByLabelText('Left pane'))
   })
 
@@ -102,8 +100,6 @@ describe('FilePane filter input', () => {
 
   it('clears the filter and returns focus to the pane on Escape', async () => {
     const user = userEvent.setup()
-    // Clearing the filter reloads the folder; pin the result so the post-clear
-    // list is deterministic.
     ipc.override('list_dir', (payload) => ({ path: payload.path, entries: [folder('Alpha')] }))
     seedPane({
       path: windowsChildPath(TEST_ROOT, 'dir'),
@@ -120,7 +116,6 @@ describe('FilePane filter input', () => {
     await user.keyboard('{Escape}')
 
     expect(filter).toHaveValue('')
-    // Focus is back on the pane shell, so arrow keys resume driving the list.
     expect(document.activeElement).toBe(pane)
   })
 
@@ -136,8 +131,6 @@ describe('FilePane filter input', () => {
     await user.keyboard('dia')
 
     expect(filter).toHaveValue('Media')
-    // Let the debounced filter settle so its reload timer doesn't leak into the
-    // next test.
     await waitFor(() => {
       expect(usePanesStore.getState().panes.left.filterApplied).toBe('Media')
     })

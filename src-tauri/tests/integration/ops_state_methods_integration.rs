@@ -475,13 +475,6 @@ fn file_operation_helpers_delete_paths_with_progress_directly() {
     );
 }
 
-/// Deleting a folder that contains a symlink (to a file or a directory) must
-/// remove the link itself without an OS permission error and without
-/// touching whatever the link points at. On Windows this specifically
-/// exercises `remove_file_or_symlink` choosing `RemoveDirectoryW` over
-/// `DeleteFileW` for directory symlinks/junctions — using the wrong API is
-/// what previously surfaced as "Access is denied" for folders holding
-/// symlinked items even though Explorer could delete them fine.
 #[cfg(unix)]
 #[test]
 fn file_operation_helpers_delete_a_folder_containing_symlinks() {
@@ -553,10 +546,6 @@ fn file_operation_helpers_surface_io_errors_directly() {
     assert!(!copy_dir_error.is_empty());
 }
 
-/// `copy_dir_recursive`'s very first step, `fs::create_dir_all(target)`, has
-/// its own error closure distinct from the "missing source" case above (which
-/// only exercises the later `fs::read_dir(source)` failure). Making the
-/// target's parent a plain file is what makes directory creation itself fail.
 #[test]
 fn copy_dir_recursive_surfaces_create_dir_all_errors_for_the_target() {
     let fixture = TempTree::new();
@@ -593,9 +582,7 @@ fn delete_path_with_progress_surfaces_read_dir_and_remove_dir_errors_for_directo
     let fixture = TempTree::new();
     let root = fixture.root();
 
-    // `delete_dir_recursive`'s own `fs::read_dir(source)` closure: the
-    // directory itself is readable via `symlink_metadata` (which doesn't
-    // need execute/read permission) but listing its contents does.
+    // symlink_metadata needs no read permission on the directory, but read_dir does.
     let unreadable_dir = root.join("unreadable");
     std::fs::create_dir(&unreadable_dir).expect("unreadable dir");
     let denied =
@@ -614,9 +601,7 @@ fn delete_path_with_progress_surfaces_read_dir_and_remove_dir_errors_for_directo
             .expect("restore unreadable dir permissions");
     }
 
-    // `delete_dir_recursive`'s final `fs::remove_dir(source)` closure: the
-    // directory's own contents are removable, but its parent forbids
-    // unlinking the (now-empty) directory itself.
+    // Removing a directory needs write permission on its parent, not on the directory.
     let locked_parent = root.join("locked-parent");
     std::fs::create_dir(&locked_parent).expect("locked parent");
     let target_dir = locked_parent.join("target-dir");
@@ -1068,19 +1053,24 @@ fn test_utils_run_is_a_safe_noop() {
     axopane_lib::run();
 }
 
-/// Mirrors what `move_path_with_total_discovery`'s cross-device fallback does
-/// internally: walk a directory tree with `copy_dir_recursive` while threading
-/// a live `ProgressiveManifest`, exactly the pattern `throttle` already uses.
-/// Proves discovery genuinely populates the manifest (one entry per file,
-/// correct root-relative paths, an accurate `discovered_bytes()` total, and a
-/// symlink correctly flagged) rather than the type staying dead scaffolding.
+fn symlink_own_length(manifest: &ProgressiveManifest) -> u64 {
+    manifest
+        .entries()
+        .iter()
+        .find(|entry| entry.is_link)
+        .map(|entry| entry.bytes)
+        .unwrap_or(0)
+}
+
 #[test]
 fn copy_dir_recursive_populates_a_progressive_manifest_during_discovery() {
     let fixture = TempTree::new();
     let root = fixture.root().join("source");
     std::fs::create_dir_all(root.join("nested")).expect("source tree");
-    std::fs::write(root.join("a.txt"), b"hello").expect("a.txt"); // 5 bytes
-    std::fs::write(root.join("nested/b.txt"), b"worldly!").expect("b.txt"); // 8 bytes
+    let a_contents = b"hello";
+    let b_contents = b"worldly!";
+    std::fs::write(root.join("a.txt"), a_contents).expect("a.txt");
+    std::fs::write(root.join("nested/b.txt"), b_contents).expect("b.txt");
 
     #[cfg(unix)]
     {
@@ -1091,12 +1081,7 @@ fn copy_dir_recursive_populates_a_progressive_manifest_during_discovery() {
     let target = fixture.root().join("dest");
     let harness = WorkerHarness::new(state());
     let context = harness.context();
-    // `copy_path_with_total_discovery` always canonicalizes the *walked*
-    // source path itself before recursing (not just the `root` it passes
-    // down), so mirror that here: on macOS the temp dir lives under a
-    // symlinked prefix (`/tmp` -> `/private/tmp`), and passing the
-    // non-canonical `root` as the walk root while `root` is canonical would
-    // make every discovered path fail `strip_prefix`.
+    // macOS temp dirs sit under the /tmp -> /private/tmp symlink, so walk the canonical root.
     let canonical_root = root.canonicalize().expect("canonicalize root");
     let mut visited = HashSet::from([canonical_root.clone()]);
     let mut manifest = ProgressiveManifest::default();
@@ -1115,16 +1100,9 @@ fn copy_dir_recursive_populates_a_progressive_manifest_during_discovery() {
         manifest.entries().len(),
         MANIFEST_REGULAR_FILE_COUNT + MANIFEST_SYMLINK_COUNT
     );
-    // 5 (a.txt) + 8 (nested/b.txt), plus the symlink's own on-disk length on
-    // unix (the link records `symlink_metadata().len()`, i.e. the length of
-    // the link itself rather than its target).
-    let expected_bytes: u64 = 13
-        + manifest
-            .entries()
-            .iter()
-            .find(|entry| entry.is_link)
-            .map(|entry| entry.bytes)
-            .unwrap_or(0);
+    let regular_file_bytes =
+        u64::try_from(a_contents.len() + b_contents.len()).expect("fixture size fits u64");
+    let expected_bytes = regular_file_bytes + symlink_own_length(&manifest);
     assert_eq!(manifest.discovered_bytes(), expected_bytes);
 
     let relative_paths: HashSet<PathBuf> = manifest

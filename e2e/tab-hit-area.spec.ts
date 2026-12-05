@@ -28,8 +28,6 @@ test('switches tabs from anywhere on the tab, not just its label', async ({ page
   const tabs = page.getByRole('group', { name: 'Left pane tabs' }).getByRole('tab')
   await expect(tabs).toHaveText(EXPECTED_MULTI_TAB_LABELS)
 
-  // Each point is inside the tab's outline but outside the label's own box:
-  // the top-left corner, the bottom-left corner and the right-hand padding.
   for (const [index, corner] of [
     [1, 'top-left'],
     [THIRD_TAB_INDEX, 'bottom-left'],

@@ -19,6 +19,10 @@ use crate::common::wait::{WAIT_TIMEOUT, wait_for_value, wait_until};
 const LARGE_FILE_BYTES: usize = 3 * 1024 * 1024;
 const LARGE_FILE_SIZE: u64 = 3 * 1024 * 1024;
 const FULL_PERCENT: f64 = 100.0;
+const CLOCK_STEP_ABOVE_PROGRESS_THROTTLE: Duration = Duration::from_millis(150);
+const RATE_REFRESH_AND_THROTTLE_CHECKPOINT_OFFSETS_MS: &[u64] =
+    &[0, 0, 0, 0, 10, 200, 220, 350, 400, 420, 430, 440, 450];
+const UNKNOWN_DIRECTORY_SIZE: u64 = 0;
 
 fn seed_file(path: &Path, bytes: usize) -> OpItem {
     fs::write(path, vec![0_u8; bytes]).expect("seed file");
@@ -463,10 +467,6 @@ fn copy_directory_progress_is_monotonic_and_coalesced() {
         progress.len() <= 6,
         "too many copy progress events: {progress:?}"
     );
-    // Regression coverage for the totals bug: the folder's real size must be
-    // measured up front, not discovered piecemeal as each nested file copies —
-    // otherwise `copied / total` races ahead of 100% and gets clamped there
-    // long before the job is actually done.
     assert!(
         progress
             .iter()
@@ -663,8 +663,6 @@ fn archive_jobs_share_the_same_volume_lock_as_transfers() {
     assert!(archive_dir.join("payload.zip").exists());
 }
 
-/// Build an op whose single item conflicts with a pre-existing destination file,
-/// so the op deterministically parks in `Conflict` (and thus stays "in flight").
 fn parking_op(service: &OpsService, root: &Path) -> String {
     let dest = root.join("dest");
     fs::create_dir_all(&dest).expect("dest");
@@ -697,8 +695,6 @@ fn jobs_on_disjoint_volumes_run_in_parallel() {
     let id_a = parking_op(&service, dir_a.path());
     let id_b = parking_op(&service, dir_b.path());
 
-    // Both parked in Conflict at the same time proves they were dispatched in
-    // parallel; a shared volume would keep one Pending until the other finished.
     wait_for(&service, &id_a, |progress| {
         progress.status == OpStatus::Conflict
     });
@@ -722,8 +718,6 @@ fn jobs_sharing_a_volume_do_not_park_simultaneously() {
     let id_a = parking_op(&service, &temp_dir.path().join("a"));
     let id_b = parking_op(&service, &temp_dir.path().join("b"));
 
-    // Volumes are derived from the shared temp-dir root, so both ops share a
-    // volume: the first parks in Conflict while the second stays Pending.
     wait_for(&service, &id_a, |progress| {
         progress.status == OpStatus::Conflict
     });
@@ -749,12 +743,10 @@ fn conflict_pauses_only_its_job() {
     let dest = temp_dir.path().join("dest");
     fs::create_dir(&dest).expect("dest");
 
-    // Pre-create a destination file to force a conflict on the conflicting op.
     let source_conflict = temp_dir.path().join("dup.txt");
     fs::write(&source_conflict, b"new-content").expect("source");
     fs::write(dest.join("dup.txt"), b"old-content").expect("existing dest");
 
-    // Disjoint sibling op should keep running while the first sits in conflict.
     let dir_b = tempdir().expect("temp dir b");
     let dest_b = dir_b.path().join("dest");
     fs::create_dir(&dest_b).expect("dest b");
@@ -777,14 +769,11 @@ fn conflict_pauses_only_its_job() {
     );
     let sibling_id = start_copy(&service, &dest_b, vec![sibling]);
 
-    // The conflicting op parks in Conflict.
     wait_for(&service, &conflict_id, |progress| {
         progress.status == OpStatus::Conflict
     });
-    // The sibling, on a disjoint volume, completes regardless.
     wait_for_completion(&service, &sibling_id);
 
-    // Resolve with Replace; the conflicting op then completes.
     service.resolve_conflict(&conflict_id, decision(ConflictResolution::Replace));
     wait_for_completion(&service, &conflict_id);
     assert_eq!(fs::read(dest.join("dup.txt")).unwrap(), b"new-content");
@@ -859,8 +848,6 @@ fn cancel_keeps_already_copied_files() {
     let dest = temp_dir.path().join("dest");
     fs::create_dir(&dest).expect("dest");
 
-    // First item conflicts so the op parks before copying anything; we cancel
-    // while parked, then assert the op is cancelled and nothing was destroyed.
     let already = temp_dir.path().join("already.txt");
     fs::write(&already, b"copied-content").expect("already");
     fs::write(dest.join("already.txt"), b"existing").expect("existing");
@@ -886,9 +873,7 @@ fn cancel_keeps_already_copied_files() {
         progress.status == OpStatus::Cancelled
     });
 
-    // The pre-existing destination file is untouched (we never replaced it).
     assert_eq!(fs::read(dest.join("already.txt")).unwrap(), b"existing");
-    // The source still exists too.
     assert!(already.exists());
 }
 
@@ -1024,7 +1009,6 @@ fn failed_jobs_persist_and_can_retry() {
     let dest = temp_dir.path().join("dest");
     fs::create_dir(&dest).expect("dest");
 
-    // Missing source path -> copy fails -> op stays Failed.
     let missing = temp_dir.path().join("missing.txt");
     let service = OpsService::new(Duration::from_millis(40));
     service.set_volumes(vec![volume(&temp_dir.path().to_string_lossy())]);
@@ -1064,7 +1048,6 @@ fn failed_jobs_persist_and_can_retry() {
     );
     assert!(is_listed(&service, &id));
 
-    // Now create the source and retry; it should succeed.
     fs::write(&missing, b"now-present").expect("create source");
     service.retry_op(&id);
     let pending_progress = service
@@ -1090,11 +1073,9 @@ fn pending_jobs_can_be_reordered() {
     let dest = temp_dir.path().join("dest");
     fs::create_dir(&dest).expect("dest");
 
-    // All three ops share one volume so two stay pending behind the running one.
     let service = OpsService::new(Duration::from_secs(30));
     service.set_volumes(vec![volume(&temp_dir.path().to_string_lossy())]);
 
-    // A blocking op that parks on a conflict, keeping the volume busy.
     let blocker_src = temp_dir.path().join("blocker.txt");
     fs::write(&blocker_src, b"x").expect("blocker");
     fs::write(dest.join("blocker.txt"), b"y").expect("existing");
@@ -1130,7 +1111,6 @@ fn pending_jobs_can_be_reordered() {
         "reorder should move second op ahead of first op"
     );
 
-    // Clean up: resolve blocker so threads finish.
     service.resolve_conflict(&blocker, skip_decision());
 }
 
@@ -1166,12 +1146,10 @@ fn has_unfinished_work_reflects_active_and_pending() {
 }
 
 #[test]
-fn pause_and_resume_transitions_status() {
+fn pause_and_resume_still_let_the_op_complete() {
     let temp_dir = tempdir().expect("temp dir");
     let dest = temp_dir.path().join("dest");
     fs::create_dir(&dest).expect("dest");
-    // Conflict keeps the op alive in a non-active state we can poke; but pause
-    // applies to Active ops. Use a larger op and pause immediately.
     let mut items = Vec::new();
     for index in 0..6 {
         items.push(seed_file(
@@ -1184,7 +1162,6 @@ fn pause_and_resume_transitions_status() {
     service.set_volumes(vec![volume(&temp_dir.path().to_string_lossy())]);
     let id = start_copy(&service, &dest, items);
 
-    // It may finish very fast; pausing a finished op is a no-op, which is fine.
     service.pause_op(&id);
     service.resume_op(&id);
     wait_for_completion(&service, &id);
@@ -1234,7 +1211,6 @@ fn measures_directory_byte_total_when_size_is_unknown() {
     fs::write(source.join("a.bin"), vec![0_u8; 100]).expect("a");
     fs::write(source.join("nested").join("b.bin"), vec![0_u8; 50]).expect("b");
 
-    // Keep the completed op in the queue long enough to inspect its final totals.
     let service = OpsService::new(Duration::from_secs(5));
     service.set_volumes(vec![volume(&temp_dir.path().to_string_lossy())]);
     let id = start_copy(
@@ -1243,10 +1219,7 @@ fn measures_directory_byte_total_when_size_is_unknown() {
         vec![OpItem {
             source_path: source.to_string_lossy().into_owned(),
             name: "tree".to_string(),
-            // Directories arrive with an unknown (zero) size from the frontend; the
-            // worker must measure the real 150-byte total so progress is driven by
-            // bytes copied rather than jumping straight from 0% to 100%.
-            size_bytes: 0,
+            size_bytes: UNKNOWN_DIRECTORY_SIZE,
         }],
     );
 
@@ -1313,7 +1286,6 @@ fn cancelling_a_pending_op_marks_it_cancelled_immediately() {
         progress.status == OpStatus::Conflict
     });
 
-    // A second op on the same volume stays Pending; cancelling it is immediate.
     let pending = parking_op(&service, &temp_dir.path().join("b"));
     let snapshot = service
         .snapshot()
@@ -1346,13 +1318,7 @@ fn emits_incremental_current_file_progress() {
     let events_clone = events.clone();
 
     let mut service = OpsService::new(Duration::from_secs(30));
-    // Phase 1 throttles single-file transfer progress to one emission per
-    // `PROGRESS_EMIT_INTERVAL` (90ms). A real (fast) clock never crosses that
-    // interval while copying a 3MB fixture in-test, so an ever-advancing
-    // injected clock (step comfortably above the interval) is used to
-    // deterministically force intermediate emissions open instead of racing
-    // the throttle.
-    service.set_instant_now_for_tests(ever_advancing_clock(Duration::from_millis(150)));
+    service.set_instant_now_for_tests(ever_advancing_clock(CLOCK_STEP_ABOVE_PROGRESS_THROTTLE));
     service.set_volumes(vec![volume(&temp_dir.path().to_string_lossy())]);
     service.set_progress_emitter(Arc::new(move |progress| {
         events_clone.lock().expect("events lock").push(progress);
@@ -1420,10 +1386,7 @@ fn events_for_mid_copy_rate(rate_window: Duration) -> Vec<OpProgress> {
     let events_clone = events.clone();
 
     let mut service = OpsService::with_rate_window(Duration::from_secs(30), rate_window);
-    // See `emits_incremental_current_file_progress`: Phase 1's single-file
-    // transfer throttle needs a deterministically-advancing clock to reliably
-    // surface a mid-copy snapshot instead of racing a real clock.
-    service.set_instant_now_for_tests(ever_advancing_clock(Duration::from_millis(150)));
+    service.set_instant_now_for_tests(ever_advancing_clock(CLOCK_STEP_ABOVE_PROGRESS_THROTTLE));
     service.set_volumes(vec![volume(&temp_dir.path().to_string_lossy())]);
     service.set_progress_emitter(Arc::new(move |progress| {
         events_clone.lock().expect("events lock").push(progress);
@@ -1467,25 +1430,9 @@ fn zero_rate_window_recomputes_each_chunk() {
     let events_clone = events.clone();
 
     let mut service = OpsService::with_rate_window(Duration::from_secs(30), Duration::ZERO);
-    // Phase 1's single-file `TransferThrottle` (90ms interval) now also
-    // consumes clock calls at every intra-file emit checkpoint (begin/each
-    // chunk/finish), interleaved with the pre-existing rate-window refresh
-    // calls. The 3MB fixture below copies in exactly 3 x 1MiB chunks, so
-    // chunk 3 always finishes the file exactly (`current_file_copied_bytes ==
-    // current_file_total_bytes`) and is excluded by the "mid-copy" filter
-    // (`current_file_copied_bytes < current_file_total_bytes`) below
-    // regardless of the throttle — only chunks 1 and 2 can ever count. This
-    // sequence is crafted so: the rate-refresh calls (which drive
-    // `bytes_per_second`) land far enough apart to differ between chunks 1
-    // and 2 (required by "recomputes each chunk"), while the throttle-check
-    // calls are spaced so both chunk 1 and chunk 2 individually cross the
-    // 90ms interval since the previous emission and emit — giving the
-    // required >= 2 recorded active-chunk snapshots with distinct rates,
-    // matching the throttled behavior instead of the old unthrottled
-    // per-chunk emission.
-    service.set_instant_now_for_tests(Arc::new(deterministic_instants(&[
-        0, 0, 0, 0, 10, 200, 220, 350, 400, 420, 430, 440, 450,
-    ])));
+    service.set_instant_now_for_tests(Arc::new(deterministic_instants(
+        RATE_REFRESH_AND_THROTTLE_CHECKPOINT_OFFSETS_MS,
+    )));
     service.set_volumes(vec![volume(&temp_dir.path().to_string_lossy())]);
     service.set_progress_emitter(Arc::new(move |progress| {
         events_clone.lock().expect("events lock").push(progress);
@@ -1531,16 +1478,9 @@ fn large_rate_window_holds_prior_rate_between_chunks() {
 
     let mut service =
         OpsService::with_rate_window(Duration::from_secs(30), Duration::from_secs(60));
-    // Same crafted clock sequence as `zero_rate_window_recomputes_each_chunk`
-    // (see the comment there for the full breakdown of what each offset
-    // drives). With a 60s rate window, only the first rate-refresh call
-    // (chunk 1) recomputes `bytes_per_second` — chunk 2 and chunk 3 both fall
-    // within the window and hold the prior rate — while the throttle still
-    // opens for chunk 1 and chunk 3 (chunk 2 is swallowed), so the two
-    // recorded active-chunk snapshots share the same, positive rate.
-    service.set_instant_now_for_tests(Arc::new(deterministic_instants(&[
-        0, 0, 0, 0, 10, 200, 220, 350, 400, 420, 430, 440, 450,
-    ])));
+    service.set_instant_now_for_tests(Arc::new(deterministic_instants(
+        RATE_REFRESH_AND_THROTTLE_CHECKPOINT_OFFSETS_MS,
+    )));
     service.set_volumes(vec![volume(&temp_dir.path().to_string_lossy())]);
     service.set_progress_emitter(Arc::new(move |progress| {
         events_clone.lock().expect("events lock").push(progress);
@@ -1583,7 +1523,6 @@ fn reorder_ignores_unknown_and_non_pending_ids() {
     });
     let pending = parking_op(&service, &temp_dir.path().join("b"));
 
-    // Unknown ids and the active blocker id are ignored; pending order is stable.
     service.reorder_ops(&["does-not-exist".to_string(), blocker.clone()]);
     let order: Vec<String> = service
         .snapshot()
@@ -1643,7 +1582,6 @@ fn pause_during_active_copy_halts_then_resumes() {
     let dest = temp_dir.path().join("dest");
     fs::create_dir(&dest).expect("dest");
 
-    // Many sizable items so the copy is in flight long enough to pause.
     let mut items = Vec::new();
     for index in 0..200 {
         items.push(seed_file(
@@ -1674,9 +1612,6 @@ fn pause_during_active_copy_halts_then_resumes() {
 
 #[test]
 fn cross_volume_move_copies_then_deletes_source() {
-    // Two distinct temp dirs simulate distinct volumes for the move's identity,
-    // and `fs::rename` across them on most platforms triggers the copy+delete
-    // fallback path. Even when rename succeeds, the result is identical.
     let source_dir = tempdir().expect("source vol");
     let dest_dir = tempdir().expect("dest vol");
     let dest = dest_dir.path().join("dest");
@@ -1708,7 +1643,6 @@ fn cross_volume_move_copies_then_deletes_source() {
 
 #[test]
 fn operates_without_a_matching_volume_table() {
-    // No volumes registered: the engine derives a root from the path itself.
     let temp_dir = tempdir().expect("temp dir");
     let dest = temp_dir.path().join("dest");
     fs::create_dir(&dest).expect("dest");
@@ -1762,7 +1696,6 @@ fn auto_rename_handles_extensionless_names() {
 #[test]
 fn unknown_ids_are_no_ops() {
     let service = OpsService::new(Duration::from_secs(30));
-    // None of these panic or affect state for an unknown id.
     service.pause_op("nope");
     service.resume_op("nope");
     service.cancel_op("nope");
@@ -1799,7 +1732,6 @@ fn apply_to_all_reuses_resolution_for_later_conflicts() {
     wait_for(&service, &id, |progress| {
         progress.status == OpStatus::Conflict
     });
-    // Apply Replace to all remaining conflicts.
     service.resolve_conflict(
         &id,
         ConflictDecision {

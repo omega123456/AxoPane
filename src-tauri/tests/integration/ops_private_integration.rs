@@ -75,14 +75,10 @@ mod tests {
         let extract_root = fixture.path().join("extract");
         let source_item = item(&source_dir, 0);
         let archive_item = item(&archive_path, 0);
-        // Phase 1 throttles intra-member compress/extract progress
-        // (`TransferThrottle`, 90ms interval): a clock that always advances
-        // past the interval between calls guarantees at least one emission
-        // still carries the 7-byte file's `current_file_total_bytes`, rather
-        // than racing a real (fast) clock that never crosses the interval.
+        let clock_step_above_progress_throttle = Duration::from_millis(100);
         let harness = WorkerHarness::recording(
             operation_state(OpStatus::Active, &["/"]),
-            ever_advancing_clock(Duration::from_millis(100)),
+            ever_advancing_clock(clock_step_above_progress_throttle),
         );
         let progress_log = &harness.progress_log;
         let context = harness.context();

@@ -467,7 +467,6 @@ fn provider_dedupe_collapses_same_label_command_from_classic_and_modern_paths() 
             enabled: true,
             danger: false,
             canonical_action_kind: None,
-            // Classic path reports the shell verb string.
             normalized_verb: Some("nppshellverb".to_string()),
             icon: None,
             invocation: Some(ProviderInvocation::Fake {
@@ -481,7 +480,6 @@ fn provider_dedupe_collapses_same_label_command_from_classic_and_modern_paths() 
             enabled: true,
             danger: false,
             canonical_action_kind: None,
-            // Modern path derives its verb from the label.
             normalized_verb: Some("editwithnotepad".to_string()),
             icon: None,
             invocation: Some(ProviderInvocation::Fake {

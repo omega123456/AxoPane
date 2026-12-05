@@ -30,7 +30,6 @@ fn blank_and_short_queries_are_rejected() {
         parse("~", POSIX, Some("/Users/alex")),
         Err(ParseError::TooShort)
     );
-    // Only separators: long enough, but nothing to search for.
     assert_eq!(parse("///", WIN, None), Err(ParseError::Empty));
 }
 
@@ -100,7 +99,6 @@ fn tilde_expands_to_home() {
     );
     assert_eq!(name_raw(&docs), Some("inv"));
 
-    // Only `~` followed by a separator (or alone) expands.
     assert_eq!(
         name_raw(&ok("~xyz", POSIX, Some("/Users/alex"))),
         Some("~xyz")

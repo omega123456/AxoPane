@@ -1,11 +1,3 @@
-//! Exercises the Windows-only `native_menu::windows` stubs that ship under
-//! `feature = "test-utils"`. The real COM-backed shell integration lives behind
-//! `#[cfg(not(feature = "test-utils"))]`, so under test the module compiles to
-//! safe fallbacks (empty menus / `unsupported` statuses) that never touch the
-//! machine-global shell. These tests assert exactly those safe fallbacks rather
-//! than allowing a "real API success" branch, per the project's machine-global
-//! API testing rules. The whole file only compiles on Windows because the
-//! `windows` module does not exist on other targets.
 #![cfg(target_os = "windows")]
 
 use axopane_lib::ipc::types::{MenuActionStatus, OpenWithRequest, ShowPropertiesRequest};

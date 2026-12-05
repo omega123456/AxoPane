@@ -18,6 +18,15 @@ function entry(id: number, level: string, message: string): LogEntry {
   }
 }
 
+async function flushReadLogsFinallyHandler() {
+  await Promise.resolve()
+}
+
+async function flushReadLogsThenAndFinallyHandlers() {
+  await Promise.resolve()
+  await flushReadLogsFinallyHandler()
+}
+
 describe('LogViewer', () => {
   it('renders entries newest-first from the current day file', async () => {
     ipc.override('read_logs', [entry(0, 'info', 'oldest line'), entry(1, 'error', 'newest line')])
@@ -92,19 +101,12 @@ describe('LogViewer', () => {
         return [entry(0, 'info', `tick ${calls}`)]
       })
       render(<LogViewer />)
-      // Flush the IPC promise chain (.then then .finally) inside act so state
-      // updates from the initial load don't escape and trigger act() warnings.
-      await act(async () => {
-        await Promise.resolve() // .then: setEntries + setHasError
-        await Promise.resolve() // .finally: setIsLoading + setIsRefreshing
-      })
+      await act(flushReadLogsThenAndFinallyHandlers)
       expect(screen.getByText('tick 1')).toBeInTheDocument()
 
       await act(async () => {
         await vi.advanceTimersByTimeAsync(AUTO_REFRESH_INTERVAL_MS)
-        // advanceTimersByTimeAsync flushes one microtask level internally (.then);
-        // flush one more to capture the .finally state updates.
-        await Promise.resolve()
+        await flushReadLogsFinallyHandler()
       })
       expect(screen.getByText('tick 2')).toBeInTheDocument()
 
@@ -117,7 +119,6 @@ describe('LogViewer', () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(AUTO_REFRESH_INTERVAL_MS)
       })
-      // No further fetches after disabling auto-refresh.
       expect(screen.getByText('tick 2')).toBeInTheDocument()
     } finally {
       vi.useRealTimers()

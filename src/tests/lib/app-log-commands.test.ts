@@ -3,11 +3,6 @@ import { log, logFrontend } from '@/lib/app-log-commands'
 import { ipc } from '@/tests/ipc-mock'
 import type { LogFrontendRequest } from '@/lib/types/ipc'
 
-/**
- * Capture every `log_frontend` payload routed through the shared IPC harness.
- * The harness invokes overrides synchronously, so payloads are available right
- * after the (fire-and-forget) logger call.
- */
 function captureLogCalls() {
   const calls: LogFrontendRequest[] = []
   ipc.override('log_frontend', (payload) => {
@@ -86,8 +81,6 @@ describe('leveled logger', () => {
 
   it('falls back to console when the IPC sink rejects', async () => {
     const errorSink = vi.spyOn(console, 'error').mockImplementation(() => {})
-    // Return a rejected promise (as real Tauri would) rather than throwing
-    // synchronously, so the rejection flows into the logger's `.catch`.
     ipc.reject('log_frontend', new Error('ipc down'))
 
     log.error('boom', { code: 7 })

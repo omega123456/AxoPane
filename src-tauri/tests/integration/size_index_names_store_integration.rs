@@ -31,8 +31,6 @@ fn strings(names: &PackedNames) -> Vec<String> {
         .collect()
 }
 
-/// Every folder gets three distinctive names so each takes a few dozen
-/// bytes and a 64-byte block target yields roughly one block per folder.
 fn names_for(slot: u32) -> PackedNames {
     packed(&[
         &format!("report-{slot}.pdf"),

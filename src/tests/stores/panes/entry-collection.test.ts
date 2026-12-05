@@ -68,8 +68,6 @@ describe('PaneEntryCollection', () => {
     expect(collection.totalRows).toBe(SPARSE_TOTAL_ROWS)
     expect(collection.loadedPageCount).toBe(0)
     expect(collection.loadedRowCount).toBe(0)
-    // A row in an unloaded page is a legitimate sparse slot: undefined, not
-    // an error and not a synthesized placeholder entry.
     expect(collection.entryAt(SPARSE_MID_ROW)).toBeUndefined()
   })
 
@@ -107,9 +105,6 @@ describe('PaneEntryCollection', () => {
 
     collection.installPage(1, page1Entries)
 
-    // Page 0's stored array is the exact same reference after installing
-    // page 1 — proof no `[...oldArray, ...newPage]`-style whole-collection
-    // copy happened.
     expect(collection.pageEntries(0)).toBe(page0Entries)
     expect(collection.pageEntries(1)).toEqual(page1Entries)
   })
@@ -125,8 +120,6 @@ describe('PaneEntryCollection', () => {
     }
 
     expect(collection.loadedPageCount).toBe(MAX_RETAINED_PAGES)
-    // The oldest pages (0 and 1) should have been evicted first (pure LRU,
-    // nothing pinned in this scenario).
     expect(collection.isPageLoaded(0)).toBe(false)
     expect(collection.isPageLoaded(1)).toBe(false)
     expect(collection.isPageLoaded(totalPages - 1)).toBe(true)
@@ -137,8 +130,6 @@ describe('PaneEntryCollection', () => {
     const totalPages = MAX_RETAINED_PAGES + EVICTION_EXTRA_PAGES
     collection.setTotalRows(totalPages * SESSION_PAGE_SIZE)
 
-    // Pin page 0 (as if it were still the viewport) before loading enough
-    // pages to otherwise trigger its eviction.
     collection.installPage(0, pageEntries(0))
     collection.setPinnedPages([0])
 
@@ -147,8 +138,6 @@ describe('PaneEntryCollection', () => {
     }
 
     expect(collection.isPageLoaded(0)).toBe(true)
-    // Retention still holds for everything else: pinned page 0 plus the 11
-    // most-recently-loaded unpinned pages.
     expect(collection.loadedPageCount).toBe(MAX_RETAINED_PAGES)
   })
 
@@ -160,19 +149,15 @@ describe('PaneEntryCollection', () => {
     collection.installPage(SECOND_PAGE_INDEX, pageEntries(SECOND_PAGE_INDEX))
     expect(collection.isPageLoaded(SECOND_PAGE_INDEX)).toBe(true)
 
-    // Scroll far away: load enough new pages to evict page 2 (never pinning it again).
     const farScrollEnd = FAR_SCROLL_START_PAGE + MAX_RETAINED_PAGES
     for (let pageIndex = FAR_SCROLL_START_PAGE; pageIndex < farScrollEnd; pageIndex += 1) {
       collection.installPage(pageIndex, pageEntries(pageIndex))
     }
     expect(collection.isPageLoaded(SECOND_PAGE_INDEX)).toBe(false)
 
-    // Scroll back to page 2: the collection correctly reports it unloaded so
-    // the caller (listing-session.ts) knows to refetch it by index.
     const secondPageFirstRow = SECOND_PAGE_INDEX * SESSION_PAGE_SIZE
     expect(collection.entryAt(secondPageFirstRow)).toBeUndefined()
 
-    // Refetching re-populates it with identical, correctly addressed content.
     collection.installPage(SECOND_PAGE_INDEX, pageEntries(SECOND_PAGE_INDEX))
     expect(collection.isPageLoaded(SECOND_PAGE_INDEX)).toBe(true)
     expect(collection.entryAt(secondPageFirstRow)?.id).toBe('entry-1000')
@@ -198,7 +183,8 @@ describe('PaneEntryCollection', () => {
     collection.installPage(0, pageEntries(0))
     collection.installPage(SECOND_PAGE_INDEX, pageEntries(SECOND_PAGE_INDEX))
 
-    collection.setTotalRows(SESSION_PAGE_SIZE) // Only page 0 remains valid.
+    const rowsCoveringOnlyFirstPage = SESSION_PAGE_SIZE
+    collection.setTotalRows(rowsCoveringOnlyFirstPage)
 
     expect(collection.isPageLoaded(0)).toBe(true)
     expect(collection.isPageLoaded(SECOND_PAGE_INDEX)).toBe(false)
@@ -215,9 +201,6 @@ describe('PaneEntryCollection', () => {
     expect(collection.loadedPageCount).toBe(0)
     expect(collection.findRowIndexByPath(windowsChildPath(TEST_ROOT, 'file-0.txt'))).toBeUndefined()
     expect(collection.findRowIndexById('entry-0')).toBeUndefined()
-    // Geometry (totalRows) is a caller decision on invalidation, not implied
-    // by invalidateAll itself — the row count is unchanged until the caller
-    // calls setTotalRows again with the new view's total.
     expect(collection.totalRows).toBe(SESSION_PAGE_SIZE * TWO_PAGES)
   })
 
@@ -236,7 +219,6 @@ describe('PaneEntryCollection', () => {
 
     expect(collection.findRowIndexByPath(windowsChildPath(TEST_ROOT, 'file-1.txt'))).toBeUndefined()
     expect(collection.findRowIndexByPath(renamedPath)).toBe(1)
-    // Same id, so the id index still finds it at its (possibly new) row.
     expect(collection.findRowIndexById('entry-1')).toBe(1)
   })
 
@@ -249,11 +231,8 @@ describe('PaneEntryCollection', () => {
     for (let pageIndex = 1; pageIndex < MAX_RETAINED_PAGES; pageIndex += 1) {
       collection.installPage(pageIndex, pageEntries(pageIndex))
     }
-    // Touch page 0 so it is no longer the least-recently-used page.
     collection.markAccessed(0)
 
-    // Loading two more pages should now evict pages 1 and 2 (the new LRU
-    // pages) instead of page 0.
     collection.installPage(MAX_RETAINED_PAGES, pageEntries(MAX_RETAINED_PAGES))
     collection.installPage(MAX_RETAINED_PAGES + 1, pageEntries(MAX_RETAINED_PAGES + 1))
 

@@ -19,6 +19,8 @@ const FAVOURITES = [
 ]
 const TWO_FAVOURITES = 2
 const OVERSIZED_HEIGHT_CAP_PX = 300
+const FAVOURITE_ROW_HEIGHT_PX = 28
+const TWO_ROWS_SHOWN_HEIGHT_PX = FAVOURITE_ROW_HEIGHT_PX * TWO_FAVOURITES
 const DRAGGED_HEIGHT_PX = 36
 const STEPPED_HEIGHT_PX = 64
 
@@ -68,9 +70,8 @@ describe('FavouritesPanel', () => {
     act(() => useLayoutStore.getState().setFavouritesHeightPx(OVERSIZED_HEIGHT_CAP_PX))
     render(<FavouritesPanel />)
 
-    // Two 28px rows show 56px of a 300px cap; the drag starts from what is shown.
     const handle = screen.getByRole('separator', { name: 'Resize favourites' })
-    expect(handle).toHaveAttribute('aria-valuenow', '56')
+    expect(handle).toHaveAttribute('aria-valuenow', String(TWO_ROWS_SHOWN_HEIGHT_PX))
     fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientY: 100 })
     fireEvent.pointerMove(handle, { pointerId: 1, clientY: 80 })
     expect(useLayoutStore.getState().favouritesHeightPx).toBe(DRAGGED_HEIGHT_PX)

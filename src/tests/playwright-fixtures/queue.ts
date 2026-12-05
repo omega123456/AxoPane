@@ -1,8 +1,8 @@
 import type { OpProgress, OpSnapshot } from '@/lib/types/ipc'
 import { opProgress, queueSnapshotOf } from '@/tests/utils/queue-fixtures'
 
-/** 80 GB, so the card's job total reads like a real media transfer. */
-const TRANSFER_TOTAL_BYTES = 85_899_345_920
+const BYTES_PER_GIB = 1024 ** 3
+const TRANSFER_TOTAL_BYTES = 80 * BYTES_PER_GIB
 
 function bytesFor(percent: number) {
   return Math.round(TRANSFER_TOTAL_BYTES * (percent / 100))
@@ -23,8 +23,6 @@ const DELETE_CURRENT_FILE_BYTES = 1_000_000_000
 function activeCopy(overrides: Partial<OpProgress> = {}): OpProgress {
   return opProgress({
     sourceDir: 'D:\\Media\\Archives',
-    // The backend ships a bounded preview of the top-level names: the card's
-    // collapsed line shows the first two, and expanding it lists the rest.
     itemNames: [
       'Q3-conference-highlights',
       'master-reel-final.mkv',
@@ -275,10 +273,6 @@ export const conflictQueueSnapshot: OpSnapshot[] = [
   },
 ]
 
-// Regression fixture: the job card appends the top-level item name to the
-// source path (e.g. `sourceDir\itemName`). Both the path and the item name
-// itself need to stay readable (truncated, not overflowing) even when they
-// are far longer than any realistic single path segment.
 export const longPathQueueSnapshot: OpSnapshot[] = queueSnapshotOf(
   activeCopy({
     sourceDir:
@@ -293,10 +287,6 @@ export const longPathQueueSnapshot: OpSnapshot[] = queueSnapshotOf(
   }),
 )
 
-// Regression fixture: the queued-jobs list used to only have room for a
-// single pending job below the active one before requiring a scroll. With
-// several pending jobs queued up, at least 3 should be visible without
-// scrolling on a normal-height window.
 export const manyPendingQueueSnapshot: OpSnapshot[] = [
   ...queueSnapshotOf(activeCopy()),
   pendingMove('op-2'),

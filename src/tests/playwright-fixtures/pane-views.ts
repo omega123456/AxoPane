@@ -42,7 +42,6 @@ function file(spec: FileSpec): DirectoryEntry {
   })
 }
 
-/** A compact, stable listing that deliberately exercises graphical-only states. */
 export const paneViewListDir: ListDirResponse = {
   path: root,
   entries: [
@@ -108,24 +107,21 @@ export type ThumbnailFixture = {
   outcomes: Record<string, { state: ThumbnailResultEvent['state']; dataUrl: string | null }>
 }
 
-// A tiny valid transparent PNG. It keeps preview rendering deterministic without
-// asking the host operating system for native artwork.
-const transparentPreview =
+const tinyTransparentPngPreview =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Jv0YAAAAASUVORK5CYII='
 
 export const thumbnailFixture: ThumbnailFixture = {
   outcomes: {
-    'Mountain preview.png': { state: 'ready', dataUrl: transparentPreview },
+    'Mountain preview.png': { state: 'ready', dataUrl: tinyTransparentPngPreview },
     'A very long photograph filename that truncates in a narrow icon tile.png': {
       state: 'ready',
-      dataUrl: transparentPreview,
+      dataUrl: tinyTransparentPngPreview,
     },
     'Unsupported artwork.psd': { state: 'unavailable', dataUrl: null },
     'Unreadable scan.tiff': { state: 'failed', dataUrl: null },
   },
 }
 
-/** Build contextual results from fixture-owned data; the router only transports them. */
 export function resolveThumbnailFixtureBatch(
   request: RequestThumbnailsRequest,
   fixture: ThumbnailFixture,

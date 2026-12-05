@@ -39,13 +39,11 @@ test('long column value stays inside its column', async ({ page }) => {
           overflowX: getComputedStyle(match).overflowX,
         }
       : null
-  }, playwrightFixtures.fileTypes.longTypeLabel)
+  }, playwrightFixtures.fileTypes.typeLabelWiderThanTypeColumn)
   expect(cell).not.toBeNull()
   if (!cell) {
     throw new Error('Expected long type cell to exist')
   }
-  // The value is wider than its fixed-width cell, so the cell — not the inline
-  // span inside it — has to be the clipping box.
   expect(cell.scrollWidth).toBeGreaterThan(cell.clientWidth)
   expect(cell.overflowX).toBe('hidden')
 })
@@ -168,11 +166,6 @@ test('row context submenu falls back to the left near the viewport edge', async 
   const scroller = page.getByTestId('file-pane-scroll-left')
   const [rowBox, scrollerBox] = await Promise.all([requireBox(row), requireBox(scroller)])
 
-  // With pane-level horizontal overflow enabled, the row can be wider than
-  // the visible pane. Click near the visible trailing edge of the pane's
-  // scroll viewport rather than the row's full scroll width so the pointer
-  // still lands on the rendered row while keeping the menu close enough to
-  // the viewport edge to exercise the submenu left-fallback placement.
   const visibleRightEdge = Math.min(rowBox.x + rowBox.width, scrollerBox.x + scrollerBox.width)
   await page.mouse.click(visibleRightEdge - ROW_CLICK_INSET_PX, rowBox.y + ROW_CLICK_DROP_PX, {
     button: 'right',

@@ -66,7 +66,6 @@ describe('executeCommand file actions', () => {
     onTestFinished(stubStoreAction(usePanesStore, 'refreshSizes', refreshSizes))
     onTestFinished(stubStoreAction(usePanesStore, 'clearFilter', clearFilter))
 
-    // showSettings reopens the section the user last viewed this session.
     useSettingsStore.setState({ section: 'columns' })
 
     executeCommand('goUp', 'left')

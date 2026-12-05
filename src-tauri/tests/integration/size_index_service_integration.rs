@@ -1,6 +1,3 @@
-//! Folder-size index service: fake platform, temp roots, injected clock and
-//! walk hooks. macOS only (the index is a macOS backend).
-
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
@@ -33,6 +30,7 @@ const PAST_WEEKLY_VERIFICATION_INTERVAL: Duration =
     Duration::from_secs(DAYS_PAST_WEEKLY_VERIFICATION * SECONDS_PER_DAY);
 const TEST_HOME: &str = "/Users/me";
 const MAX_FSEVENTS_EXCLUSIONS: usize = 8;
+const PROTECTED_DOCUMENTS_SECRET_BYTES: u64 = 1000;
 
 fn is_exact_size(update: &SizeUpdate, size_bytes: u64) -> bool {
     let has_size = update.size_bytes == Some(size_bytes);
@@ -46,7 +44,6 @@ fn cold_scan_reports_progress_states_and_saves_the_pre_scan_event_id() {
     index.blocker.block(&index.path(""));
     index.start();
     wait_until(WAIT_TIMEOUT, "cold scan", || index.opened(""));
-    // Events after the capture must not move the saved ID.
     index.platform.set_event_id(900);
     index.blocker.release(&index.path(""));
     index.wait_state(IndexState::UpToDate);
@@ -79,10 +76,10 @@ fn cold_scan_reports_progress_states_and_saves_the_pre_scan_event_id() {
     assert_eq!(saved.meta.os_build, "FAKE-BUILD");
     assert!(saved.meta.last_full_scan_secs > 0);
 
-    // The protected folder was never read; totals match a fresh walk without it.
     assert!(!index.opened("home/Documents"));
-    let without = fresh_total(&index.root) - 1000;
-    assert_eq!(ready(&index, ""), without);
+    let total_without_protected_documents =
+        fresh_total(&index.root) - PROTECTED_DOCUMENTS_SECRET_BYTES;
+    assert_eq!(ready(&index, ""), total_without_protected_documents);
     assert_eq!(ready(&index, "a"), fresh_total(&index.path("a")));
 }
 
@@ -141,7 +138,10 @@ fn a_boost_is_served_while_background_work_is_stuck() {
 
     index.blocker.release(&index.path(""));
     index.wait_state(IndexState::UpToDate);
-    assert_eq!(ready(&index, ""), fresh_total(&index.root) - 1000);
+    assert_eq!(
+        ready(&index, ""),
+        fresh_total(&index.root) - PROTECTED_DOCUMENTS_SECRET_BYTES
+    );
 }
 
 #[test]
@@ -198,7 +198,6 @@ fn one_boost_runs_at_a_time_newest_first() {
 fn a_boost_skips_indexed_subtrees_and_ignores_the_power_gate() {
     let index = up_to_date_index();
 
-    // Low Power Mode holds background work; a new folder stays pending.
     assert!(index.signal_power(LOW_POWER));
     fs::create_dir(index.path("a/new")).unwrap();
     fs::write(index.path("a/new/n.bin"), vec![0; 3]).unwrap();
@@ -335,7 +334,6 @@ fn clearing_the_subscription_set_stops_updates() {
         index.live_for("s").len() == 1
     });
 
-    // Clearing the set (Trash, tab close) stops updates.
     index.subscribe(Subscription {
         pane_id: LEFT_PANE,
         current: None,
@@ -391,7 +389,6 @@ fn a_removed_folder_is_pruned_and_subtracted() {
     fs::remove_dir_all(index.path("a/b")).unwrap();
     index.event("a/b", ChangeFlags::default());
     index.event("a", ChangeFlags::default());
-    // Re-reads run on the index thread in order; a flush is a barrier.
     index.service().flush_index();
     assert_eq!(ready(&index, "a"), 10, "pruned");
 }
@@ -465,14 +462,13 @@ fn unvisited_protected_folders_are_unknown_until_visited() {
     index.service().flush_index();
     assert!(!index.opened("home/Documents"), "never read");
 
-    // Visiting it (a pane's current path) marks it visited and scans it.
     index.subscribe(Subscription {
         pane_id: LEFT_PANE,
         current: Some("home/Documents/inner"),
         folders: &["home"],
     });
     let docs = index.answer_for("home/Documents", RequestMode::Auto);
-    assert_eq!(docs.size_bytes, Some(1000));
+    assert_eq!(docs.size_bytes, Some(PROTECTED_DOCUMENTS_SECRET_BYTES));
     wait_until(WAIT_TIMEOUT, "home resolves", || {
         index
             .live_for("home")
@@ -483,10 +479,13 @@ fn unvisited_protected_folders_are_unknown_until_visited() {
     let saved = persist::load(&index.snapshot).expect("snapshot");
     assert_eq!(saved.meta.visited_roots, vec![index.path("home/Documents")]);
 
-    // The visit survives a relaunch.
     index.relaunch();
     let docs = index.answer_for("home/Documents", RequestMode::Auto);
-    assert_eq!(docs.size_bytes, Some(1000), "{docs:?}");
+    assert_eq!(
+        docs.size_bytes,
+        Some(PROTECTED_DOCUMENTS_SECRET_BYTES),
+        "{docs:?}"
+    );
 }
 
 #[test]
@@ -504,7 +503,6 @@ fn full_disk_access_lifts_the_skip_list() {
     assert_eq!(home.size_bytes, Some(1007));
     assert!(!home.is_lower_bound);
 
-    // A later launch without access drops the stale data again.
     index.stop();
     index.platform.set_full_disk_access(false);
     index.start();
@@ -553,20 +551,25 @@ fn progress_is_throttled_by_the_injected_clock() {
             .collect()
     };
 
-    // The first root's records land while the clock stands still: no tick.
     wait_until(WAIT_TIMEOUT, "second root", || {
         index.opened.lock().unwrap().contains(&second)
     });
     index.service().flush_index();
     let throttled = scanned(&index);
 
-    // A second later, the next records report progress: folders plus files
-    // (idx: 5 folders, 5 files; second: 2 folders, 1 file).
     *index.now.lock().unwrap() += Duration::from_secs(1);
     index.blocker.release(&second);
     assert_eq!(throttled, vec![0], "only the transition");
     index.wait_state(IndexState::UpToDate);
-    assert_eq!(scanned(&index), vec![0, 13]);
+    let idx_root_folders_and_files = 5 + 5;
+    let second_root_folders_and_files = 2 + 1;
+    assert_eq!(
+        scanned(&index),
+        vec![
+            0,
+            idx_root_folders_and_files + second_root_folders_and_files
+        ]
+    );
 }
 
 #[test]
@@ -577,7 +580,6 @@ fn relaunch_replays_history_and_weekly_verification_rescans() {
     index.wait_state(IndexState::UpToDate);
     index.stop();
 
-    // While closed: a file appears; the device moved on to ID 700.
     fs::write(index.path("a/b/offline.bin"), vec![0; 1000]).unwrap();
     index.platform.set_event_id(700);
     index.relaunch();
@@ -600,7 +602,6 @@ fn relaunch_replays_history_and_weekly_verification_rescans() {
     let saved = persist::load(&index.snapshot).expect("snapshot");
     assert_eq!(saved.meta.event_id, 700);
 
-    // Eight days later, focus triggers the weekly full rescan.
     *index.now.lock().unwrap() += PAST_WEEKLY_VERIFICATION_INTERVAL;
     index.service().window_focus_changed(true);
     wait_until(WAIT_TIMEOUT, "weekly rescan", || index.opened(""));
@@ -615,7 +616,6 @@ fn replay_fallbacks_force_a_full_rescan() {
     index.wait_state(IndexState::UpToDate);
     index.stop();
 
-    // Coalesced history during replay.
     index.platform.set_event_id(600);
     index.forget_opened_folders();
     index.start();
@@ -633,7 +633,6 @@ fn replay_fallbacks_force_a_full_rescan() {
     index.wait_state(IndexState::UpToDate);
     index.stop();
 
-    // A macOS update (another build) rescans and stores the new build.
     index.platform.set_os_build(Some("NEXT-BUILD"));
     index.start();
     index.wait_state(IndexState::UpToDate);
@@ -643,7 +642,6 @@ fn replay_fallbacks_force_a_full_rescan() {
     assert_eq!(saved.meta.os_build, "NEXT-BUILD");
     index.stop();
 
-    // Another volume, then an event ID behind the saved one.
     index.platform.set_volume_uuid(Some("OTHER"));
     index.start();
     index.wait_state(IndexState::UpToDate);
@@ -655,7 +653,6 @@ fn replay_fallbacks_force_a_full_rescan() {
     assert_eq!(index.platform.stream_starts().last(), Some(&None));
     index.stop();
 
-    // A corrupt snapshot is a fresh start, never a crash.
     fs::write(&index.snapshot, b"garbage").unwrap();
     index.start();
     index.wait_state(IndexState::UpToDate);
@@ -713,7 +710,6 @@ fn missing_and_failed_walks_report_errors() {
     let missing = index.answer_for("never/there", RequestMode::Auto);
     assert_eq!(missing.state, SizeStateKind::Error);
 
-    // A cancelled boost answers nothing.
     index.blocker.block(&index.path("a"));
     let cancelled = index.request(&["a"], RequestMode::Refresh);
     wait_until(WAIT_TIMEOUT, "boost running", || index.opened("a"));
@@ -738,7 +734,10 @@ fn excluded_paths_are_never_indexed_walked_or_watched() {
     index.start();
     index.wait_state(IndexState::UpToDate);
     assert!(!index.opened("s"));
-    assert_eq!(ready(&index, ""), fresh_total(&index.root) - 1000 - 5);
+    assert_eq!(
+        ready(&index, ""),
+        fresh_total(&index.root) - PROTECTED_DOCUMENTS_SECRET_BYTES - 5
+    );
     assert_eq!(
         index
             .service()
@@ -776,8 +775,10 @@ fn symlinked_index() -> SymlinkedIndex {
     }
     index.start();
     index.wait_state(IndexState::UpToDate);
-    // Walks never follow links, so the root counts `a` once.
-    assert_eq!(ready(&index, ""), fresh_total(&index.root) - 1000);
+    assert_eq!(
+        ready(&index, ""),
+        fresh_total(&index.root) - PROTECTED_DOCUMENTS_SECRET_BYTES
+    );
     index.forget_opened_folders();
     SymlinkedIndex { index, outside }
 }
@@ -927,8 +928,6 @@ fn symlinks_leaving_the_index_are_walked_only_on_manual_requests() {
 #[test]
 fn a_subscribed_symlink_row_follows_its_target_live_total() {
     let SymlinkedIndex { index, outside } = symlinked_index();
-    // A subscribed link row follows its target's live total; paths outside
-    // the index are never resolved.
     index.service().set_subscriptions(PaneSubscriptions {
         pane_id: LEFT_PANE.into(),
         current_path: Some(index.key("")),
@@ -957,7 +956,7 @@ fn platform_helpers_list_stream_exclusions_and_protected_folders() {
     for path in ["/Volumes", "/dev"] {
         assert!(excluded.contains(&PathBuf::from(path)), "{path}");
     }
-    // Data-volume events may arrive under `/System/Volumes/Data`.
+    // FSEvents can report Data-volume events under /System/Volumes/Data.
     assert!(!excluded.iter().any(|path| path.starts_with("/System")));
     assert!(excluded.contains(&home.join("Library/Caches")));
     assert_eq!(
@@ -967,8 +966,7 @@ fn platform_helpers_list_stream_exclusions_and_protected_folders() {
     assert_eq!(normalize(Path::new(TEST_HOME)), PathBuf::from(TEST_HOME));
 }
 
-/// The protected roots search must hide right now.
-fn blocked_now(index: &Harness) -> Vec<PathBuf> {
+fn protected_roots_hidden_from_search_now(index: &Harness) -> Vec<PathBuf> {
     index
         .service()
         .folder_size_index()
@@ -985,7 +983,10 @@ fn search_reads_the_tree_hiding_protected_roots_until_visited() {
         .read_index(|view| view.tree.node_count())
         .expect("readable");
     assert!(nodes >= 5, "{nodes}");
-    assert_eq!(blocked_now(&index), vec![index.path("home/Documents")]);
+    assert_eq!(
+        protected_roots_hidden_from_search_now(&index),
+        vec![index.path("home/Documents")]
+    );
 
     let mut seen = Vec::new();
     FolderTreeSource::read(tree_index.as_ref(), &mut |view| {
@@ -1000,7 +1001,7 @@ fn search_reads_the_tree_hiding_protected_roots_until_visited() {
         folders: &[],
     });
     wait_until(WAIT_TIMEOUT, "documents visited", || {
-        blocked_now(&index).is_empty()
+        protected_roots_hidden_from_search_now(&index).is_empty()
     });
 }
 
@@ -1011,7 +1012,7 @@ fn full_disk_access_shows_every_protected_root_to_search() {
     index.start();
     index.service().window_focus_changed(true);
     wait_until(WAIT_TIMEOUT, "access detected", || {
-        blocked_now(&index).is_empty()
+        protected_roots_hidden_from_search_now(&index).is_empty()
     });
 }
 

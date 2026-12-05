@@ -23,11 +23,7 @@ describe('FilePane scrolling', () => {
     restoreRealTimers()
   })
 
-  // Regression guard: on macOS with auto-hidden overlay scrollbars, a pane that
-  // is wider than its viewport must keep the transient vertical/horizontal
-  // scrollbar affordances on the visible pane edges instead of on the far edge
-  // of the scrolled file-table canvas.
-  it('uses vertical scroll containment for trackpad scrolling', () => {
+  it('keeps macOS overlay scrollbars on the visible pane edges with vertical scroll containment', () => {
     onTestFinished(stubNavigatorPlatform('MacIntel'))
     seedPane({ entries: [folder('Alpha')], focusedEntryId: 'Alpha' })
 
@@ -176,13 +172,7 @@ describe('FilePane scrolling', () => {
   })
 
   it('stops forcing an unreachable saved scroll position once the folder has permanently shrunk (regression)', () => {
-    // Simulates returning to a path whose saved scrollTop (from a previous,
-    // larger visit) can no longer be reached because the folder shrank while
-    // the user was away. A real WebView clamps `scrollTop` short of the
-    // assigned value in that case (and can also round a fractional target
-    // read back through `document.documentElement.zoom` scaling) — jsdom
-    // does neither, so this test stubs `scrollTop`/`scrollHeight`/
-    // `clientHeight` on the scroll container to model the clamp.
+    // A real WebView clamps scrollTop short of an unreachable target; jsdom does not, so the clamp is stubbed.
     const longEntries = Array.from({ length: 40 }, (_, index) => folder(`Item ${index}`))
     seedPane({
       path: TEST_ROOT,
@@ -193,22 +183,18 @@ describe('FilePane scrolling', () => {
     const view = render(<FilePane paneId="left" />)
     const scroller = screen.getByTestId('file-pane-scroll-left')
 
-    const maxScrollTop = 50
+    const clampedScrollTop = 50
     let scrollTop = 0
     Object.defineProperty(scroller, 'scrollTop', {
       configurable: true,
       get: () => scrollTop,
       set: (value: number) => {
-        scrollTop = Math.min(value, maxScrollTop)
+        scrollTop = Math.min(value, clampedScrollTop)
       },
     })
     Object.defineProperty(scroller, 'scrollHeight', { configurable: true, value: 100 })
     Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 100 })
 
-    // Switch to the shrunk path. The very first evaluation of a fresh restore
-    // always gets one full attempt — the effect can't yet tell whether
-    // `totalHeight` is about to grow — so the unreachable target (500, way
-    // past the 50px clamp ceiling) is not yet treated as permanent.
     act(() => {
       setPaneState('left', {
         path: windowsChildPath(TEST_ROOT, 'shrunk'),
@@ -216,25 +202,17 @@ describe('FilePane scrolling', () => {
       })
       view.rerender(<FilePane paneId="left" />)
     })
-    expect(scroller.scrollTop).toBe(maxScrollTop)
+    expect(scroller.scrollTop).toBe(clampedScrollTop)
 
-    // A second same-path re-render (e.g. a fs-watch patch touching the entry
-    // count) confirms the target is genuinely unreachable, so the pending
-    // restore is abandoned instead of retrying forever.
     act(() => {
       setPaneState('left', { entries: [folder('OnlyItem'), folder('SecondItem')] })
       view.rerender(<FilePane paneId="left" />)
     })
-    expect(scroller.scrollTop).toBe(maxScrollTop)
+    expect(scroller.scrollTop).toBe(clampedScrollTop)
 
-    // The user then scrolls to a new live position...
     fireEvent.scroll(scroller, { target: { scrollTop: LIVE_SCROLL_TOP_PX } })
     expect(scroller.scrollTop).toBe(LIVE_SCROLL_TOP_PX)
 
-    // ...and a further same-path re-render (another entry-count change) must
-    // leave that live position alone rather than re-forcing the stale,
-    // unreachable saved target back onto the container — the exact bug this
-    // hardening fixes.
     act(() => {
       setPaneState('left', {
         entries: [folder('OnlyItem'), folder('SecondItem'), folder('ThirdItem')],
@@ -253,8 +231,6 @@ describe('FilePane scrolling', () => {
     const scroller = screen.getByTestId('file-pane-scroll-left')
 
     fireEvent.scroll(scroller, { target: { scrollTop: PERSISTED_SCROLL_TOP_PX } })
-    // A scroll event only updates the internal ref — no store write, so no
-    // re-render of anything subscribed to `panes` is triggered.
     expect(setScrollPosition).not.toHaveBeenCalled()
 
     setPaneState('left', { path: windowsChildPath(TEST_ROOT, 'child'), entries: [] })
@@ -263,13 +239,6 @@ describe('FilePane scrolling', () => {
   })
 
   it('does not reset the live scroll position when the entry count changes on the same path (regression)', () => {
-    // Simulates a background fs-watch patch adding/removing entries while the
-    // user is scrolled mid-list on the same path. Before the fix, the layout
-    // effect unconditionally reapplied the *stale* saved scroll position
-    // (from whenever `setScrollPosition` last ran) on every re-run, including
-    // one triggered only by `totalHeight` changing due to the new entry count
-    // — clobbering the user's current scroll position even though the path
-    // never changed.
     const longEntries = Array.from({ length: 40 }, (_, index) => folder(`Item ${index}`))
     seedPane({ path: TEST_ROOT, entries: longEntries, scrollPositions: {} })
 
@@ -284,8 +253,6 @@ describe('FilePane scrolling', () => {
       view.rerender(<FilePane paneId="left" />)
     })
 
-    // Same path, only the entry count changed: the live scroll position must
-    // be left alone, not reset to the (stale, unset) saved position.
     expect(scroller.scrollTop).toBe(MID_LIST_SCROLL_TOP_PX)
   })
 })

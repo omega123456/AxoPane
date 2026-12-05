@@ -19,8 +19,7 @@ import {
   formatUtcLogTimestamp,
 } from '@/lib/date-format'
 
-// A fixed UTC reference; every absolute expectation below is the UTC rendering.
-const SAMPLE = '2026-06-30T14:05:09Z'
+const SAMPLE_UTC_TIMESTAMP = '2026-06-30T14:05:09Z'
 const SUB_MINUTE_SECONDS = 30
 const FIFTEEN_MINUTES = 15
 const TWO_HOURS = 2
@@ -68,28 +67,26 @@ describe('date-format', () => {
   })
 
   it('renders each absolute date format in UTC', () => {
-    expect(abs(SAMPLE, 'ymd').text).toBe('2026-06-30')
-    expect(abs(SAMPLE, 'dmy').text).toBe('30/06/2026')
-    expect(abs(SAMPLE, 'mdy').text).toBe('06/30/2026')
-    expect(abs(SAMPLE, 'med').text).toBe('Jun 30th 2026')
-    expect(abs(SAMPLE, 'dme').text).toBe('30th Jun 2026')
-    expect(abs(SAMPLE, 'lmd').text).toBe('June 30, 2026')
-    expect(abs(SAMPLE, 'dml').text).toBe('30 June 2026')
-    expect(abs(SAMPLE, 'dly').text).toBe('30th June 26')
+    expect(abs(SAMPLE_UTC_TIMESTAMP, 'ymd').text).toBe('2026-06-30')
+    expect(abs(SAMPLE_UTC_TIMESTAMP, 'dmy').text).toBe('30/06/2026')
+    expect(abs(SAMPLE_UTC_TIMESTAMP, 'mdy').text).toBe('06/30/2026')
+    expect(abs(SAMPLE_UTC_TIMESTAMP, 'med').text).toBe('Jun 30th 2026')
+    expect(abs(SAMPLE_UTC_TIMESTAMP, 'dme').text).toBe('30th Jun 2026')
+    expect(abs(SAMPLE_UTC_TIMESTAMP, 'lmd').text).toBe('June 30, 2026')
+    expect(abs(SAMPLE_UTC_TIMESTAMP, 'dml').text).toBe('30 June 2026')
+    expect(abs(SAMPLE_UTC_TIMESTAMP, 'dly').text).toBe('30th June 26')
     expect(abs('2026-06-10T00:00:00Z', 'dly').text).toBe('10th June 26')
-    // Two-digit year zero-pads (year 2005 → "05").
     expect(abs('2005-03-01T00:00:00Z', 'dly').text).toBe('1st March 05')
   })
 
   it('appends HH:MM only when showTime is set, and seconds only with showSeconds', () => {
-    expect(abs(SAMPLE, 'ymd', DATE_ONLY).text).toBe('2026-06-30')
-    expect(abs(SAMPLE, 'ymd', WITH_TIME).text).toBe('2026-06-30 14:05')
-    expect(abs(SAMPLE, 'dmy', WITH_TIME).text).toBe('30/06/2026 14:05')
-    expect(abs(SAMPLE, 'med', WITH_TIME).text).toBe('Jun 30th 2026 14:05')
-    expect(abs(SAMPLE, 'ymd', WITH_SECONDS).text).toBe('2026-06-30 14:05:09')
-    expect(abs(SAMPLE, 'dmy', WITH_SECONDS).text).toBe('30/06/2026 14:05:09')
-    // Seconds are ignored when the time itself is hidden.
-    expect(abs(SAMPLE, 'ymd', SECONDS_WITHOUT_TIME).text).toBe('2026-06-30')
+    expect(abs(SAMPLE_UTC_TIMESTAMP, 'ymd', DATE_ONLY).text).toBe('2026-06-30')
+    expect(abs(SAMPLE_UTC_TIMESTAMP, 'ymd', WITH_TIME).text).toBe('2026-06-30 14:05')
+    expect(abs(SAMPLE_UTC_TIMESTAMP, 'dmy', WITH_TIME).text).toBe('30/06/2026 14:05')
+    expect(abs(SAMPLE_UTC_TIMESTAMP, 'med', WITH_TIME).text).toBe('Jun 30th 2026 14:05')
+    expect(abs(SAMPLE_UTC_TIMESTAMP, 'ymd', WITH_SECONDS).text).toBe('2026-06-30 14:05:09')
+    expect(abs(SAMPLE_UTC_TIMESTAMP, 'dmy', WITH_SECONDS).text).toBe('30/06/2026 14:05:09')
+    expect(abs(SAMPLE_UTC_TIMESTAMP, 'ymd', SECONDS_WITHOUT_TIME).text).toBe('2026-06-30')
   })
 
   it('applies the correct ordinal suffix for named formats', () => {
@@ -97,7 +94,6 @@ describe('date-format', () => {
     expect(abs('2026-06-02T00:00:00Z', 'dme').text).toBe('2nd Jun 2026')
     expect(abs('2026-06-03T00:00:00Z', 'dme').text).toBe('3rd Jun 2026')
     expect(abs('2026-06-04T00:00:00Z', 'dme').text).toBe('4th Jun 2026')
-    // The 11th–13th exception always takes "th".
     expect(abs('2026-06-11T00:00:00Z', 'dme').text).toBe('11th Jun 2026')
     expect(abs('2026-06-12T00:00:00Z', 'dme').text).toBe('12th Jun 2026')
     expect(abs('2026-06-13T00:00:00Z', 'dme').text).toBe('13th Jun 2026')
@@ -110,7 +106,7 @@ describe('date-format', () => {
   })
 
   it('uses the default tone for absolute values', () => {
-    expect(abs(SAMPLE, 'ymd').tone).toBe('default')
+    expect(abs(SAMPLE_UTC_TIMESTAMP, 'ymd').tone).toBe('default')
   })
 
   it('returns an em dash for missing or invalid input', () => {
@@ -130,7 +126,7 @@ describe('date-format', () => {
   })
 
   describe('relative mode', () => {
-    const nowDate = parseISO(SAMPLE)
+    const nowDate = parseISO(SAMPLE_UTC_TIMESTAMP)
     const now = getTime(nowDate)
     const rel = (value: string) =>
       formatEntryDate(value, {
@@ -244,28 +240,27 @@ describe('date-format', () => {
 
   describe('absolute-format cache', () => {
     it('returns the identical (referentially equal) result for a repeated value|pattern pair', () => {
-      const first = abs(SAMPLE, 'ymd', WITH_SECONDS)
-      const second = abs(SAMPLE, 'ymd', WITH_SECONDS)
+      const first = abs(SAMPLE_UTC_TIMESTAMP, 'ymd', WITH_SECONDS)
+      const second = abs(SAMPLE_UTC_TIMESTAMP, 'ymd', WITH_SECONDS)
 
       expect(second).toBe(first)
       expect(second).toEqual({ text: '2026-06-30 14:05:09', tone: 'default' })
     })
 
     it('keys the cache on both value and pattern — different formats never collide', () => {
-      const ymd = abs(SAMPLE, 'ymd')
-      const dmy = abs(SAMPLE, 'dmy')
+      const ymd = abs(SAMPLE_UTC_TIMESTAMP, 'ymd')
+      const dmy = abs(SAMPLE_UTC_TIMESTAMP, 'dmy')
 
       expect(ymd).not.toBe(dmy)
       expect(ymd.text).toBe('2026-06-30')
       expect(dmy.text).toBe('30/06/2026')
 
-      // Re-requesting the first pairing still hits the cached entry.
-      expect(abs(SAMPLE, 'ymd')).toBe(ymd)
+      expect(abs(SAMPLE_UTC_TIMESTAMP, 'ymd')).toBe(ymd)
     })
 
     it('keys the cache on the showTime/showSeconds-derived pattern, not just the format id', () => {
-      const dateOnly = abs(SAMPLE, 'ymd', DATE_ONLY)
-      const withTime = abs(SAMPLE, 'ymd', WITH_TIME)
+      const dateOnly = abs(SAMPLE_UTC_TIMESTAMP, 'ymd', DATE_ONLY)
+      const withTime = abs(SAMPLE_UTC_TIMESTAMP, 'ymd', WITH_TIME)
 
       expect(dateOnly).not.toBe(withTime)
       expect(dateOnly.text).toBe('2026-06-30')
@@ -273,7 +268,7 @@ describe('date-format', () => {
     })
 
     it('bypasses the cache for relative-mode results within the cutoff', () => {
-      const nowDate = parseISO(SAMPLE)
+      const nowDate = parseISO(SAMPLE_UTC_TIMESTAMP)
       const now = getTime(nowDate)
       const value = subMinutes(nowDate, 1).toISOString()
       const options = {
@@ -287,15 +282,13 @@ describe('date-format', () => {
       const first = formatEntryDate(value, options)
       const second = formatEntryDate(value, options)
 
-      // Same inputs, but relative phrases are never cached — a fresh object
-      // is produced every call since "now" is volatile.
       expect(second).not.toBe(first)
       expect(second).toEqual(first)
       expect(second).toEqual({ text: '1 minute ago', tone: 'recent' })
     })
 
     it('falls through to (and reuses) the cached absolute entry once relative mode is past the cutoff', () => {
-      const nowDate = parseISO(SAMPLE)
+      const nowDate = parseISO(SAMPLE_UTC_TIMESTAMP)
       const now = getTime(nowDate)
       const value = subDays(nowDate, PAST_CUTOFF_DAYS).toISOString()
       const relativeOptions = {
@@ -315,9 +308,6 @@ describe('date-format', () => {
       const viaRelativeFallback = formatEntryDate(value, relativeOptions)
       const viaAbsolute = formatEntryDate(value, absoluteOptions)
 
-      // Both paths compute the same `value|pattern` cache key (relative mode
-      // no longer influences the key once it falls back to absolute), so the
-      // second call reuses the first's cached result.
       expect(viaAbsolute).toBe(viaRelativeFallback)
     })
   })

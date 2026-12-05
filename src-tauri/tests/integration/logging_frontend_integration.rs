@@ -1,6 +1,3 @@
-//! Covers the `log_frontend` command and its formatting/level helpers, which back
-//! the frontend logger's IPC sink (`src/lib/app-log-commands.ts`).
-
 use axopane_lib::ipc::commands::{format_frontend_log, frontend_log_level, log_frontend};
 use axopane_lib::ipc::types::LogFrontendRequest;
 
@@ -33,8 +30,6 @@ fn formats_line_defaulting_category_and_omitting_absent_details() {
 
 #[test]
 fn log_frontend_accepts_a_request_without_panicking() {
-    // No global logger is installed in tests, so this exercises the command body
-    // (level mapping + line formatting + dispatch to `log::log!`) as a no-op sink.
     log_frontend(LogFrontendRequest {
         level: "info".to_string(),
         message: "hello".to_string(),

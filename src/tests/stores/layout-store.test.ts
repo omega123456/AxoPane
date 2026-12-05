@@ -77,7 +77,6 @@ describe('layout-store', () => {
       'name',
       'size',
     ])
-    // Missing schema columns are appended, not dropped.
     expect(afterSet.map((column) => column.key).sort()).toEqual(
       ['created', 'items', 'modified', 'name', 'size', 'type'].sort(),
     )
@@ -130,8 +129,6 @@ describe('layout-store', () => {
 
   it('updates scalar layout preferences and toggles individual columns', () => {
     const setProperty = vi.spyOn(document.documentElement.style, 'setProperty')
-    // Provide the app root so applyZoom exercises its height-compensation path
-    // (the zoomed root is counter-scaled so 100vh content never scrolls the page).
     const appRoot = document.createElement('div')
     appRoot.id = 'root'
     document.body.appendChild(appRoot)

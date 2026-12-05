@@ -37,7 +37,6 @@ describe('FolderTree visible rows', () => {
     const order = Array.from(container.querySelectorAll('[data-tree-row]')).map((row) =>
       row.getAttribute('data-tree-row'),
     )
-    // cc is off the active path, so it folds into one row until revealed.
     expect(order).toEqual(['C:\\', 'C:\\aa', 'C:\\aa\\bb', 'trash', 'E:\\', 'Z:\\'])
 
     await user.click(screen.getByRole('button', { name: '1 other folder' }))

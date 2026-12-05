@@ -410,7 +410,6 @@ fn process_compacted_batch_applies_targeted_and_dirty_batches_through_the_public
             })
     );
 
-    // A dirty batch forces an authoritative resnapshot from disk.
     let dirty = RecordingEmitters::default();
     process_compacted_batch_for_tests(
         &runtime,
@@ -420,9 +419,5 @@ fn process_compacted_batch_applies_targeted_and_dirty_batches_through_the_public
         },
         dirty.emitters(),
     );
-    // The resnapshot reflects the same file already folded in by the
-    // targeted batch, so no new changes to report is an acceptable and
-    // deterministic outcome — the call completing without panicking is
-    // what's covered here.
     assert!(dirty.patches.lock().expect("dirty patches lock").len() <= 1);
 }

@@ -1,5 +1,3 @@
-//! The index scope: off, folders only, or folders and files. macOS only.
-
 use std::fs;
 use std::sync::Arc;
 
@@ -59,7 +57,6 @@ fn off_status() -> FolderSizeIndexStatus {
     FolderSizeIndexStatus::new(IndexBackend::MacIndex, false, IndexState::Off)
 }
 
-/// Switches the scope and waits for the restarted index to open its stream.
 fn restart_with_scope(index: &Harness, scope: IndexScope) {
     let starts_before = index.platform.stream_starts().len();
     index.service().set_index_scope(scope);

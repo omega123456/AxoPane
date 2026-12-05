@@ -88,26 +88,16 @@ describe('queue store', () => {
     expect(operations.map((operation) => operation.copiedBytes)).toEqual([
       BUCKET_ADVANCE_COPIED_BYTES,
     ])
-    // The new bucket opens at the EMA-smoothed rate (smoothing carries across
-    // the boundary so the leading edge never jumps): 100 + (300 - 100)*0.25 = 150.
     expect(throughputOf(OPERATION_ID)?.history).toEqual(BUCKET_ADVANCE_HISTORY)
-    // Peak tracks the displayed (smoothed) rate, non-decreasing.
     expect(throughputOf(OPERATION_ID)?.peak).toBe(BUCKET_ADVANCE_PEAK)
   })
 
   it('ratchets the throughput peak up only — a stall never drops it', () => {
     useQueueStore.getState().applyProgress(RATCHET_INITIAL)
     useQueueStore.getState().applyProgress(RATCHET_BURST)
-    // The burst smooths to 100 + (600 - 100)*0.25 = 225.
     expect(throughputOf(OPERATION_ID)?.peak).toBe(RATCHET_PEAK)
 
-    // A non-advancing stall EMA-steps the active bucket down
-    // (225 + (0 - 225)*0.25 = 168.75); the frozen peak must hold at the earlier
-    // high (225) so the Y ceiling never drops.
     useQueueStore.getState().applyProgress(RATCHET_STALL)
-    // A stall inside the same bucket never touches the frozen plotted point and
-    // never drops the peak; the drop would only ever surface as a *new* frozen
-    // point once progress crosses into the next bucket.
     expect(throughputOf(OPERATION_ID)?.history.at(-1)).toEqual(RATCHET_LAST_SAMPLE)
     expect(throughputOf(OPERATION_ID)?.peak).toBe(RATCHET_PEAK)
   })
@@ -116,12 +106,8 @@ describe('queue store', () => {
     useQueueStore.getState().applyProgress(HOLD_INITIAL)
     useQueueStore.getState().applyProgress(HOLD_SAME_BUCKET)
 
-    // Within a bucket the EMA steps internally (100 -> 125) but the plotted point
-    // is untouched — there is no provisional point that moves as it settles.
     expect(throughputOf(OPERATION_ID)?.history).toEqual([INITIAL_SAMPLE])
 
-    // Crossing into a new bucket commits one frozen point at the carried EMA
-    // value (125), gated so the repeated 200 B/s reading does not step it again.
     useQueueStore.getState().applyProgress(HOLD_NEXT_BUCKET)
     expect(throughputOf(OPERATION_ID)?.history).toEqual(HOLD_COMMITTED_HISTORY)
   })
@@ -143,7 +129,7 @@ describe('queue store', () => {
     expect(throughputOf(DELETE_OPERATION_ID)?.history).toEqual(DELETE_EXPECTED_HISTORY)
   })
 
-  it('preserves existing throughput history when hydrate runs again', () => {
+  it('preserves existing throughput history and never lowers the peak when hydrate runs again', () => {
     useQueueStore.getState().applyProgress(HOLD_INITIAL)
     useQueueStore.getState().applyProgress(HYDRATE_PRESERVE_SECOND)
 
@@ -152,7 +138,6 @@ describe('queue store', () => {
     useQueueStore.getState().hydrate([{ progress: HYDRATE_PRESERVE_SNAPSHOT, conflict: null }])
 
     expect(throughputOf(OPERATION_ID)?.history).toEqual(existingHistory)
-    // Hydrate never lowers the peak (here the snapshot rate is below it).
     expect(throughputOf(OPERATION_ID)?.peak).toBe(existingPeak)
   })
 
@@ -195,9 +180,6 @@ describe('queue store', () => {
     const afterTwo = throughputOf(OPERATION_ID)?.history
     expect(afterTwo).toEqual(FROZEN_BUCKET_EXPECTED_HISTORY)
 
-    // Further events inside the same bucket as 10% neither append nor edit any
-    // plotted point — the whole history stays byte-for-byte identical, so the
-    // chart never draws a point that later moves as it settles.
     apply(FROZEN_BUCKET_SAME_A)
     apply(FROZEN_BUCKET_SAME_B)
     expect(throughputOf(OPERATION_ID)?.history).toEqual(afterTwo)

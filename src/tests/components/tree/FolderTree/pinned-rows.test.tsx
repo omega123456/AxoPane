@@ -33,7 +33,6 @@ describe('FolderTree pinned ancestor rows', () => {
     render(<FolderTree />)
     await screen.findByText('aa', { selector: 'span' })
 
-    // Nothing is pinned until the chain is actually scrolled past.
     expect(pinnedRows()).toHaveLength(0)
 
     scrollTreeTo(SCROLL_PAST_CHAIN_PX)
@@ -41,13 +40,10 @@ describe('FolderTree pinned ancestor rows', () => {
     const pinned = pinnedRows()
     expect(pinned.map((row) => row.textContent)).toEqual(['Windows (C:)', 'aa', 'bb'])
 
-    // Unrelated sibling `cc` is never pinned.
     expect(pinned.some((row) => within(row).queryByText('cc'))).toBe(false)
 
     expectPinnedRowsStackedDownward(pinned)
 
-    // The pinned current row (bb) uses the opaque stand-in, not the translucent
-    // selection tint, so rows scrolling underneath don't bleed through.
     const bbPinned = pinned[2]
     expect(within(bbPinned).getByText('bb').closest('[data-tree-row]')?.className).toContain(
       'bg-light-tree-current',
@@ -69,10 +65,6 @@ describe('FolderTree pinned ancestor rows', () => {
   })
 
   it('gives every ancestor a distinct pinned slot when many levels are revealed in one jump', async () => {
-    // Regression: navigating straight to a deeply nested path reveals every
-    // ancestor's tree node in a single state update. Once scrolled past, each
-    // pins to its own slot with a strictly increasing offset and z-index so
-    // deeper rows never visually collapse onto shallower ones.
     seedVolumes()
     const deepPath = 'C:\\a\\b\\c\\d\\e'
     setPaneState('left', { path: deepPath })
@@ -98,10 +90,8 @@ describe('FolderTree pinned ancestor rows', () => {
 
     scrollTreeTo(SCROLL_PAST_CHAIN_PX)
 
-    // The band is capped: the volume root plus the nearest three path folders.
     const pinned = pinnedRows()
     expect(pinned.map((row) => row.textContent)).toEqual(['Windows (C:)', 'c', 'd', 'e'])
-    // Pinned rows are visual copies, hidden from assistive tech.
     expect(pinned[0].parentElement).toHaveAttribute('aria-hidden', 'true')
 
     expectPinnedRowsStackedDownward(pinned)

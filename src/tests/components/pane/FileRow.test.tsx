@@ -324,17 +324,8 @@ describe('FileRow memoization', () => {
   })
 
   it('skips re-rendering when a parent re-renders but every FileRow prop stays referentially equal, and re-renders once a prop genuinely changes', () => {
-    // Regression test for the row-memoization goal: a `FilePane` re-render
-    // triggered by unrelated state (e.g. a sibling row's focus change) must
-    // not re-render every visible row. `React.memo`'s bail-out means the
-    // wrapped `FileRowImpl` function body never runs at all when props are
-    // unchanged, so every hook call inside it — including
-    // `useConfigStore(...)`, called unconditionally on every real render —
-    // is skipped too. Spying on that store hook therefore counts *actual*
-    // FileRow render invocations, independent of any internal implementation
-    // detail beyond "FileRow calls useConfigStore every time it renders".
-    const configStoreSpy = vi.spyOn(configStoreModule, 'useConfigStore')
-    const renderCountAtStart = configStoreSpy.mock.calls.length
+    const renderCountingConfigStoreSpy = vi.spyOn(configStoreModule, 'useConfigStore')
+    const renderCountAtStart = renderCountingConfigStoreSpy.mock.calls.length
     const actions = fileRowActions()
     const entry = makeEntry()
 
@@ -358,17 +349,15 @@ describe('FileRow memoization', () => {
 
     render(<Harness />)
     const rendersSoFar = () =>
-      (configStoreSpy.mock.calls.length - renderCountAtStart) / CONFIG_SELECTORS_PER_RENDER
+      (renderCountingConfigStoreSpy.mock.calls.length - renderCountAtStart) /
+      CONFIG_SELECTORS_PER_RENDER
 
     expect(rendersSoFar()).toBe(1)
 
-    // Unrelated parent state changes (tick) — every FileRow prop is still the
-    // exact same reference/value, so the memoized row must not re-render.
     fireEvent.click(screen.getByText('bump unrelated state'))
     fireEvent.click(screen.getByText('bump unrelated state'))
     expect(rendersSoFar()).toBe(1)
 
-    // A genuine prop change (this row becoming focused) must still re-render it.
     fireEvent.click(screen.getByText('focus this row'))
     expect(rendersSoFar()).toBe(SECOND_RENDER_COUNT)
   })

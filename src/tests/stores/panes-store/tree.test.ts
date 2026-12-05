@@ -30,9 +30,6 @@ describe('panes-store folder tree', () => {
   })
 
   it('corrects a stale path-derived node name once the real parent listing arrives', async () => {
-    // Simulates a node created before its parent was ever listed (e.g. a pane
-    // navigating straight to it), which previously stuck with its raw path as
-    // the display name forever since the merge below never refreshed it.
     usePanesStore.setState((state) => ({
       treeNodes: {
         ...state.treeNodes,
@@ -78,7 +75,6 @@ describe('panes-store folder tree', () => {
     const nodes = usePanesStore.getState().treeNodes
     expect(nodes['C:\\'].expanded).toBe(true)
     expect(nodes['C:\\Users'].expanded).toBe(true)
-    // The leaf is rendered but not force-expanded.
     expect(nodes['C:\\Users\\Omega']).toBeDefined()
   })
 
@@ -154,7 +150,6 @@ describe('panes-store folder tree', () => {
   it('collapses unrelated branches when revealing a different path', async () => {
     initializeBothPanesAt('C:\\', [volumeInfo()])
 
-    // Seed an expanded, unrelated branch that should collapse on reveal.
     usePanesStore.setState((state) => ({
       treeNodes: {
         ...state.treeNodes,

@@ -88,15 +88,9 @@ mod tests {
 
     #[test]
     fn diff_entries_covers_added_changed_and_removed_branches_directly() {
-        // "added": a key present only in `next`.
         let added_path = "C:/added.txt".to_string();
-        // "changed": the same key present in both maps but with a different
-        // entry value (e.g. size changed on disk).
         let changed_path = "C:/changed.txt".to_string();
-        // "removed": a key present only in `previous`.
         let removed_path = "C:/removed.txt".to_string();
-        // unchanged: same key, identical value in both maps — must produce
-        // neither a `changed` nor a `removed` patch entry.
         let unchanged_path = "C:/unchanged.txt".to_string();
 
         let previous = HashMap::from([
@@ -564,11 +558,9 @@ mod tests {
             snapshot: HashMap::new(),
         };
 
-        // Access events never produce a mutation.
         let access = Event::new(EventKind::Access(notify::event::AccessKind::Read));
         assert!(raw_mutations_for_event(&access, &watched).is_empty());
 
-        // A remove event for a direct child becomes a `Removed` mutation.
         let removed_child = watched_root.join("gone.txt");
         let remove_event =
             Event::new(EventKind::Remove(RemoveKind::File)).add_path(removed_child.clone());
@@ -577,9 +569,6 @@ mod tests {
         assert_eq!(removed[0].kind, MutationKind::Removed);
         assert_eq!(removed[0].child_path, removed_child);
 
-        // An `Any`/`Other`-shaped event cannot be resolved into a definite
-        // child identity: exactly one `Unresolved` mutation with an empty
-        // child path, regardless of how many paths the event carried.
         let unresolved_event = Event::new(EventKind::Any)
             .add_path(watched_root.join("a.txt"))
             .add_path(watched_root.join("b.txt"));
@@ -588,16 +577,12 @@ mod tests {
         assert_eq!(unresolved[0].kind, MutationKind::Unresolved);
         assert_eq!(unresolved[0].child_path, PathBuf::new());
 
-        // A rename-both event that resolves both paths but is not a
-        // direct child of the watched target contributes nothing.
         let outside_child = elsewhere_root.join("child.txt");
         let outside_rename = Event::new(EventKind::Modify(ModifyKind::Name(RenameMode::Both)))
             .add_path(outside_child.clone())
             .add_path(elsewhere_root.join("child2.txt"));
         assert!(raw_mutations_for_event(&outside_rename, &watched).is_empty());
 
-        // A direct-child data-change event resolves to one `Changed`
-        // mutation carrying the child path.
         let changed_child = watched_root.join("changed.txt");
         let changed_event = Event::new(EventKind::Modify(ModifyKind::Data(DataChange::Content)))
             .add_path(changed_child.clone());
@@ -641,8 +626,6 @@ mod tests {
         let error_emitter: Arc<dyn Fn(String, String) + Send + Sync> =
             Arc::new(move |path, error| errors_for_emit.lock().unwrap().push((path, error)));
 
-        // No tab is registered for this watch id at all: the batch is
-        // silently dropped (a stale/superseded watch generation).
         process_compacted_batch(
             &tabs,
             CompactedBatch::Targeted {

@@ -16,8 +16,6 @@ use axopane_lib::native_menu::provider::{
 };
 use axopane_lib::native_menu::shell_executor::ShellExecutor;
 
-/// Provider that records every enumeration call so tests can assert warming
-/// dedupes by type instead of re-enumerating per path.
 #[derive(Default)]
 struct RecordingProvider {
     load_calls: AtomicUsize,
@@ -74,8 +72,6 @@ fn warming_a_fresh_type_inserts_and_repeat_is_a_no_op() {
     assert_eq!(key, "file::txt");
     assert_eq!(provider.load_calls.load(Ordering::SeqCst), 1);
 
-    // Warming the same type again (different path) is a cache hit: no fresh
-    // enumeration, no key returned.
     let repeat = handle.warm(&file_request("warm-2", "C:\\other\\summary.txt"));
     assert!(repeat.is_none());
     assert_eq!(provider.load_calls.load(Ordering::SeqCst), 1);
@@ -86,8 +82,6 @@ fn warming_a_batch_dedupes_by_type_across_cloned_handles() {
     let provider = Arc::new(RecordingProvider::default());
     let service = NativeMenuService::new(provider.clone());
 
-    // Exercise the `Clone` impl directly: both handles share the same
-    // underlying cache/provider/executor.
     let handle_a = service.warm_handle();
     let handle_b = handle_a.clone();
 
@@ -104,15 +98,12 @@ fn warming_never_touches_the_invoke_token_store() {
     let provider = Arc::new(RecordingProvider::default());
     let service = NativeMenuService::new(provider);
 
-    // A real, interactive load issues a token.
     let loaded = service.load_menu(file_request("interactive", "C:\\docs\\report.png"));
     let token = loaded.items[0]
         .invoke_token
         .clone()
         .expect("interactive load issues a token");
 
-    // Warming a *different* type must not clear the outstanding token
-    // (warming never calls the token store's `clear_all`).
     let handle = service.warm_handle();
     let warmed_key = handle.warm(&file_request("warm", "C:\\docs\\notes.pdf"));
     assert_eq!(warmed_key.as_deref(), Some("file::pdf"));
@@ -158,7 +149,6 @@ fn test_utils_warm_command_warms_through_the_shared_handle_and_dedupes_batch() {
         vec!["file::txt".to_string(), "folder::old".to_string()]
     );
 
-    // A second, identical batch is a cache hit for every request: nothing new.
     let repeat = commands::warm_native_menus(
         WarmNativeMenusRequest {
             requests: vec![
@@ -170,9 +160,6 @@ fn test_utils_warm_command_warms_through_the_shared_handle_and_dedupes_batch() {
     );
     assert!(repeat.warmed_keys.is_empty());
 
-    // A subsequent interactive load for the warmed file type is a cache hit,
-    // proving the warm path populated the exact cache the interactive path
-    // reads (same fixture item count as an uncached load would produce).
     let loaded = commands::load_native_menu(
         file_request("interactive", "C:\\docs\\gamma.txt"),
         app.state::<NativeMenuService>(),

@@ -413,13 +413,11 @@ fn cancel_tab_drops_queued_and_active_work_for_that_tab_only() {
     fs::write(root.join("child").join("a"), b"a").expect("seed");
     let service = ItemCountService::default();
 
-    // Populate the automatic map (active context for tab left-1) and the queue.
     let plan = service.plan_automatic_request(&VisibleItemCountsRequest {
         context: context(root),
         paths: vec![root.join("child").to_string_lossy().into_owned()],
     });
     assert!(service.enqueue_automatic_request(plan));
-    // Populate the explicit map with an active context for the same tab.
     let _ = service
         .sort_active_items(&ActiveItemsSortRequest {
             context: context(root),
@@ -430,11 +428,9 @@ fn cancel_tab_drops_queued_and_active_work_for_that_tab_only() {
         .expect("sort items");
     assert_eq!(service.automatic_queue_len(), 1);
 
-    // Cancelling an unrelated tab must retain the owning tab's queued work.
     service.cancel_tab("right-9");
     assert_eq!(service.automatic_queue_len(), 1);
 
-    // Cancelling the owning tab drops its queued plan and active contexts.
     service.cancel_tab(LEFT_TAB);
     assert_eq!(service.automatic_queue_len(), 0);
 }

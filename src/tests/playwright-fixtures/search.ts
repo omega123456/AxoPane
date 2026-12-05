@@ -1,10 +1,6 @@
 import type { FolderSizeIndexStatus, SearchHit, SearchPage } from '@/lib/types/ipc'
 import { EVERYTHING_INDEX_READY, macIndexStatus } from '@/tests/utils/index-status-fixtures'
 
-/**
- * Search everywhere screenshot payloads: one page per palette state. Paths
- * are made-up examples; ranges are UTF-16 offsets into the name and parent.
- */
 type HitSpec = {
   parentPath: string
   name: string
@@ -40,7 +36,6 @@ function windowsPage(items: SearchHit[], total = items.length): SearchPage {
   }
 }
 
-/** `report`: a name search across drives. */
 export const searchNameResults = windowsPage([
   hit({
     parentPath: 'D:\\Work\\Finance',
@@ -86,7 +81,6 @@ export const searchNameResults = windowsPage([
   }),
 ])
 
-/** `alex/`: the children of every folder matching `alex`. */
 export const searchBrowseResults = windowsPage([
   hit({
     parentPath: 'C:\\Users\\alex',
@@ -140,7 +134,6 @@ export const searchBrowseResults = windowsPage([
 
 export const searchNoResults = windowsPage([])
 
-/** Six of sixty, so the loading row shows at the end of the list. */
 export const searchMoreResults = windowsPage(
   Array.from({ length: 6 }, (_, index) =>
     hit({
@@ -168,7 +161,6 @@ function macPage(items: SearchHit[], capabilities: SearchPage['capabilities']): 
   }
 }
 
-/** `photo` on a Mac: files and folders from the file-name index. */
 export const searchMacResults = macPage(
   [
     hit({
@@ -235,12 +227,10 @@ export const searchMacPaused: FolderSizeIndexStatus = macIndexStatus({
   pauseReason: 'lowPowerMode',
 })
 
-/** File names could not be read, so the palette falls back to folders. */
 export const searchMacNamesUnavailable: FolderSizeIndexStatus = macIndexStatus({
   fileNamesAvailable: false,
 })
 
-/** The FSEvents stream failed to start. */
 export const searchMacIndexUnavailable: FolderSizeIndexStatus = macIndexStatus({
   isAvailable: false,
   state: 'unavailable',

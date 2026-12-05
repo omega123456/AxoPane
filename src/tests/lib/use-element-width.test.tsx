@@ -52,8 +52,7 @@ describe('useElementWidth', () => {
       measuredWidthPx,
       (element) => element.getAttribute('data-testid') === 'target',
     )
-    // A 125% root `zoom` scales the bounding rect but not the CSS layout width
-    // the breadcrumb and grid maths run in.
+    // A root CSS zoom scales the bounding rect but not the layout width the app measures in.
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
       DOMRect.fromRect({ width: 153.75 }),
     )

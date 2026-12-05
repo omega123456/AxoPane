@@ -78,7 +78,6 @@ describe('QueuePanel', () => {
     render(<QueuePanel />)
 
     const first = row('Copying 2 items')
-    // Already first among the waiting jobs, so moving up changes nothing.
     await user.click(within(first).getByRole('button', { name: 'Move job up' }))
     expect(reorder).not.toHaveBeenCalled()
     await user.click(within(first).getByRole('button', { name: 'Move job down' }))
@@ -130,7 +129,6 @@ describe('QueuePanel', () => {
     act(() => useQueueStore.setState({ expanded: false }))
     render(<QueuePanel />)
 
-    // A conflict outranks active work, so it takes the main card.
     expect(screen.getByRole('button', { name: 'Resolve conflict' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Resolve conflict' }))
 

@@ -16,6 +16,9 @@ const SECOND_COLUMN_TILE_X = 300
 const FIRST_ROW_TILE_Y = 50
 const SECOND_THUMBNAIL_ROW_Y = 231
 const SECOND_THUMBNAIL_TILE_Y = 300
+const DETAILS_POINTER_X = 10
+const INSIDE_THIRD_DETAILS_ROW_START_Y = 65
+const INSIDE_THIRD_DETAILS_ROW_END_Y = 85
 
 describe('FilePane marquee selection', () => {
   beforeEach(() => {
@@ -133,9 +136,6 @@ describe('FilePane marquee selection', () => {
     const grid = await screen.findByRole('grid', { name: 'Large thumbnails for C:\\' })
     await waitFor(() => expect(grid).toHaveAttribute('aria-colcount', '3'))
 
-    // The second visual row starts at 228px. Starting in its padding and
-    // ending inside column two selects Epsilon alone, even though Details'
-    // 30px rows would map this y-coordinate to a different entry.
     fireEvent.mouseDown(grid, {
       button: 0,
       clientX: INTER_COLUMN_GAP_X,
@@ -160,10 +160,17 @@ describe('FilePane marquee selection', () => {
     render(<FilePane paneId="left" />)
     const scroller = screen.getByTestId('file-pane-scroll-left')
 
-    // Drag over Gamma only (row 2, y in [60, 90)); Alpha (pre-selected) is
-    // outside the rectangle and must survive because Ctrl was held.
-    fireEvent.mouseDown(scroller, { button: 0, ctrlKey: true, clientX: 10, clientY: 65 })
-    fireEvent.mouseMove(document, { ctrlKey: true, clientX: 10, clientY: 85 })
+    fireEvent.mouseDown(scroller, {
+      button: 0,
+      ctrlKey: true,
+      clientX: DETAILS_POINTER_X,
+      clientY: INSIDE_THIRD_DETAILS_ROW_START_Y,
+    })
+    fireEvent.mouseMove(document, {
+      ctrlKey: true,
+      clientX: DETAILS_POINTER_X,
+      clientY: INSIDE_THIRD_DETAILS_ROW_END_Y,
+    })
     fireEvent.mouseUp(document)
 
     expect(useSelectionStore.getState().selections.left.selectedIds).toEqual(['Alpha', 'Gamma'])

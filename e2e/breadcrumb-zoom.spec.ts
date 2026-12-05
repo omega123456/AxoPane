@@ -4,8 +4,6 @@ import { screenshotScenarios } from '../src/tests/playwright-fixtures'
 
 const SUBPIXEL_ROUNDING_TOLERANCE_PX = 0.5
 
-// The pane whose crumbs have to shorten differs per zoom; at 125% the left
-// pane is too narrow for anything but a clipped current folder.
 for (const [zoom, scenario, collapsedPane] of [
   ['125', screenshotScenarios.breadcrumbsZoomed.light, 'Right pane'],
   ['80', screenshotScenarios.breadcrumbsZoomed.dark, 'Left pane'],

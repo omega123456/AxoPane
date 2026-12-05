@@ -1,4 +1,5 @@
 import type { ConflictInfo, OpProgress } from '@/lib/types/ipc'
+import { THROUGHPUT_EMA_FACTOR } from '@/stores/queue/throughput'
 import { DEFAULT_OPERATION_ID, throughputSample } from '@/tests/utils/queue-fixtures'
 
 export const OPERATION_ID = DEFAULT_OPERATION_ID
@@ -51,6 +52,10 @@ export function conflictFor(id: string): ConflictInfo {
   }
 }
 
+function smoothedRate(previousRate: number, readingRate: number): number {
+  return previousRate + (readingRate - previousRate) * THROUGHPUT_EMA_FACTOR
+}
+
 export const INITIAL_SAMPLE = throughputSample(40, 100)
 export const INITIAL_PEAK = 100
 
@@ -61,8 +66,12 @@ export const BUCKET_ADVANCE_SECOND = queueProgress({
   progressPercent: 90,
   bytesPerSecond: 300,
 })
-export const BUCKET_ADVANCE_HISTORY = [throughputSample(40, 100), throughputSample(90, 150)]
-export const BUCKET_ADVANCE_PEAK = 150
+const BUCKET_ADVANCE_SMOOTHED_RATE = smoothedRate(100, 300)
+export const BUCKET_ADVANCE_HISTORY = [
+  throughputSample(40, 100),
+  throughputSample(90, BUCKET_ADVANCE_SMOOTHED_RATE),
+]
+export const BUCKET_ADVANCE_PEAK = BUCKET_ADVANCE_SMOOTHED_RATE
 export const BUCKET_ADVANCE_COPIED_BYTES = 900
 
 export const RATCHET_INITIAL = queueProgress({
@@ -82,8 +91,9 @@ export const RATCHET_STALL = queueProgress({
   copiedBytes: 600,
   bytesPerSecond: 0,
 })
-export const RATCHET_PEAK = 225
-export const RATCHET_LAST_SAMPLE = throughputSample(60, 225)
+const RATCHET_BURST_SMOOTHED_RATE = smoothedRate(100, 600)
+export const RATCHET_PEAK = RATCHET_BURST_SMOOTHED_RATE
+export const RATCHET_LAST_SAMPLE = throughputSample(60, RATCHET_BURST_SMOOTHED_RATE)
 
 export const HOLD_INITIAL = queueProgress({ operationId: OPERATION_ID, progressPercent: 40 })
 export const HOLD_SAME_BUCKET = queueProgress({
@@ -96,7 +106,11 @@ export const HOLD_NEXT_BUCKET = queueProgress({
   progressPercent: 60,
   bytesPerSecond: 200,
 })
-export const HOLD_COMMITTED_HISTORY = [throughputSample(40, 100), throughputSample(60, 125)]
+const HOLD_CARRIED_SMOOTHED_RATE = smoothedRate(100, 200)
+export const HOLD_COMMITTED_HISTORY = [
+  throughputSample(40, 100),
+  throughputSample(60, HOLD_CARRIED_SMOOTHED_RATE),
+]
 
 export const REGRESS_FIRST = queueProgress({
   operationId: OPERATION_ID,

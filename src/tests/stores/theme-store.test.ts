@@ -58,7 +58,6 @@ describe('theme-store native title bar', () => {
     expect(useThemeStore.getState().theme).toBe('dark')
     expect(document.documentElement).toHaveClass('dark')
 
-    // An explicit preference ignores the OS.
     act(() => useThemeStore.getState().setThemePreference('light'))
     act(() => media.switchTo(true))
     expect(useThemeStore.getState().theme).toBe('light')

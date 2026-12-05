@@ -89,7 +89,6 @@ describe('FolderTree node rows', () => {
     ipc.override('start_op', startOp)
     seedVolumes()
     addTreeNodes(expandedRoot('C:\\', ['C:\\cc']), treeNode('C:\\cc', { parentPath: 'C:\\' }))
-    // A drag originating from a different folder on the same volume.
     useDragStore.getState().begin({
       kind: 'file-transfer',
       sourcePaneId: 'left',

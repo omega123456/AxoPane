@@ -25,12 +25,10 @@ export function mouseEventFixture<Target = Element>(
     nativeEvent: nativeEvent,
     preventDefault: vi.fn(),
   }
-  // Single boundary constructing a partial React SyntheticEvent for unit tests.
   return fixture as unknown as MouseEventFixture<Target>
 }
 
 export function dragEventFixture<Target = Element>(): ReactDragEvent<Target> {
-  // Single boundary constructing a partial React DragEvent for unit tests.
   return {} as ReactDragEvent<Target>
 }
 

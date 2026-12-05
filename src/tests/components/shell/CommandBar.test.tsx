@@ -243,7 +243,6 @@ describe('CommandBar', () => {
 
     await user.type(rightFilter, 'a')
     expect(usePanesStore.getState().panes.right.filterDraft).toBe('a')
-    // The other pane keeps its own filter text.
     expect(usePanesStore.getState().panes.left.filterDraft).toBe('doc')
   })
 

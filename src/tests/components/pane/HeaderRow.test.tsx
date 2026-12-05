@@ -65,7 +65,6 @@ describe('HeaderRow', () => {
 
     expect(nameHeader).toHaveClass('w-full')
     expect(nameHeader).not.toHaveClass('justify-end')
-    // Right-aligned columns keep their label over the numbers, chevron after it.
     expect(sizeHeader).toHaveClass('justify-end')
     expect(sizeHeader.lastElementChild?.tagName.toLowerCase()).toBe('svg')
 

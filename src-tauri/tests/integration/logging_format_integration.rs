@@ -1,6 +1,3 @@
-//! Pure helpers of the file logging stack: level mapping, daily file naming,
-//! retention pruning, line formatting/parsing, and current-day reading.
-
 use std::fs;
 
 use axopane_lib::logging::{

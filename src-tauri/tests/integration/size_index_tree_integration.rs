@@ -19,7 +19,6 @@ fn record(tree: &mut FolderSizeTree, parts: &[&str], listing: DirectoryListing<'
     assert!(tree.merge_record(&path_of(parts), listing), "{parts:?}");
 }
 
-/// idx(1) / a(10) / b(100) / c(1000), plus idx / s(5).
 fn chain() -> FolderSizeTree {
     let mut tree = tree();
     record(&mut tree, &[], DirectoryListing::scanned(1, &["a", "s"]));
@@ -59,7 +58,6 @@ fn delta_propagates_to_every_ancestor_and_reports_only_subscribed_changes() {
     assert_eq!(tree.drain_changed(&subscribed), vec![path_of(&["a"])]);
     assert!(tree.drain_changed(&subscribed).is_empty());
 
-    // A re-read that changes nothing is not a change.
     tree.apply_listing::<&str>(
         &path_of(&["a", "b", "c"]),
         DirectoryListing::scanned(1500, &[]),
@@ -69,7 +67,6 @@ fn delta_propagates_to_every_ancestor_and_reports_only_subscribed_changes() {
 
 #[test]
 fn record_merge_in_any_order_equals_the_walk_totals() {
-    // (path, direct bytes, subdirectories), as a walk would report them.
     let records: Vec<(Vec<&str>, u64, Vec<&str>)> = vec![
         (vec!["x", "y", "z"], 7, vec![]),
         (vec!["q"], 3, vec![]),
@@ -113,7 +110,6 @@ fn listed_subdirectories_stay_pending_until_their_own_record_arrives() {
         vec![path_of(&["a"]), path_of(&["b"])]
     );
 
-    // A deep record creates its missing ancestors as pending too.
     record(
         &mut tree,
         &["a", "deep", "er"],
@@ -199,7 +195,6 @@ fn prune_subtracts_exactly_once() {
     assert!(!tree.prune(&path_of(&["a", "b"])));
     assert_eq!(bytes(&tree, &[]), 16);
 
-    // Freed slots are reused without disturbing totals.
     record(
         &mut tree,
         &["a", "n1", "n2"],
@@ -224,7 +219,6 @@ fn rename_moves_the_subtree_and_its_totals() {
         vec![path_of(&["s", "moved"]), path_of(&["a"])]
     );
 
-    // Case-only rename keeps the node.
     assert!(tree.rename(&path_of(&["s", "moved"]), &path_of(&["s", "Moved"])));
     assert_eq!(bytes(&tree, &["s", "Moved"]), 1100);
     assert!(
@@ -232,7 +226,6 @@ fn rename_moves_the_subtree_and_its_totals() {
         "fallback lookup"
     );
 
-    // Renaming onto an existing folder replaces it.
     record(&mut tree, &["t"], DirectoryListing::scanned(50, &[]));
     assert!(tree.rename(&path_of(&["t"]), &path_of(&["a"])));
     assert_eq!(bytes(&tree, &["a"]), 50);
@@ -283,7 +276,6 @@ fn skipped_roots_make_ancestors_lower_bounds_with_three_names_and_a_count() {
     assert!(desktop.skipped);
     assert_eq!(desktop.lower_bound, None);
 
-    // Visiting clears the skip; the root waits for its scan, then resolves.
     for name in ["Downloads", "Desktop", "Documents", "Containers"] {
         assert!(tree.set_skipped(&path_of(&["home", name]), false));
         record(
@@ -412,7 +404,6 @@ fn lookup_is_exact_first_then_case_insensitive() {
     assert!(!tree.merge_record::<&str>(&path_of(&["..", "x"]), DirectoryListing::scanned(1, &[])));
     assert!(!tree.merge_record::<&str>(Path::new("other"), DirectoryListing::scanned(1, &[])));
 
-    // A case-variant record still lands under the existing root.
     assert!(tree.merge_record::<&str>(
         &["IDX", "Bar"].iter().collect::<PathBuf>(),
         DirectoryListing::scanned(4, &["Ünï"])
@@ -492,7 +483,6 @@ fn prune_unscanned_drops_folders_a_finished_walk_never_reached() {
     assert!(tree.total(&path_of(&[])).expect("root").fully_indexed);
     assert_eq!(bytes(&tree, &[]), 1116);
 
-    // Index roots are never pruned, even when unscanned.
     let mut fresh = FolderSizeTree::default();
     fresh.add_root(&path_of(&[]));
     assert!(fresh.prune_unscanned(&path_of(&[])));

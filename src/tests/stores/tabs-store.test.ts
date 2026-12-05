@@ -48,7 +48,6 @@ describe('tabs-store', () => {
     store.addTab('left', tabInput('C:\\a'))
     const second = store.addTab('left', tabInput('C:\\b'))
 
-    // active is the third tab (index 2). Close it -> active falls back to index 1.
     useTabsStore.getState().closeTab('left', second)
     const pane = useTabsStore.getState().panes.left
     expect(pane.tabs.map((tab) => tab.path)).toEqual(['.', 'C:\\a'])
@@ -77,7 +76,6 @@ describe('tabs-store', () => {
     const store = useTabsStore.getState()
     const first = store.panes.left.tabs[0].id
     store.addTab('left', tabInput('C:\\a'))
-    // active is index 1. Closing index 0 should keep the same tab active (now index 0).
     useTabsStore.getState().closeTab('left', first)
     expect(useTabsStore.getState().panes.left.activeTabIndex).toBe(0)
     expect(activeTab('left').path).toBe('C:\\a')

@@ -1,13 +1,3 @@
-//! Covers Phase 2 of the Tier 1 performance plan: `WatchTarget::include_item_counts`
-//! and entry-seeded arming of `set_tab_watch`.
-//!
-//! - `snapshot_for_target` must skip child-directory item-count enumeration when
-//!   `include_item_counts` is `false` (mirrors the Items column visibility).
-//! - `set_tab_watch` must build its baseline snapshot from caller-supplied entries
-//!   when present, without re-reading the target directory.
-//! - The debounce-driven resnapshot path must still honor the flag and produce
-//!   correct patches.
-
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -71,10 +61,6 @@ fn snapshot_for_target_skips_child_item_counts_when_disabled() {
 fn set_tab_watch_seeds_baseline_from_supplied_entries_without_relisting() {
     let fixture = TempTree::new();
     let root = fixture.root();
-    // The directory is empty on disk; the supplied entries describe a file that
-    // does not exist. If `set_tab_watch` re-read the directory instead of using
-    // the supplied entries, the baseline snapshot would be empty and no removal
-    // would ever be observed for `phantom.txt`.
     let phantom_path = root.join("phantom.txt").to_string_lossy().into_owned();
     let entries = vec![directory_entry_fixture(&phantom_path, "phantom.txt")];
 
@@ -110,11 +96,6 @@ fn set_tab_watch_seeds_baseline_from_supplied_entries_without_relisting() {
 
 #[test]
 fn set_tab_watch_seeds_empty_first_diff_even_when_supplied_entries_carry_icon_data() {
-    // `list_dir` always returns entries with `icon_data_url: None`; the
-    // frontend seeds the watch baseline from entries that may already carry a
-    // resolved `iconDataUrl`. The baseline must still compare equal to the
-    // very next `list_dir`-sourced snapshot so the first diff after arming is
-    // empty (see `snapshot_from_entries`'s doc comment).
     let fixture = TempTree::new();
     let root = fixture.root();
     fixture.write("real.txt", b"real");
@@ -125,10 +106,6 @@ fn set_tab_watch_seeds_empty_first_diff_even_when_supplied_entries_carry_icon_da
     let service = WatchService::default();
     let target = base_target(LEFT_TAB, &root.to_string_lossy(), true);
 
-    // Base the seeding entry on a real listing (matching every field a real
-    // `list_dir` response would produce) except for `icon_data_url`, which the
-    // frontend resolves separately and would already carry a value here —
-    // that is the one field the fix must strip before seeding.
     let real_listing_before = snapshot_for_target(&target).expect("real directory listing");
     let mut icon_bearing_entry = real_listing_before
         .get(&real_path)
@@ -215,8 +192,6 @@ fn debounce_resnapshot_honors_include_item_counts_flag() {
     let patches = Arc::new(Mutex::new(Vec::<DirPatch>::new()));
     let patches_for_callback = patches.clone();
 
-    // `EventKind::Any` forces the `NeedsResnapshot` path in `patch_for_events`,
-    // which resnapshots via `snapshot_for_target` and must still honor the flag.
     handle_debounce_result_for_tests(
         &runtime,
         vec![Ok(Event::new(EventKind::Any).add_path(watched_file.clone()))],
@@ -231,9 +206,6 @@ fn debounce_resnapshot_honors_include_item_counts_flag() {
         },
     );
 
-    // The resnapshot should have run (child-dir already present, no new patch is
-    // guaranteed since nothing changed), so assert directly on a fresh snapshot
-    // built the same way the resnapshot path would build it.
     let resnapshot = snapshot_for_target(&target).expect("resnapshot honoring flag");
     let child_entry = resnapshot
         .values()

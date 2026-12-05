@@ -130,17 +130,14 @@ describe('FilePane commands and shortcuts', () => {
       .setClipboard({ mode: 'copy', sourcePaneId: 'left', entries: [file('Alpha')] })
     seedPane({ entries: [file('Alpha')], focusedEntryId: 'Alpha' })
 
-    // Mimic App.tsx's global window keydown fallback, which also resolves and
-    // dispatches commands. The pane must stop propagation so this never fires a
-    // second paste for one Ctrl+V (the duplicate-queue-entry regression).
-    const fallback = (event: KeyboardEvent) => {
+    const appWindowKeydownFallback = (event: KeyboardEvent) => {
       const commandId = resolveCommandForEvent(event, useKeymapStore.getState().bindings)
       if (commandId) {
         executeCommand(commandId, 'left')
       }
     }
-    window.addEventListener('keydown', fallback)
-    onTestFinished(() => window.removeEventListener('keydown', fallback))
+    window.addEventListener('keydown', appWindowKeydownFallback)
+    onTestFinished(() => window.removeEventListener('keydown', appWindowKeydownFallback))
 
     render(<FilePane paneId="left" />)
     screen.getByLabelText('Left pane').focus()
@@ -204,7 +201,6 @@ describe('FilePane commands and shortcuts', () => {
     const cutRow = within(screen.getByLabelText('Left pane')).getByRole('row', { name: /Alpha/ })
     const normalRow = within(screen.getByLabelText('Left pane')).getByRole('row', { name: /Beta/ })
 
-    // Cut items fade their cells, not the row (and its selection fill).
     expect(cutRow).not.toHaveClass('opacity-50')
     expect(cutRow.querySelector('.opacity-50')).not.toBeNull()
     expect(normalRow.querySelector('.opacity-50')).toBeNull()

@@ -14,7 +14,6 @@ use crate::common::segment::{SEGMENT_HEADER_BYTES, corrupt_byte_at, packed};
 const DIRECTORY_ENTRY_BYTES: usize = 32;
 const CACHE_DIRECTORY: &str = "cache";
 
-/// One block per folder range: 0..2, 2..5, 5..6.
 fn blocks() -> Vec<BuiltBlock> {
     let mut first = BlockBuilder::new(0);
     first.push(0, packed(&["root.txt"]).as_bytes());
@@ -225,7 +224,6 @@ fn valid_crafted() -> Crafted {
     }
 }
 
-/// Lays out a names file by hand with a correct header checksum.
 fn crafted_bytes(crafted: &Crafted) -> Vec<u8> {
     let block = one_block();
     let natural_offset =

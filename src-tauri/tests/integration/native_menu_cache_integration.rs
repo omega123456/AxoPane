@@ -70,9 +70,6 @@ fn scriptable_item() -> ProviderNativeMenuItem {
     }
 }
 
-/// Provider that records every load request and returns a tree exercising all
-/// invocation variants (`Windows`, `WindowsModern`, `Fake`, and a `None`
-/// submenu container with a nested child).
 #[derive(Default)]
 struct RecordingProvider {
     load_calls: AtomicUsize,
@@ -130,19 +127,15 @@ fn second_load_of_same_file_type_hits_cache_and_rebinds_paths() {
     let first = service.load_menu(file_request("req-1", "C:\\one\\report.txt"));
     assert_eq!(provider.load_calls.load(Ordering::SeqCst), 1);
 
-    // A different .txt file: same file type, so no second provider enumeration.
     let second = service.load_menu(file_request("req-2", "C:\\two\\summary.txt"));
     assert_eq!(provider.load_calls.load(Ordering::SeqCst), 1);
 
-    // The structure matches; fresh tokens are issued per request.
     assert_eq!(first.items.len(), second.items.len());
     let first_token = first.items[0].invoke_token.clone().expect("first token");
     let second_token = second.items[0].invoke_token.clone().expect("second token");
     assert_ne!(first_token, second_token);
     assert_eq!(second.items[0].icon, first.items[0].icon);
 
-    // Invoking the cache-hit token runs against the *second* request's paths,
-    // proving the cached Windows invocation was rebound.
     let invoked = service.invoke_menu_action(InvokeNativeMenuRequest {
         token: second_token,
     });
@@ -152,7 +145,6 @@ fn second_load_of_same_file_type_hits_cache_and_rebinds_paths() {
         Some("windows:C:\\two\\summary.txt")
     );
 
-    // The nested modern invocation is rebound too.
     let modern_token = second.items[1].children[0]
         .invoke_token
         .clone()
@@ -166,7 +158,6 @@ fn second_load_of_same_file_type_hits_cache_and_rebinds_paths() {
         Some("modern:C:\\two\\summary.txt")
     );
 
-    // The path-independent Fake invocation survives the round-trip unchanged.
     let fake_token = second.items[2].invoke_token.clone().expect("fake token");
     let fake_invoked = service.invoke_menu_action(InvokeNativeMenuRequest { token: fake_token });
     assert!(fake_invoked.handled);
@@ -185,14 +176,12 @@ fn different_file_types_and_target_kinds_use_separate_cache_entries() {
     service.load_menu(file_request("req-png", "C:\\one\\image.png"));
     assert_eq!(provider.load_calls.load(Ordering::SeqCst), 2);
 
-    // Same extension but different target kind: a fresh entry.
     service.load_menu(LoadNativeMenuRequest {
         target_kind: NativeMenuTargetKind::Tree,
         ..file_request("req-tree", "C:\\one\\report.txt")
     });
     assert_eq!(provider.load_calls.load(Ordering::SeqCst), 3);
 
-    // Re-loading the original type stays a hit.
     service.load_menu(file_request("req-txt-again", "C:\\elsewhere\\notes.txt"));
     assert_eq!(provider.load_calls.load(Ordering::SeqCst), 3);
 }
@@ -202,12 +191,10 @@ fn extensionless_and_multi_selection_signatures_group_consistently() {
     let provider = Arc::new(RecordingProvider::default());
     let service = NativeMenuService::new(provider.clone());
 
-    // Extensionless and dotfile names share the empty-extension signature.
     service.load_menu(file_request("req-license", "C:\\repo\\LICENSE"));
     service.load_menu(file_request("req-dotfile", "C:\\repo\\.gitignore"));
     assert_eq!(provider.load_calls.load(Ordering::SeqCst), 1);
 
-    // Multi-selection signature is order-independent (sorted + deduped).
     service.load_menu(multi_request(
         "req-multi-a",
         &["C:\\repo\\a.txt", "C:\\repo\\b.png"],

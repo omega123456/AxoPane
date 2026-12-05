@@ -1,9 +1,3 @@
-//! Tests for the OS-independent helpers backing the Windows 11 modern
-//! context-menu path (`native_menu::modern_match`). The COM/registry code in
-//! `windows_modern.rs` is Windows-only and feature-gated out of the test build
-//! (the sanctioned machine-global-API pattern), so these cover the pure
-//! discovery/matching logic that feeds it.
-
 use std::collections::HashSet;
 
 use axopane_lib::native_menu::modern_match::{
@@ -51,9 +45,8 @@ fn parses_guids_in_every_common_form() {
 fn rejects_guids_with_wrong_digit_count_or_non_hex() {
     assert_eq!(parse_guid_u128(""), None);
     assert_eq!(parse_guid_u128("{1234}"), None);
-    // 31 hex digits (one short).
-    assert_eq!(parse_guid_u128("B41DB860-64E4-11D2-9906-E49FADC173C"), None);
-    // Non-hex characters are filtered, leaving too few digits.
+    let guid_one_hex_digit_short = "B41DB860-64E4-11D2-9906-E49FADC173C";
+    assert_eq!(parse_guid_u128(guid_one_hex_digit_short), None);
     assert_eq!(parse_guid_u128("not-a-guid-zzzz"), None);
 }
 
@@ -75,7 +68,6 @@ fn guid_parse_and_format_round_trip() {
 fn detects_drive_roots_only() {
     assert!(path_type_tokens("C:\\").contains("drive"));
     assert!(path_type_tokens("c:").contains("drive"));
-    // Non-roots do not get the drive token.
     assert!(!path_type_tokens("C:\\Users").contains("drive"));
 }
 
@@ -177,6 +169,5 @@ fn handler_matches_requires_every_selected_item_to_be_covered() {
     let uncovered = vec![HashSet::from(["drive".to_string()])];
     assert!(!handler_matches(&item_types, &uncovered));
 
-    // No selection never matches.
     assert!(!handler_matches(&item_types, &[]));
 }

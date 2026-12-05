@@ -9,7 +9,6 @@ function iconClass(path: string, volumes: VolumeInfo[]) {
   return container.querySelector('svg')?.getAttribute('class') ?? ''
 }
 
-/** Folders use the filled two-tone glyph rather than a Lucide outline. */
 function isFolderGlyph(path: string, volumes: VolumeInfo[]) {
   const { container } = render(<LocationIcon path={path} volumes={volumes} />)
   return (

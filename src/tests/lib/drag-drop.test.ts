@@ -41,7 +41,6 @@ describe('isSameOrDescendant', () => {
     expect(isSameOrDescendant(windowsChildPath(TEST_ROOT, 'sub\\deep'), TEST_ROOT, 'windows')).toBe(
       true,
     )
-    // A shared textual prefix that is not a path boundary must not match.
     expect(isSameOrDescendant('C:\\rootstuff', TEST_ROOT, 'windows')).toBe(false)
   })
 

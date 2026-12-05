@@ -221,7 +221,6 @@ fn scope_filters_hits_and_a_spent_budget_returns_a_truncated_page() {
     assert_eq!(page.total, 0);
 }
 
-/// A folder tree source that can supersede the query while it is read.
 struct Tree {
     tree: FolderSizeTree,
     names: FileNameStore,
@@ -390,8 +389,6 @@ fn a_query_superseded_after_collection_is_stale() {
     let tree = tree_at(temp_dir.path(), &["documents"]);
     let service = Arc::new(SearchService::new(SearchBackend::Tree(tree.clone()), None));
     let ticket = service.begin();
-    // Scope `files` reads no file names from a folder-only tree and never
-    // checks for cancellation, so only the final generation check fires.
     service.begin();
     assert_eq!(
         service.run(

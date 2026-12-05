@@ -4,6 +4,13 @@ import { DragCursorBadge } from '@/components/states/DragCursorBadge'
 import { useDragCursorStore } from '@/stores/drag-cursor-store'
 import { useLayoutStore } from '@/stores/layout-store'
 
+const APP_ZOOM_FACTOR = 1.5
+const VIEWPORT_POINTER = { x: 300, y: 150 }
+const POINTER_IN_ZOOMED_ROOT = {
+  x: VIEWPORT_POINTER.x / APP_ZOOM_FACTOR,
+  y: VIEWPORT_POINTER.y / APP_ZOOM_FACTOR,
+}
+
 beforeEach(() => {
   act(() => {
     useDragCursorStore.getState().setCursor(null)
@@ -52,14 +59,11 @@ describe('DragCursorBadge', () => {
     render(<DragCursorBadge />)
 
     act(() => {
-      useDragCursorStore.getState().setCursor({ x: 300, y: 150, kind: 'copy' })
+      useDragCursorStore.getState().setCursor({ ...VIEWPORT_POINTER, kind: 'copy' })
     })
 
-    // The cursor is in viewport pixels, but every length inside the zoomed root
-    // is scaled by 1.5 — so the offsets have to be divided by it to land on the
-    // pointer rather than 1.5x further out.
     expect(screen.getByText('Copy').closest('div')).toHaveStyle({
-      transform: 'translate3d(200px, 100px, 0)',
+      transform: `translate3d(${POINTER_IN_ZOOMED_ROOT.x}px, ${POINTER_IN_ZOOMED_ROOT.y}px, 0)`,
     })
   })
 

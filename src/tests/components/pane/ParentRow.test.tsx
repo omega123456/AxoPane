@@ -26,7 +26,6 @@ describe('ParentRow', () => {
     expect(onFocus.mock.calls).toEqual([[]])
     expect(onActivate.mock.calls).toEqual([[expect.any(Number)]])
 
-    // Keyboard-synthesized clicks (detail 0) never join click pairing.
     fireEvent.click(row, { detail: 0 })
     expect(onActivate.mock.calls).toEqual([[expect.any(Number)]])
 

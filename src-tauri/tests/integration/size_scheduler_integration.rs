@@ -62,10 +62,6 @@ fn completed_job_is_removed_only_by_its_own_cancellation_token() {
         payload: 1_u8,
     }));
     let job = scheduler.next().expect("job");
-    // The token returned inside `job.cancelled` is the *exact same* `Arc`
-    // the caller passed to `schedule` — this is what makes `complete`'s
-    // `Arc::ptr_eq` check a real identity check instead of comparing against
-    // a disconnected scheduler-internal token that could never match.
     assert!(Arc::ptr_eq(&job.cancelled, &cancel));
     scheduler.complete(&job.path, &cancel);
     assert_eq!(scheduler.pending_len(), 0);
@@ -73,11 +69,6 @@ fn completed_job_is_removed_only_by_its_own_cancellation_token() {
     scheduler.shutdown();
 }
 
-/// A `complete` call presenting a *different* token than the one the entry
-/// was scheduled with must not remove it — this is the safety property that
-/// makes cancel-then-reschedule-the-same-path safe: a stale completion from
-/// an old, since-superseded job can never tear down a newer job that
-/// happens to share the same path.
 #[test]
 fn complete_with_a_mismatched_token_does_not_remove_the_entry() {
     let scheduler = SizeScheduler::new(2);
@@ -101,10 +92,6 @@ fn complete_with_a_mismatched_token_does_not_remove_the_entry() {
     scheduler.shutdown();
 }
 
-/// The scheduler's payload no longer needs `Clone`: `next`/`claim` move the
-/// payload out by taking it, which is what lets a `SizeService` manual job
-/// carry a one-shot `Box<dyn FnOnce>` traversal closure through the queue
-/// instead of a dedicated thread being spawned per requested path.
 #[test]
 fn non_clone_payload_travels_through_the_queue_by_move() {
     let scheduler: SizeScheduler<Box<dyn FnOnce() -> u64 + Send>> = SizeScheduler::new(4);
@@ -115,11 +102,6 @@ fn non_clone_payload_travels_through_the_queue_by_move() {
     scheduler.shutdown();
 }
 
-/// A job's entry (and thus its coalescing/capacity slot) stays present after
-/// its payload has been claimed but before `complete` is called — this is
-/// what keeps a second `schedule` call for the same still-executing path
-/// coalescing onto the in-flight job instead of silently being accepted as a
-/// second, independent one.
 #[test]
 fn claimed_but_not_yet_completed_job_still_blocks_a_duplicate_schedule() {
     let scheduler = SizeScheduler::new(4);
@@ -130,19 +112,14 @@ fn claimed_but_not_yet_completed_job_still_blocks_a_duplicate_schedule() {
         payload: 1_u8,
     }));
     let job = scheduler.next().expect("job claimed");
-    // Still occupies its slot: a second schedule for the same path is
-    // rejected (coalescing), not accepted as an independent second job.
     assert!(!scheduler.schedule(scheduled_job("/tmp/a", 2_u8)));
     assert_eq!(scheduler.pending_len(), 1);
     scheduler.complete(&job.path, &first_cancel);
     assert_eq!(scheduler.pending_len(), 0);
-    // Now that the job is fully complete, the path is schedulable again.
     assert!(scheduler.schedule(scheduled_job("/tmp/a", 3_u8)));
     scheduler.shutdown();
 }
 
-/// A payload can only ever be claimed once: concurrent `next`/`claim` callers
-/// racing for the same queued path never both observe `Some`.
 #[test]
 fn a_queued_payload_is_claimed_by_exactly_one_caller() {
     let scheduler = Arc::new(SizeScheduler::new(4));

@@ -21,7 +21,8 @@ describe('panes-store folder sizes', () => {
     ipc.override('request_folder_size', request)
     await usePanesStore.getState().navigatePane('left', TEST_ROOT)
 
-    await usePanesStore.getState().requestManualSize('left', 'Beta') // a file -> ignored
+    const fileEntryId = 'Beta'
+    await usePanesStore.getState().requestManualSize('left', fileEntryId)
     expect(request).not.toHaveBeenCalled()
 
     await usePanesStore.getState().requestManualSize('left', 'Alpha')
@@ -88,8 +89,6 @@ describe('panes-store folder sizes', () => {
     expect(
       usePanesStore.getState().sizeStates[windowsChildPath(TEST_ROOT, 'Alpha')]?.sizeBytes,
     ).toBe(KNOWN_FOLDER_SIZE_BYTES)
-    // Eager sizing is off (no status yet): only folders with a result are
-    // refreshed, bypassing the dedup that skips `ready` ones.
     expect(request).toHaveBeenLastCalledWith({
       paths: [windowsChildPath(TEST_ROOT, 'Alpha')],
       mode: 'refresh',
@@ -103,7 +102,6 @@ describe('panes-store folder sizes', () => {
     await usePanesStore.getState().refreshSizes('left')
     expect(request).not.toHaveBeenCalled()
 
-    // With automatic sizing every folder is refreshed, known or not.
     usePanesStore.setState({ folderSizeIndexStatus: macIndexStatus() })
     request.mockClear()
     await usePanesStore.getState().refreshSizes('left')
@@ -112,7 +110,6 @@ describe('panes-store folder sizes', () => {
       mode: 'refresh',
     })
 
-    // Trash has no sizes to refresh.
     await usePanesStore.getState().navigatePane('left', TRASH_PATH)
     request.mockClear()
     await usePanesStore.getState().refreshSizes('left')
@@ -195,8 +192,6 @@ describe('panes-store folder sizes', () => {
       folderPaths: [],
     })
 
-    // Without automatic sizing the set is still reported (so manually
-    // calculated sizes update live), but nothing is requested.
     useConfigStore.setState({ autoFolderSize: false })
     calls.length = 0
     await usePanesStore.getState().navigatePane('left', TEST_ROOT)
@@ -270,7 +265,6 @@ describe('panes-store folder sizes', () => {
       true,
     )
 
-    // Alpha is actively calculating; cancellation should drop its transient state.
     usePanesStore.getState().applySizeStates([
       {
         path: windowsChildPath(TEST_ROOT, 'Alpha'),
@@ -306,12 +300,9 @@ describe('panes-store folder sizes', () => {
     )
     usePanesStore.setState({ folderSizeIndexStatus: EVERYTHING_INDEX_READY })
 
-    // Both panes land on C:\root, so Alpha is shared.
     await usePanesStore.getState().navigatePane('left', TEST_ROOT)
     await usePanesStore.getState().navigatePane('right', TEST_ROOT)
 
-    // Leaving C:\root in the left pane must not cancel Alpha — the right pane
-    // still shows it.
     await usePanesStore.getState().navigatePane('left', windowsChildPath(TEST_ROOT, 'child'))
     expect(cancel).not.toHaveBeenCalled()
   })

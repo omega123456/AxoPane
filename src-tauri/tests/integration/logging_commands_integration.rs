@@ -1,6 +1,3 @@
-//! The `read_logs` / `set_log_level` IPC commands and the shared
-//! `apply_log_level` core (level applied to the live logger and persisted).
-
 use std::sync::Arc;
 
 use axopane_lib::ipc::commands::{apply_log_level, read_logs, set_log_level};

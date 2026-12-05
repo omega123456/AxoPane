@@ -21,6 +21,8 @@ const STRAY_CLICK_MS = 180
 const SECOND_PAIR_START_MS = 400
 const SECOND_PAIR_END_MS = 440
 const LATE_SINGLE_CLICK_MS = 2000
+const DETAILS_ROW_HEIGHT_PX = 30
+const VISIBLE_ROWS_PER_PAGE = 3
 
 describe('FilePane parent row and keyboard navigation', () => {
   beforeEach(() => {
@@ -76,7 +78,6 @@ describe('FilePane parent row and keyboard navigation', () => {
     const view = render(<FilePane paneId="left" />)
     const parentRow = () => screen.getByRole('row', { name: 'Go to parent folder' })
 
-    // First double-click: the pair completes on the second click.
     clickAt(parentRow(), FIRST_CLICK_MS)
     expect(goUp).not.toHaveBeenCalled()
     clickAt(parentRow(), SECOND_CLICK_MS)
@@ -85,17 +86,14 @@ describe('FilePane parent row and keyboard navigation', () => {
     setPaneState('left', { path: windowsChildPath(TEST_ROOT, 'a'), entries: [] })
     view.rerender(<FilePane paneId="left" />)
 
-    // A stray click from the same generated burst is dropped entirely.
     clickAt(parentRow(), STRAY_CLICK_MS)
     expect(goUp.mock.calls).toEqual([['left']])
 
-    // Second double-click — the webview may report these as OS clicks 3/4,
-    // but pairing raw clicks still yields exactly one more level.
+    // WebViews may report the second pair as clicks 3 and 4, so pairing must use raw clicks.
     clickAt(parentRow(), SECOND_PAIR_START_MS)
     clickAt(parentRow(), SECOND_PAIR_END_MS)
     expect(goUp.mock.calls).toEqual([['left'], ['left']])
 
-    // A lone click much later only focuses, never navigates.
     clickAt(parentRow(), LATE_SINGLE_CLICK_MS)
     expect(goUp.mock.calls).toEqual([['left'], ['left']])
   })
@@ -152,8 +150,10 @@ describe('FilePane parent row and keyboard navigation', () => {
 
     render(<FilePane paneId="left" />)
     const scrollContainer = screen.getByTestId('file-pane-scroll-left')
-    // Three rows tall (rowHeightPx is 30), so Page Down/Up should move by 3 rows.
-    Object.defineProperty(scrollContainer, 'clientHeight', { value: 90, configurable: true })
+    Object.defineProperty(scrollContainer, 'clientHeight', {
+      value: DETAILS_ROW_HEIGHT_PX * VISIBLE_ROWS_PER_PAGE,
+      configurable: true,
+    })
     screen.getByLabelText('Left pane').focus()
 
     await user.keyboard('{PageDown}')

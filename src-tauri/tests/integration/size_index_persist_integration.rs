@@ -301,7 +301,6 @@ fn round_trip_is_byte_exact_and_restores_totals_and_overlay_names() {
     let home = snapshot.tree.total(&path_of(&["home"])).expect("home");
     assert_eq!(home.bytes, 4020);
     assert_eq!(home.lower_bound.expect("bound").denied_count, 1);
-    // Pending placeholders survive, so an interrupted scan can resume.
     assert!(!snapshot.tree.unscanned_tops().is_empty());
 
     let home_slot = snapshot.tree.lookup(&path_of(&["home"])).expect("home");

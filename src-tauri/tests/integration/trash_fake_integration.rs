@@ -6,19 +6,7 @@ use axopane_lib::trash::{
 };
 use tempfile::tempdir;
 
-/// `fake_trash_dir()` is one fixed directory shared by every test process
-/// that exercises trash behavior (this file, `trash_fake_edges_integration`,
-/// and several `ipc_*_integration` files), and nextest runs test binaries —
-/// and tests within a binary — concurrently by default. The previous version
-/// of these tests called `fs::remove_dir_all(fake_trash_dir())` and then
-/// asserted on fixed file names ("report.txt", "duplicate.txt"), which raced
-/// against any other test concurrently writing into (or wiping) that same
-/// directory: one test's wipe could delete another's in-flight fixture, or
-/// two tests' identically-named fixtures could collide. Deriving a
-/// per-test-run unique name from `tempdir()`'s own randomized path (instead
-/// of wiping the shared directory or using fixed names) makes every
-/// assertion identify only files this test instance created, so concurrent
-/// runs can never interfere with each other.
+// fake_trash_dir() is shared by concurrent nextest processes, so fixture names must be unique.
 fn unique_token(fixture: &tempfile::TempDir) -> String {
     fixture
         .path()

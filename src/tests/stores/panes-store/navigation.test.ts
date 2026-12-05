@@ -82,8 +82,6 @@ describe('panes-store navigation', () => {
     })
 
     await usePanesStore.getState().navigatePane('left', windowsChildPath(TEST_ROOT, 'Gamma'))
-    // Selecting something inside the child must not defeat the reveal: the
-    // parent listing still highlights the folder we came back from.
     selectEntries('left', [windowsChildPath(TEST_ROOT, 'Gamma\\Nested')])
 
     await usePanesStore.getState().goUp('left')
@@ -185,7 +183,6 @@ describe('panes-store navigation', () => {
 
     expect(usePanesStore.getState().showHiddenFiles).toBe(true)
     expect(saveConfig).toHaveBeenCalled()
-    // Both panes reloaded with the new visibility flag.
     expect(
       listDir.mock.calls.map(([request]) => ({
         path: request.path,
@@ -196,7 +193,6 @@ describe('panes-store navigation', () => {
       { path: usePanesStore.getState().panes.right.path, showHidden: true },
     ])
 
-    // Setting the same value again is a no-op (no extra reloads).
     listDir.mockClear()
     await usePanesStore.getState().setShowHiddenFiles(true)
     expect(listDir).not.toHaveBeenCalled()

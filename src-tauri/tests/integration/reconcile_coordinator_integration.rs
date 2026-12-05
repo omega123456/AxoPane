@@ -1,7 +1,3 @@
-//! Phase 5 coverage for bounded watch compaction and lifecycle-safe focus
-//! reconciliation. These tests use only in-memory channels and coordinator
-//! permits, so they are deterministic on Windows and macOS.
-
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -144,7 +140,6 @@ fn bump_generation_advances_per_target_and_is_current_tracks_the_latest() {
     assert!(reconcile.is_current("focus-tree", 2));
     assert!(!reconcile.is_current("focus-tree", 1));
 
-    // A distinct target coalesces independently and starts from its own zero.
     assert_eq!(reconcile.bump_generation("focus-volume"), 1);
     assert!(reconcile.is_current("focus-volume", 1));
     assert!(reconcile.is_current("focus-tree", 2));

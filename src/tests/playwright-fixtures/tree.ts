@@ -129,9 +129,6 @@ export const stickyTreeChildrenByPath: Record<string, ListTreeChildrenResponse> 
   },
 }
 
-// A ten-level active path whose middle levels fold into one "levels hidden"
-// row. Each path folder sits among real-looking siblings so the folded
-// "other folders" counts match what a user would see.
 const FIXTURE_SORT_LOCALE = 'en'
 
 const DEEP_TREE_LEVELS: { name: string; siblings: string[] }[] = [

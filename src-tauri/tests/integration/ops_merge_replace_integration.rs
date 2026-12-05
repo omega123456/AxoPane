@@ -38,8 +38,6 @@ fn read(path: &Path) -> String {
     fs::read_to_string(path).unwrap()
 }
 
-/// src/A/{top.txt, x/{shared.txt, new.txt, y/deep.txt}}
-/// dst/A/{keep.txt, top.txt, x/{shared.txt, only.txt, y/{deep.txt, keep_deep.txt}}}
 struct DeepFixture {
     source: PathBuf,
     destination_dir: PathBuf,

@@ -6,11 +6,6 @@ const SECOND_ITEM = 2
 const THIRD_ITEM = 3
 const AFTER_CANCEL_ITEM = 9
 
-/**
- * Replaces `window.requestAnimationFrame`/`cancelAnimationFrame` with a
- * manually-steppable fake so frame delivery is deterministic and instant,
- * matching the "no fixed delays" test-suite constraint.
- */
 function installFakeAnimationFrame() {
   let nextId = 0
   const callbacks = new Map<number, FrameRequestCallback>()
@@ -29,9 +24,7 @@ function installFakeAnimationFrame() {
     })
 
   return {
-    /** Number of animation-frame callbacks currently scheduled (0 or 1 for a well-behaved batcher). */
     pendingCount: () => callbacks.size,
-    /** Runs every currently-scheduled callback, as if one animation frame had elapsed. */
     step: (time = 0) => {
       const queued = [...callbacks.values()]
       callbacks.clear()
@@ -58,7 +51,6 @@ describe('createRafBatcher', () => {
       batcher.push(SECOND_ITEM)
       batcher.push(THIRD_ITEM)
 
-      // Only one frame callback should be scheduled for the whole burst.
       expect(raf.pendingCount()).toBe(1)
       expect(onFlush).not.toHaveBeenCalled()
 
@@ -102,11 +94,9 @@ describe('createRafBatcher', () => {
       batcher.cancel()
       expect(raf.pendingCount()).toBe(0)
 
-      // Stepping after cancel must not invoke the callback (nothing scheduled).
       raf.step()
       expect(onFlush).not.toHaveBeenCalled()
 
-      // A push after cancel starts a fresh, empty buffer.
       batcher.push(AFTER_CANCEL_ITEM)
       raf.step()
       expect(onFlush.mock.calls).toEqual([[[AFTER_CANCEL_ITEM]]])
@@ -115,11 +105,7 @@ describe('createRafBatcher', () => {
     }
   })
 
-  it('flush() synchronously drains the buffer without waiting for a real animation frame', () => {
-    // No fake-rAF installed here: this exercises the real
-    // window.requestAnimationFrame, proving `flush()` does not depend on the
-    // frame callback ever firing (as required under fake timers, where rAF
-    // never fires on its own).
+  it('flush() synchronously drains the buffer without waiting for the real requestAnimationFrame', () => {
     const onFlush = vi.fn()
     const batcher = createRafBatcher<number>(onFlush)
 
@@ -150,7 +136,6 @@ describe('createRafBatcher', () => {
       expect(raf.pendingCount()).toBe(0)
       expect(onFlush.mock.calls).toEqual([[[FIRST_ITEM]]])
 
-      // Stepping the (now-cancelled) frame must not trigger a second flush.
       raf.step()
       expect(onFlush.mock.calls).toEqual([[[FIRST_ITEM]]])
     } finally {

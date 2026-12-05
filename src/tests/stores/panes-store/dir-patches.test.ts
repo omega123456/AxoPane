@@ -54,7 +54,6 @@ describe('panes-store directory patches', () => {
       'mango.txt',
       'zebra.txt',
     ])
-    // Untouched rows keep their identity (no full-listing re-map/re-sort).
     expect(after[0]).toBe(alphaRef)
   })
 
@@ -219,7 +218,6 @@ describe('panes-store directory patches', () => {
       ],
     }))
     await usePanesStore.getState().navigatePane('left', TEST_ROOT)
-    // Sort by modified: first click yields descending (newest first).
     await usePanesStore.getState().setSort('left', 'modified')
     expect(usePanesStore.getState().panes.left.entries.map((entry) => entry.name)).toEqual([
       'a.txt',
@@ -227,7 +225,6 @@ describe('panes-store directory patches', () => {
       'c.txt',
     ])
 
-    // c.txt becomes the newest -> it must move to the front.
     applyLeftWatchPatch(TEST_ROOT, {
       changed: [
         {

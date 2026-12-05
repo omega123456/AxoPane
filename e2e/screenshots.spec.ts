@@ -175,8 +175,6 @@ for (const mode of ['light', 'dark'] as const) {
   })
 
   test(`relative dates ${mode}`, async ({ page }) => {
-    // Pin the wall clock so each entry's age — and therefore its colour-coded
-    // relative phrase — is deterministic regardless of when the run happens.
     await page.clock.setFixedTime(new Date(playwrightFixtures.relativeDates.RELATIVE_DATES_NOW))
     await gotoScenario(page, screenshotScenarios.relativeDates[mode])
     await expect(page.getByText('15 minutes ago').first()).toBeVisible()
@@ -239,8 +237,6 @@ for (const mode of ['light', 'dark'] as const) {
   })
 
   test(`settings layout ${mode}`, async ({ page }) => {
-    // Pinned to Windows with Everything available so the auto folder size
-    // toggle renders deterministically regardless of the host OS.
     await gotoScenario(
       page,
       withOverrides(screenshotScenarios.browsing[mode], {
@@ -329,8 +325,6 @@ for (const mode of ['light', 'dark'] as const) {
   })
 
   test(`administrator permissions dialog ${mode}`, async ({ page }) => {
-    // Windows-only prompt: pin the platform so the run stays deterministic on
-    // a macOS host, where an access-denied error has a different answer.
     await gotoScenario(
       page,
       withOverrides(screenshotScenarios.browsing[mode], {
@@ -354,10 +348,6 @@ for (const mode of ['light', 'dark'] as const) {
   })
 
   test(`properties dialog ${mode}`, async ({ page }) => {
-    // `defaultAppDialog` pins `platform: 'macos'` regardless of the host OS
-    // actually running Playwright, so the macOS-only "Default App" row and
-    // "Set Default Application…" button render deterministically here even
-    // when this suite runs on Windows CI.
     await gotoScenario(page, screenshotScenarios.defaultAppDialog[mode])
     const dialog = await openPropertiesDialog(page, 'report.pdf')
     await expect(dialog.getByText('Default App', { exact: true })).toBeVisible()
@@ -380,12 +370,8 @@ for (const mode of ['light', 'dark'] as const) {
   test(`native drag badge ${mode}`, async ({ page }) => {
     await gotoScenario(page, screenshotScenarios.nativeDrag[mode])
 
-    // `start_native_drag` is held open by the scenario, and the pointer is
-    // placed in viewport pixels as Rust's position stream would report it.
     await startNativeDragOntoRow(page, { source: /Report\.txt/, target: /Documents/ })
 
-    // Same volume and no modifier, so this is a move — deliberately not asserting
-    // a modifier-driven copy, whose key differs per platform.
     await expect(page.getByText('Move', { exact: true })).toBeVisible()
     await expect(leftPaneRegion(page)).toHaveScreenshot(`native-drag-badge-${mode}.png`)
   })

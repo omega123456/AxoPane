@@ -23,15 +23,13 @@ fn options() -> WalkOptions {
     WalkOptions::new(Arc::new(AtomicBool::new(false)), None)
 }
 
-/// The previous manual-size algorithm: serial shared walker plus one
-/// `symlink_metadata` per entry, skipping symlinks and directories.
 fn is_sized_file(metadata: &fs::Metadata) -> bool {
     let is_directory = metadata.is_dir();
     let is_symlink = metadata.file_type().is_symlink();
     !is_directory && !is_symlink
 }
 
-fn previous_total(root: &Path) -> u64 {
+fn serial_walker_reference_total(root: &Path) -> u64 {
     walk(
         root,
         TraversalOptions::default(),
@@ -44,9 +42,6 @@ fn previous_total(root: &Path) -> u64 {
     .sum()
 }
 
-/// Nested folders, empty folders, zero-byte files, symlinks to a file and to
-/// a folder, and one directory wide enough to need several 512-byte buffer
-/// fills (every entry takes at least 48 bytes).
 fn seed_tree(root: &Path) {
     fs::create_dir_all(root.join("a/b/c")).expect("nested");
     fs::create_dir_all(root.join("empty/also-empty")).expect("empty");
@@ -68,6 +63,7 @@ fn seed_tree(root: &Path) {
 }
 
 const WIDE_FILES: usize = 20;
+const SMALL_WALK_BUFFER_BYTES: usize = 512;
 const WIDE_FILES_U64: u64 = 20;
 
 fn records(root: &Path, options: &WalkOptions) -> HashMap<PathBuf, DirRecord> {
@@ -90,15 +86,15 @@ fn subtree_total_matches_the_previous_walker_with_multi_fill_buffers() {
     let fixture = TempTree::new();
     let root = fixture.root();
     seed_tree(root);
-    let expected = previous_total(root);
+    let expected = serial_walker_reference_total(root);
     assert_eq!(
         expected,
         1000 + 10 + 200 + 3000 + (0..WIDE_FILES_U64).sum::<u64>()
     );
 
     for (threads, buffer_size) in [
-        (1, 512),
-        (walker_job_threads(), 512),
+        (1, SMALL_WALK_BUFFER_BYTES),
+        (walker_job_threads(), SMALL_WALK_BUFFER_BYTES),
         (walker_job_threads(), 128 * 1024),
     ] {
         let mut options = options();
@@ -191,7 +187,7 @@ fn vanished_directories_are_skipped_without_failing() {
     let fixture = TempTree::new();
     let root = fixture.root();
     seed_tree(root);
-    let expected = previous_total(root) - 200 - 3000;
+    let expected = serial_walker_reference_total(root) - 200 - 3000;
 
     let mut options = options();
     let doomed = root.join("a/b");
@@ -216,7 +212,7 @@ fn per_directory_records_carry_direct_bytes_and_sum_to_the_total() {
     let root = fixture.root();
     seed_tree(root);
     let mut options = options();
-    options.hooks.buffer_size = 512;
+    options.hooks.buffer_size = SMALL_WALK_BUFFER_BYTES;
 
     let by_path = records(root, &options);
     let expected_dirs = ["", "a", "a/b", "a/b/c", "empty", "empty/also-empty", "wide"];
@@ -228,7 +224,6 @@ fn per_directory_records_carry_direct_bytes_and_sum_to_the_total() {
     assert_eq!(direct("a/b/c"), 3000);
     assert_eq!(direct("empty"), 0);
     assert_eq!(direct("wide"), (0..WIDE_FILES_U64).sum::<u64>());
-    // Files only: symlinks and subdirectories are not counted.
     let files = |relative: &str| by_path[&root.join(relative)].file_count;
     assert_eq!(files(""), 1);
     assert_eq!(files("a"), 2);
@@ -271,9 +266,7 @@ fn index_walks_stop_at_exclusions_and_device_boundaries() {
             .all(|excluded| index.excluded.contains(Path::new(excluded)))
     );
 
-    // Fake devices: the walk root on 1, `a/b` on 2, `a/b/c` on 3, and the
-    // Data volume on `data_dev`. Only the root's and the Data volume's
-    // devices are allowed.
+    // macOS 14+ puts the Data volume on the root's device; macOS 10.15-13 gives it its own.
     let walk_with = |data_dev: u64| {
         let mut options = options();
         options.stay_on_device = true;
@@ -289,8 +282,8 @@ fn index_walks_stop_at_exclusions_and_device_boundaries() {
         (records(root, &options), subtree_total(root, &options))
     };
 
-    // Same device for the root and the Data volume (macOS 14+).
-    let (by_path, total) = walk_with(1);
+    let data_volume_on_root_device = 1;
+    let (by_path, total) = walk_with(data_volume_on_root_device);
     for skipped in ["Volumes", "Volumes/External", "a/b", "a/b/c"] {
         assert!(
             !by_path.contains_key(&root.join(skipped)),
@@ -300,17 +293,19 @@ fn index_walks_stop_at_exclusions_and_device_boundaries() {
     assert!(by_path.contains_key(&root.join("a")));
     assert_eq!(
         total.expect("total"),
-        previous_total(root) - EXCLUDED_BIG_FILE_BYTES - SECOND_DEVICE_BYTES - THIRD_DEVICE_BYTES
+        serial_walker_reference_total(root)
+            - EXCLUDED_BIG_FILE_BYTES
+            - SECOND_DEVICE_BYTES
+            - THIRD_DEVICE_BYTES
     );
 
-    // Two allowed devices (macOS 10.15–13): the Data volume's is walked, a
-    // third one is still stopped.
-    let (by_path, total) = walk_with(2);
+    let data_volume_on_its_own_device = 2;
+    let (by_path, total) = walk_with(data_volume_on_its_own_device);
     assert!(by_path.contains_key(&root.join("a/b")));
     assert!(!by_path.contains_key(&root.join("a/b/c")));
     assert_eq!(
         total.expect("total"),
-        previous_total(root) - EXCLUDED_BIG_FILE_BYTES - THIRD_DEVICE_BYTES
+        serial_walker_reference_total(root) - EXCLUDED_BIG_FILE_BYTES - THIRD_DEVICE_BYTES
     );
 }
 
@@ -320,7 +315,7 @@ fn single_directory_listing_reports_bytes_subdirs_and_denial() {
     let root = fixture.root();
     seed_tree(root);
     let mut options = options();
-    options.hooks.buffer_size = 512;
+    options.hooks.buffer_size = SMALL_WALK_BUFFER_BYTES;
 
     let listing = list_dir(root, &options).expect("listing");
     assert_eq!(listing.direct_bytes, 1000);
@@ -370,7 +365,7 @@ fn file_names_are_collected_sorted_only_for_index_walks_and_never_list_symlinks(
     seed_tree(root);
     fixture.write(".hidden", b"h");
     let mut manual = options();
-    manual.hooks.buffer_size = 512;
+    manual.hooks.buffer_size = SMALL_WALK_BUFFER_BYTES;
     assert!(!manual.collect_file_names, "manual size jobs opt out");
     assert!(
         records(root, &manual)
@@ -380,7 +375,7 @@ fn file_names_are_collected_sorted_only_for_index_walks_and_never_list_symlinks(
     assert_eq!(list_dir(root, &manual).expect("listing").file_names, None);
 
     let mut collecting = options();
-    collecting.hooks.buffer_size = 512;
+    collecting.hooks.buffer_size = SMALL_WALK_BUFFER_BYTES;
     collecting.collect_file_names = true;
     let by_path = records(root, &collecting);
     assert_eq!(
@@ -410,7 +405,6 @@ fn file_names_are_collected_sorted_only_for_index_walks_and_never_list_symlinks(
     assert_eq!(listing.file_count, 2);
 }
 
-/// Parks the walk when it opens `parked_root` until the test releases it.
 fn park_at(parked_root: PathBuf, entered: Arc<Barrier>, release: Arc<Barrier>) -> DirHook {
     Arc::new(move |dir: &Path| {
         if dir == parked_root {
@@ -425,7 +419,7 @@ fn concurrent_jobs_never_exceed_the_process_helper_cap() {
     let fixture = TempTree::new();
     let root = fixture.root().to_path_buf();
     seed_tree(&root);
-    let expected = previous_total(&root);
+    let expected = serial_walker_reference_total(&root);
 
     let helpers_per_job = walker_job_threads() - 1;
     let jobs = walker_helper_budget() / helpers_per_job + 1;
@@ -446,7 +440,6 @@ fn concurrent_jobs_never_exceed_the_process_helper_cap() {
 
     entered.wait();
     assert_eq!(helper_threads_for_tests().in_use, walker_helper_budget());
-    // With the budget exhausted a job still completes on its own thread.
     assert_eq!(
         subtree_total(&root, &options()).expect("unhelped"),
         expected

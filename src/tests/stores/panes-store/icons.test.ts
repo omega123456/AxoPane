@@ -131,10 +131,6 @@ describe('panes-store icons', () => {
   })
 
   it('never re-requests a file that resolves to no icon, even repeatedly (regression: infinite request loop)', async () => {
-    // Most files never get a native icon (non-Windows, or a Windows
-    // extension outside the allowlist), so `iconDataUrl` stays null forever.
-    // Treating "still null" as "still needs a request" caused an endless
-    // request_icons loop for entire folders like Downloads.
     const request = vi.fn(() => undefined)
     ipc.override('request_icons', request)
     ipc.override('list_dir', () => ({
@@ -162,8 +158,6 @@ describe('panes-store icons', () => {
         )?.iconDataUrl,
     ).toBeNull()
 
-    // Simulate the effect re-firing (e.g. because the entries array reference
-    // changed) any number of times: the path must stay resolved.
     for (let attempt = 0; attempt < REPEATED_ICON_REQUEST_ATTEMPTS; attempt += 1) {
       await usePanesStore
         .getState()
@@ -228,9 +222,6 @@ describe('panes-store icons', () => {
       ])
     const entriesAfterFirst = usePanesStore.getState().panes.left.entries
 
-    // Re-sending the identical icon for `a.exe` alongside a genuinely new
-    // icon for `b.exe` must still patch `b.exe` while leaving `a.exe`'s
-    // entry object untouched (exercises the per-event no-op continue).
     usePanesStore.getState().applyIconStates([
       { path: windowsChildPath(TEST_ROOT, 'a.exe'), iconDataUrl: 'data:image/png;base64,aaa' },
       { path: windowsChildPath(TEST_ROOT, 'b.exe'), iconDataUrl: 'data:image/png;base64,bbb' },
@@ -263,7 +254,6 @@ describe('panes-store icons', () => {
     ])
 
     expect(usePanesStore.getState().panes).toBe(panesBefore)
-    // Still recorded in the resolved-icon cache so this path is never re-requested.
     expect(
       usePanesStore.getState().resolvedIconPaths[windowsChildPath(TEST_ROOT, 'does-not-exist.exe')],
     ).toBe('data:image/png;base64,zzz')

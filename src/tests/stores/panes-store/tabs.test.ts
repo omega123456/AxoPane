@@ -39,7 +39,6 @@ describe('panes-store tabs', () => {
     expect(useTabsStore.getState().panes.left.activeTabIndex).toBe(0)
     expect(listDir.mock.calls.map(([request]) => request.path)).toEqual([TEST_ROOT])
 
-    // switching to the already-active tab is a no-op activation
     await usePanesStore.getState().switchTab('left', firstTabId)
     expect(usePanesStore.getState().activePaneId).toBe('left')
 

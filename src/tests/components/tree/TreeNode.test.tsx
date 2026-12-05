@@ -15,7 +15,7 @@ beforeEach(() => {
   resetAppStores()
 })
 
-/** A dragLeave event with a reliably-set `relatedTarget` (fireEvent init leaves it read-only/null). */
+// jsdom leaves relatedTarget null for a fireEvent init, so it is defined on the event directly.
 function dragLeaveTo(row: HTMLElement, relatedTarget: Element) {
   const event = createEvent.dragLeave(row)
   Object.defineProperty(event, 'relatedTarget', { value: relatedTarget })
@@ -39,13 +39,10 @@ describe('TreeNode', () => {
     )
     const label = screen.getByText('root')
     expect(label).toBeInTheDocument()
-    // Current + in-flow uses the subtle hover fill plus the accent pill.
     expect(label.closest('[data-tree-row]')?.className).toContain(
       'bg-light-hover dark:bg-dark-hover',
     )
 
-    // Current + pinned swaps to the opaque stand-in so rows scrolling under it
-    // don't bleed through.
     rerender(<TreeNode node={ROOT_NODE} depth={0} isCurrent isPinned actions={treeRowActions()} />)
     expect(screen.getByText('root').closest('[data-tree-row]')?.className).toContain(
       'bg-light-tree-current',
@@ -91,7 +88,6 @@ describe('TreeNode', () => {
     const prevented = !fireEvent.mouseDown(label, { button: 1 })
     expect(prevented).toBe(true)
 
-    // Left-button mousedown must not be prevented (preserves focus/click).
     const leftAllowed = fireEvent.mouseDown(label, { button: 0 })
     expect(leftAllowed).toBe(true)
   })
@@ -109,7 +105,6 @@ describe('TreeNode', () => {
     fireEvent.dragOver(row, { dataTransfer: { dropEffect: '' } })
     expect(row).toHaveClass('ring-light-accent dark:ring-dark-accent')
 
-    // Moving onto a child element inside the row is not a leave.
     fireEvent(row, dragLeaveTo(row, within(row).getAllByRole('button')[0]))
     expect(row).toHaveClass('ring-light-accent dark:ring-dark-accent')
 

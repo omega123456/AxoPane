@@ -1,21 +1,23 @@
 import { expect, type Locator, type Page } from '@playwright/test'
+import type { PlatformOs } from '../src/lib/keymap'
 import type { PlaywrightScenario } from '../src/tests/playwright-fixtures'
+
+async function pinNavigatorPlatform(page: Page, platform: PlatformOs) {
+  await page.addInitScript((pinnedPlatform) => {
+    Object.defineProperty(navigator, 'platform', {
+      configurable: true,
+      get: () => (pinnedPlatform === 'macos' ? 'MacIntel' : 'Win32'),
+    })
+  }, platform)
+}
 
 async function injectScenario(page: Page, scenario: PlaywrightScenario) {
   await page.addInitScript((value) => {
     window.__PLAYWRIGHT_IPC_SCENARIO__ = value
   }, scenario)
 
-  // The app derives keyboard hints and the Windows-only native shell-extension
-  // menu section from `navigator.platform`. Pin it per scenario so platform
-  // dependent UI is deterministic regardless of the host OS the run happens on.
   if (scenario.platform) {
-    await page.addInitScript((platform) => {
-      Object.defineProperty(navigator, 'platform', {
-        configurable: true,
-        get: () => (platform === 'macos' ? 'MacIntel' : 'Win32'),
-      })
-    }, scenario.platform)
+    await pinNavigatorPlatform(page, scenario.platform)
   }
 }
 
@@ -101,7 +103,6 @@ export async function expandJobQueue(page: Page) {
   await page.getByRole('button', { name: 'Expand job queue' }).click()
 }
 
-/** The visible card inside a modal's full-window overlay. */
 export function dialogPanel(dialog: Locator) {
   return dialog.locator(':scope > div')
 }
@@ -132,7 +133,6 @@ export async function requireBox(locator: Locator): Promise<Box> {
   return box
 }
 
-/** The page area covering every locator, so detached popups share one screenshot. */
 export async function unionClip(page: Page, locators: Locator[]): Promise<Box> {
   const boxes = await Promise.all(locators.map(requireBox))
   const viewport = page.viewportSize()
@@ -186,7 +186,6 @@ export async function emitNativeDragPosition(page: Page, point: Point) {
   }, point)
 }
 
-/** Starts an OS-owned drag of a Left pane row and moves the pointer onto another row. */
 export async function startNativeDragOntoRow(
   page: Page,
   rows: { source: RegExp; target: RegExp },

@@ -12,8 +12,10 @@ const RESIZED_TREE_WIDTH_PX = 258
 const MAX_TREE_WIDTH_PX = 480
 const PANE_GRID_LEFT_PX = 100
 const PANE_GRID_WIDTH_PX = 800
-const SHIFTED_PANE_SPLIT = 0.4
 const DEFAULT_PANE_SPLIT = 0.5
+const SPLIT_DRAG_START_X = 500
+const SPLIT_DRAG_LEFTWARD_PX = 80
+const SHIFTED_PANE_SPLIT = DEFAULT_PANE_SPLIT - SPLIT_DRAG_LEFTWARD_PX / PANE_GRID_WIDTH_PX
 const NUDGED_PANE_SPLIT = 0.52
 
 function mockRect(element: Element, left: number, width: number) {
@@ -28,6 +30,11 @@ function mockRect(element: Element, left: number, width: number) {
     height: 0,
     toJSON: () => {},
   })
+}
+
+function paneGridWrappingBothPaneCards() {
+  const leftPaneCardWrapper = document.querySelector('[data-pane-id="left"]')?.parentElement
+  return requireElement(leftPaneCardWrapper?.parentElement, 'pane grid')
 }
 
 function renderLayout(mode: PaneMode = 'dual') {
@@ -52,7 +59,6 @@ describe('WorkspaceLayout', () => {
 
     const handle = screen.getByRole('separator', { name: 'Resize folder tree' })
 
-    // Grabbing away from the edge must not jump: only the movement delta applies.
     fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientX: 260 })
     fireEvent.pointerMove(handle, { pointerId: 1, clientX: 306 })
     expect(useLayoutStore.getState().treeWidthPx).toBe(RESIZED_TREE_WIDTH_PX)
@@ -72,27 +78,21 @@ describe('WorkspaceLayout', () => {
 
   it('resizes the pane split by the drag distance over the pane width', () => {
     renderLayout()
-    // Each pane card sits in a wrapper that also holds its active rule.
-    const grid = requireElement(
-      document.querySelector('[data-pane-id="left"]')?.parentElement?.parentElement,
-      'pane grid',
-    )
+    const grid = paneGridWrappingBothPaneCards()
     mockRect(grid, PANE_GRID_LEFT_PX, PANE_GRID_WIDTH_PX)
     const handle = screen.getByRole('separator', { name: 'Resize panes' })
 
-    // Move 80px left across an 800px pane row → split shifts by 0.1 from 0.5.
-    fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientX: 500 })
-    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 420 })
+    fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientX: SPLIT_DRAG_START_X })
+    fireEvent.pointerMove(handle, {
+      pointerId: 1,
+      clientX: SPLIT_DRAG_START_X - SPLIT_DRAG_LEFTWARD_PX,
+    })
     expect(useLayoutStore.getState().paneSplit).toBeCloseTo(SHIFTED_PANE_SPLIT)
   })
 
   it('keeps the split unchanged when the pane row has no measurable width', () => {
     renderLayout()
-    // Each pane card sits in a wrapper that also holds its active rule.
-    const grid = requireElement(
-      document.querySelector('[data-pane-id="left"]')?.parentElement?.parentElement,
-      'pane grid',
-    )
+    const grid = paneGridWrappingBothPaneCards()
     mockRect(grid, 0, 0)
     const handle = screen.getByRole('separator', { name: 'Resize panes' })
 

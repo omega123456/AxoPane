@@ -65,12 +65,11 @@ describe('ThroughputChart', () => {
     expect(screen.getByTestId(THROUGHPUT_CHART_TEST_IDS.leadingEdge).style.left).toBe('18%')
   })
 
-  it('draws the trace from just two committed samples so a huge copy shows a line early', () => {
+  it('draws a left-anchored trace from just two committed samples so a huge copy shows a line early', () => {
     render(<ThroughputChart {...TWO_SAMPLE_PROPS} />)
 
     expect(screen.getByTestId(THROUGHPUT_CHART_TEST_IDS.line)).toBeInTheDocument()
     expect(screen.getByTestId(THROUGHPUT_CHART_TEST_IDS.area)).toBeInTheDocument()
-    // Anchored to the left edge so the early sliver still reads as a real trace.
     expect(screen.getByTestId(THROUGHPUT_CHART_TEST_IDS.line).getAttribute('d')).toContain('0,')
   })
 
@@ -129,12 +128,9 @@ describe('ThroughputChart', () => {
       )
     })
 
-    // The trace geometry is unchanged (no invented point) and the edge has not
-    // teleported to 63 — it still sits at 58 until the ease runs.
     expect(screen.getByTestId(THROUGHPUT_CHART_TEST_IDS.line).getAttribute('d')).toBe(firstLine)
     expect(screen.getByTestId(THROUGHPUT_CHART_TEST_IDS.fillExtent)).toHaveAttribute('width', '58')
 
-    // Part-way through the ease the fill is between the old and new percent.
     act(() => {
       clock.advanceTo(PROGRESS_EASE_MID_MS)
     })
@@ -144,7 +140,6 @@ describe('ThroughputChart', () => {
     expect(midWidth).toBeGreaterThan(LAGGING_TRACE_INITIAL_PERCENT)
     expect(midWidth).toBeLessThan(LAGGING_TRACE_NEXT_PERCENT)
 
-    // Settled: the edge lands exactly on the new percent, trace still unchanged.
     act(() => {
       clock.advanceTo(PROGRESS_EASE_SETTLED_MS)
     })
@@ -163,8 +158,6 @@ describe('ThroughputChart', () => {
     )
     const firstLine = screen.getByTestId(THROUGHPUT_CHART_TEST_IDS.line).getAttribute('d')
 
-    // 1100 B/s is a real new high, but it still fits in the 1.6 KB/s band; the
-    // chart should not compress just because the peak nudged upward.
     rerender(
       <ThroughputChart
         samples={STEADY_SAMPLES}
@@ -245,8 +238,6 @@ describe('ThroughputChart', () => {
       )
     })
 
-    // The reshaped trace appears at once (no multi-frame tween drags it around),
-    // while the progress edge has not yet jumped — it eases from 60 toward 70.
     expect(screen.getByTestId(THROUGHPUT_CHART_TEST_IDS.line).getAttribute('d')).not.toBe(firstLine)
     expect(screen.getByTestId(THROUGHPUT_CHART_TEST_IDS.fillExtent)).toHaveAttribute('width', '60')
 
@@ -263,8 +254,6 @@ describe('ThroughputChart', () => {
   it('pegs a reading above the frozen ceiling at the top instead of rescaling', () => {
     render(<ThroughputChart {...OVER_CEILING_PROPS} />)
 
-    // 4000 > the frozen ceiling (1000): the line clamps to the top band rather
-    // than forcing the scale to grow this render.
     expect(screen.getByTestId(THROUGHPUT_CHART_TEST_IDS.line).getAttribute('d')).toContain(',8')
   })
 
@@ -287,7 +276,6 @@ describe('ThroughputChart', () => {
       />,
     )
 
-    // A new committed point appends (same scale band, so only the tail moves).
     act(() => {
       rerender(
         <ThroughputChart
@@ -298,28 +286,24 @@ describe('ThroughputChart', () => {
       )
     })
 
-    // The new tail starts collapsed onto the previous point — it has not popped
-    // out to 40% yet — and the chart reports itself as still animating.
-    const startD = screen.getByTestId(THROUGHPUT_CHART_TEST_IDS.line).getAttribute('d')
-    expect(startD).not.toContain('40,')
+    const startLinePath = screen.getByTestId(THROUGHPUT_CHART_TEST_IDS.line).getAttribute('d')
+    expect(startLinePath).not.toContain('40,')
     expect(screen.getByTestId(THROUGHPUT_CHART_TEST_IDS.root)).toHaveAttribute(
       'data-scale-settled',
       'false',
     )
 
-    // Part-way through, the tail has advanced but has not reached the endpoint.
     act(() => {
       clock.advanceTo(TAIL_EASE_MID_MS)
     })
-    const midD = screen.getByTestId(THROUGHPUT_CHART_TEST_IDS.line).getAttribute('d')
-    expect(midD).not.toBe(startD)
-    expect(midD).not.toContain('40,')
+    const midLinePath = screen.getByTestId(THROUGHPUT_CHART_TEST_IDS.line).getAttribute('d')
+    expect(midLinePath).not.toBe(startLinePath)
+    expect(midLinePath).not.toContain('40,')
     expect(screen.getByTestId(THROUGHPUT_CHART_TEST_IDS.root)).toHaveAttribute(
       'data-scale-settled',
       'false',
     )
 
-    // Completed: the tail lands on the committed point and the chart settles.
     act(() => {
       clock.advanceTo(PROGRESS_EASE_SETTLED_MS)
     })

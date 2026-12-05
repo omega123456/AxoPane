@@ -1,13 +1,3 @@
-//! Integration coverage for the shared `VolumeRegistry` introduced to
-//! replace per-call platform volume discovery and short-lived watcher
-//! registrations with one long-lived, revisioned source of volume identity.
-//!
-//! These tests only exercise the `test-utils` fake surface
-//! (`VolumeRegistry::set_fake_inventory` + `refresh`): no real Disk
-//! Arbitration session or Windows shell-notification watcher is ever
-//! started, matching the repository rule that tests must never touch real
-//! machine-global registrations.
-
 use std::sync::Arc;
 
 use axopane_lib::volumes::VolumeInfo;
@@ -43,8 +33,6 @@ fn start_publishes_an_initial_snapshot_without_requiring_a_refresh_call() {
     let registry = new_registry();
     let snapshot = registry.snapshot();
 
-    // `start` seeds the first snapshot synchronously so callers never
-    // observe an empty registry immediately after startup.
     assert!(!snapshot.volumes.is_empty());
     assert_eq!(snapshot.revision, 1);
 }
@@ -128,8 +116,6 @@ fn refresh_with_no_inventory_change_does_not_bump_revision() {
     let registry = new_registry();
     let before = registry.snapshot();
 
-    // No `set_fake_inventory` call: the fake platform inventory is
-    // unchanged, so `refresh` must be a no-op with respect to revision.
     let after = registry.refresh();
 
     assert_eq!(after.revision, before.revision);
@@ -142,9 +128,6 @@ fn refresh_clears_refresh_in_flight_and_never_reports_it_stuck_true() {
     let snapshot = registry.refresh();
     assert!(!snapshot.refresh_in_flight);
 
-    // A snapshot read outside of `refresh` must also never report a
-    // stuck in-flight refresh under test-utils, since the fake refresh
-    // path is synchronous.
     assert!(!registry.snapshot().refresh_in_flight);
 }
 
@@ -194,13 +177,9 @@ fn resolves_exact_match_before_longest_mount_containment() {
     ]);
     let snapshot = registry.refresh();
 
-    // A path exactly equal to the shorter mount root must resolve to that
-    // mount, not be reinterpreted as "contained within" a deeper one.
     let exact = snapshot.resolve("/Volumes/data").expect("exact match");
     assert_eq!(exact.primary_path, "/Volumes/data");
 
-    // A path under the nested mount resolves to the longest (most
-    // specific) containing root.
     let nested = snapshot
         .resolve("/Volumes/data/nested/file.txt")
         .expect("nested containment match");
@@ -220,11 +199,8 @@ fn resolves_case_insensitive_only_as_a_compatibility_fallback() {
     )]);
     let snapshot = registry.refresh();
 
-    // Exact-case match resolves directly.
     assert!(snapshot.resolve("C:\\Data\\file.txt").is_some());
 
-    // A differently-cased path only resolves via the case-insensitive
-    // fallback tier, and resolves to the *same* record.
     let fallback = snapshot
         .resolve("c:\\data\\FILE.TXT")
         .expect("case-insensitive fallback should still resolve");
@@ -286,8 +262,6 @@ fn every_fallback_root_volume_is_explicitly_marked_as_fallback_kind() {
     )]);
     let snapshot = registry.refresh();
 
-    // A plain POSIX mount root (no UNC form) must never claim a stronger
-    // GUID/UUID identity than the registry can actually confirm.
     let record = &snapshot.volumes[0];
     assert_eq!(record.kind, VolumeResourceKind::FallbackRoot);
     assert!(record.resource_key.starts_with("fallback:"));
@@ -363,9 +337,6 @@ fn concurrent_refresh_calls_settle_on_one_coherent_final_snapshot() {
         handle.join().expect("refresh thread should not panic");
     }
 
-    // Whatever interleaving occurred, exactly one coherent final snapshot
-    // is left, matching the fake inventory's final state, with a revision
-    // that only ever moved forward.
     let final_snapshot = registry.snapshot();
     assert_eq!(final_snapshot.volumes.len(), 2);
     assert!(final_snapshot.revision >= 1);

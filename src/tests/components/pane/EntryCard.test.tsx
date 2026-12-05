@@ -82,7 +82,6 @@ describe('EntryCard', () => {
     expect(card).toHaveAttribute('aria-rowindex', '2')
     expect(card).toHaveAttribute('aria-colindex', '3')
     expect(card).toHaveAttribute('aria-selected', 'true')
-    // Cut cards fade their contents, not the selection fill.
     expect(card).not.toHaveClass('opacity-50')
     expect(card.querySelector('.opacity-50')).toBeTruthy()
     expect(card.querySelector('[data-symlink="true"]')).toBeTruthy()

@@ -47,11 +47,7 @@ describe('buildStickyChain', () => {
     expect(buildStickyChain(treeNodes, 'C:\\')).toEqual(['C:\\'])
   })
 
-  it('walks the full chain even when many ancestor levels are revealed in one jump', () => {
-    // Regression: navigating straight to a deeply nested path (e.g. via a
-    // bookmark) reveals every ancestor's tree node in a single state update,
-    // not incrementally - the chain must include all of them, not just the
-    // first few, or deeper rows never get their own sticky offset.
+  it('walks the full chain when navigating straight to a deep path reveals every ancestor in one update', () => {
     const treeNodes = treeOf(
       treeNode('C:\\', { expanded: true, parentPath: null }),
       treeNode('C:\\a', { expanded: true, parentPath: 'C:\\' }),
@@ -132,10 +128,6 @@ describe('flattenVisibleTree', () => {
   })
 })
 
-/**
- * A `levels`-deep active path under `C:\` where every path folder sits between
- * two siblings (`a` before, `z` after). Path folder `n` is `p1\p2\...\pn`.
- */
 function pathTree(levels: number) {
   const chain = ['C:\\']
   for (let level = 1; level <= levels; level += 1) {

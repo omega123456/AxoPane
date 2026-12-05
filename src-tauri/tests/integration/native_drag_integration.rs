@@ -39,8 +39,6 @@ fn relative_paths_are_rejected() {
     assert!(error.contains("absolute paths"), "unexpected: {error}");
 }
 
-/// A drag session is process-global and modal, so the `test-utils` build must
-/// validate the request and stop there rather than asking the OS for one.
 #[test]
 fn the_command_validates_without_starting_an_os_drag_session() {
     let fixture = TempTree::new();

@@ -1,10 +1,3 @@
-//! Exercises the `list_applications` / `set_default_application` Tauri
-//! commands under `feature = "test-utils"`. The real macOS implementation
-//! (`app_picker::macos`, plutil shell-outs + LaunchServices FFI) does not
-//! even compile into this test binary, so these assertions can only ever
-//! observe the safe test-utils fake / unsupported fallback — never a "real
-//! API success" branch — per the project's machine-global-state testing rule.
-
 use axopane_lib::ipc::commands;
 use axopane_lib::ipc::executor::Cancellation;
 use axopane_lib::ipc::types::{GetDefaultApplicationRequest, SetDefaultApplicationRequest};

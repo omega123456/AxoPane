@@ -7,7 +7,6 @@ use axopane_lib::size::index::names::signature::signature_of;
 
 use crate::common::segment::packed;
 
-/// Folders 10..16 where 11, 13 and 15 hold no files.
 fn sample_block() -> BuiltBlock {
     let mut builder = BlockBuilder::new(10);
     builder.push(10, packed(&[".hidden", "a.txt"]).as_bytes());

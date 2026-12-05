@@ -25,13 +25,8 @@ function dataTransfer() {
   return { setData: vi.fn(), getData: vi.fn(), effectAllowed: '', dropEffect: '' }
 }
 
-/**
- * A controllable `start_native_drag`. The real command resolves only once the OS
- * drag session ends (dropped or cancelled), so it stays pending here until a
- * test explicitly finishes it — which is what keeps the in-app drop tests below
- * exercising a live drag.
- */
-function nativeDragSession() {
+// The real start_native_drag resolves only once the OS drag session ends.
+function pendingNativeDragSession() {
   const paths: string[][] = []
   const session = createDeferred<undefined>()
   ipc.override('start_native_drag', (payload) => {
@@ -56,15 +51,14 @@ function nativeDragSession() {
   }
 }
 
-let nativeDrag: ReturnType<typeof nativeDragSession>
+let nativeDrag: ReturnType<typeof pendingNativeDragSession>
 let pendingUnsubscribe: Promise<() => void>
 
 beforeEach(() => {
   resetAppStores()
   useDragStore.getState().end()
-  nativeDrag = nativeDragSession()
+  nativeDrag = pendingNativeDragSession()
   endNativeDragBridge()
-  // `App` owns this subscription in the real app.
   pendingUnsubscribe = subscribeNativeDragPositions()
 })
 
@@ -81,7 +75,6 @@ async function emitDragPosition(point: ViewportPoint, options: DragPositionOptio
   })
 }
 
-/** Moves the OS drag pointer onto `element`, as Rust's position stream would. */
 async function dragPointerOnto(element: Element, options: DragPositionOptions = {}) {
   mockElementFromPoint(() => element)
   await emitDragPosition(POINTER_INSIDE_ROW, options)
@@ -100,7 +93,6 @@ describe('FilePane internal drag-and-drop', () => {
 
     fireEvent.dragStart(source, { dataTransfer: dataTransfer() })
     fireEvent.dragOver(target, { dataTransfer: dataTransfer() })
-    // A valid target lights up while hovered.
     expect(target).toHaveClass('ring-light-accent dark:ring-dark-accent')
 
     fireEvent.drop(target, { dataTransfer: dataTransfer() })
@@ -112,7 +104,6 @@ describe('FilePane internal drag-and-drop', () => {
         items: [{ sourcePath: windowsChildPath(TEST_ROOT, 'Alpha'), name: 'Alpha', sizeBytes: 10 }],
       })
     })
-    // The highlight and active drag are cleared afterwards.
     expect(target).not.toHaveClass('ring-light-accent dark:ring-dark-accent')
     expect(useDragStore.getState().drag).toBeNull()
   })
@@ -184,7 +175,6 @@ describe('FilePane internal drag-and-drop', () => {
 
     fireEvent.dragStart(self, { dataTransfer: dataTransfer() })
     fireEvent.dragOver(self, { dataTransfer: dataTransfer() })
-    // No highlight because the drop is invalid.
     expect(self).not.toHaveClass('ring-light-accent dark:ring-dark-accent')
 
     fireEvent.drop(self, { dataTransfer: dataTransfer() })
@@ -194,7 +184,7 @@ describe('FilePane internal drag-and-drop', () => {
 })
 
 describe('FilePane drag-out to other applications', () => {
-  it('hands the grabbed row to the OS as an absolute path', async () => {
+  it('hands the grabbed row to the OS as an absolute path instead of the webview dataTransfer', async () => {
     setPaneState('left', { path: TEST_ROOT, entries: [file('Alpha')] })
 
     render(<FilePane paneId="left" />)
@@ -205,10 +195,7 @@ describe('FilePane drag-out to other applications', () => {
     await waitFor(() => {
       expect(nativeDrag.paths).toEqual([[windowsChildPath(TEST_ROOT, 'Alpha')]])
     })
-    // The webview drag is cancelled in favour of the OS one, so nothing is
-    // written to `dataTransfer`.
     expect(transfer.setData).not.toHaveBeenCalled()
-    // In-app drop targets still resolve their payload from the store.
     expect(useDragStore.getState().drag).toMatchObject({
       kind: 'file-transfer',
       sourceDir: TEST_ROOT,
@@ -293,8 +280,6 @@ describe('FilePane in-app drops during an OS-owned drag', () => {
       expect(nativeDrag.paths).toEqual([[windowsChildPath(TEST_ROOT, 'Alpha')]])
     })
 
-    // The webview sees no DOM drag events for an OS drag; the position stream is
-    // what drives the drop target.
     await dragPointerOnto(target)
     expect(target).toHaveClass('ring-light-accent dark:ring-dark-accent')
 
@@ -324,7 +309,6 @@ describe('FilePane in-app drops during an OS-owned drag', () => {
     })
 
     await dragPointerOnto(pane.getByRole('row', { name: /Target/ }))
-    // Pointer leaves the webview — the file belongs to whatever app is under it.
     mockElementFromPoint(() => null)
     await emitDragPosition(POINTER_OUTSIDE_WINDOW)
 
@@ -346,9 +330,7 @@ describe('FilePane in-app drops during an OS-owned drag', () => {
       expect(nativeDrag.paths).toEqual([[windowsChildPath(TEST_ROOT, 'Alpha')]])
     })
 
-    // No modifier at drag start; Ctrl goes down mid-gesture, which the OS keyboard
-    // grab hides from the webview — it only reaches us through the position stream.
-    // Windows convention: Ctrl forces a copy of what would otherwise be a move.
+    // The OS keyboard grab during a drag hides mid-gesture modifiers from the webview.
     await dragPointerOnto(pane.getByRole('row', { name: /Target/ }), { ctrlKey: true })
     await nativeDrag.end()
 
@@ -369,11 +351,9 @@ describe('FilePane drag cursor badge', () => {
       expect(nativeDrag.paths).toEqual([[windowsChildPath(TEST_ROOT, 'Alpha')]])
     })
 
-    // Same volume, no modifier: a move.
     await dragPointerOnto(pane.getByRole('row', { name: /Target/ }))
     expect(useDragCursorStore.getState().cursor).toMatchObject({ kind: 'move' })
 
-    // Ctrl forces a copy, and the badge follows the same decision the drop will.
     await dragPointerOnto(pane.getByRole('row', { name: /Target/ }), { ctrlKey: true })
     expect(useDragCursorStore.getState().cursor).toMatchObject({ kind: 'copy' })
   })
@@ -388,7 +368,6 @@ describe('FilePane drag cursor badge', () => {
       expect(nativeDrag.paths).toEqual([[windowsChildPath(TEST_ROOT, 'Self')]])
     })
 
-    // Dropping a folder into itself is invalid, so there is no operation to name.
     await dragPointerOnto(self)
     expect(useDragCursorStore.getState().cursor).toBeNull()
   })

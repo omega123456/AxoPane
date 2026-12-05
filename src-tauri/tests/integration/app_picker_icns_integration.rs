@@ -1,7 +1,3 @@
-//! `app_picker::icns` parses hand-built byte fixtures only — no real `.icns`
-//! file from disk is ever read here, keeping the test deterministic and
-//! independent of any installed application.
-
 use axopane_lib::app_picker::icns::{icns_to_data_url, largest_embedded_png};
 
 fn icns_chunk(os_type: &[u8; 4], payload: &[u8]) -> Vec<u8> {

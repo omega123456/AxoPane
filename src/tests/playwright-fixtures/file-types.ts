@@ -10,8 +10,7 @@ const ENTRY_DATES = {
 const FILE_SIZE_BYTES = 4096
 const FOLDER_ITEM_COUNT = 7
 
-/** Wider than the Type column so a row's cell has to clip rather than bleed. */
-export const longTypeLabel = 'Unrecognised proprietary archive container'
+export const typeLabelWiderThanTypeColumn = 'Unrecognised proprietary archive container'
 
 function file(name: string, typeLabel: string): DirectoryEntry {
   return fileEntry(windowsChildPath(OMEGA_HOME, name), {
@@ -37,15 +36,6 @@ function symlinkedFolder(name: string): DirectoryEntry {
   }
 }
 
-/**
- * One entry per icon category (plus a special and an ordinary folder) so the
- * screenshot exercises every glyph + token color in a single pane.
- *
- * Rust is the sort authority for `list_dir` (directories first, then
- * natural-lexical by name), and the frontend no longer re-sorts a
- * non-size-sorted response — so this fixture lists entries in that same
- * pre-sorted order.
- */
 export const fileTypesListDir: ListDirResponse = {
   path: 'C:\\Users\\Omega',
   entries: [
@@ -59,7 +49,7 @@ export const fileTypesListDir: ListDirResponse = {
     file('disk.iso', 'Disc image'),
     file('index.html', 'HTML file'),
     file('installer.exe', 'Application'),
-    file('mystery.qwzzz', longTypeLabel),
+    file('mystery.qwzzz', typeLabelWiderThanTypeColumn),
     file('notes.txt', 'TXT file'),
     file('photo.png', 'PNG file'),
     file('regular.ttf', 'Font file'),

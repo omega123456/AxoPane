@@ -16,7 +16,6 @@ const EVERYTHING_RESULT_CAP_USIZE: usize = 5_000;
 
 type Respond = dyn Fn(&EverythingQuery) -> Result<EverythingQueryResult, SearchError> + Send + Sync;
 
-/// An Everything source answered by a closure, recording every query.
 struct Source {
     respond: Box<Respond>,
     seen: Mutex<Vec<EverythingQuery>>,

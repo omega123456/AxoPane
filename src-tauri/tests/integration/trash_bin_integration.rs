@@ -135,7 +135,6 @@ fn restore_from_trash_rejects_a_collision_at_the_original_path() {
     move_to_trash_into_for_tests(&[file.to_string_lossy().into_owned()], trash_dir.root())
         .expect("move into isolated trash");
 
-    // Something new now occupies the original path.
     fs::write(&file, b"someone else's file").expect("recreate at original path");
 
     let entries = list_trash_for_tests(trash_dir.root()).expect("list trash");
@@ -181,8 +180,6 @@ fn empty_trash_removes_every_item_and_the_manifest() {
     let entries = list_trash_for_tests(trash_dir.root()).expect("list trash after empty");
     assert!(entries.is_empty());
 
-    // The manifest sidecar file itself may remain (cleared of entries) —
-    // only the trashed items themselves must be gone.
     let remaining: Vec<_> = fs::read_dir(trash_dir.root())
         .expect("read trash dir")
         .filter_map(Result::ok)
@@ -254,11 +251,6 @@ fn ensure_fake_trash_dir_surfaces_create_dir_all_errors_when_the_path_is_a_file(
     assert!(!error.is_empty());
 }
 
-/// `manifest::remove`'s `load_json_or_default` call fails when the sidecar
-/// file exists but holds invalid JSON. `delete_from_trash_in` propagates that
-/// failure (unlike `record`, which is best-effort), so it's the most direct
-/// way to exercise that closure without reaching into the private `manifest`
-/// module (which isn't exported outside `trash/mod.rs`).
 #[test]
 fn delete_from_trash_surfaces_manifest_load_errors_from_a_corrupt_sidecar_file() {
     let trash_dir = TempTree::new();
@@ -273,14 +265,9 @@ fn delete_from_trash_surfaces_manifest_load_errors_from_a_corrupt_sidecar_file()
     let error = delete_from_trash_for_tests(&["purge.txt".to_string()], trash_dir.root())
         .expect_err("corrupt manifest should surface as an error");
     assert!(!error.is_empty());
-    // The physical delete still happens before the manifest bookkeeping runs.
     assert!(!trash_dir.root().join("purge.txt").exists());
 }
 
-/// `write_json_atomic` writes to a `.tmp` sibling before renaming it over the
-/// real manifest path. Pre-creating that `.tmp` path as a directory makes the
-/// write fail deterministically (no permissions trickery needed), exercising
-/// `manifest::remove`'s second (write) error closure.
 #[test]
 fn delete_from_trash_surfaces_manifest_write_errors_when_the_tmp_path_is_a_directory() {
     let trash_dir = TempTree::new();
@@ -295,9 +282,6 @@ fn delete_from_trash_surfaces_manifest_write_errors_when_the_tmp_path_is_a_direc
     assert!(!trash_dir.root().join("purge.txt").exists());
 }
 
-/// Same `.tmp`-path-is-a-directory trick, this time reached through
-/// `empty_trash_in` with nothing left to remove, so it exercises
-/// `manifest::clear`'s write closure specifically.
 #[test]
 fn empty_trash_surfaces_manifest_write_errors_when_the_tmp_path_is_a_directory() {
     let trash_dir = TempTree::new();
@@ -310,9 +294,6 @@ fn empty_trash_surfaces_manifest_write_errors_when_the_tmp_path_is_a_directory()
     assert!(!error.is_empty());
 }
 
-/// `move_to_trash_impl_in` treats a manifest write failure as best-effort: the
-/// item still lands in the trash even though `manifest::record`'s
-/// `load_json_or_default` call fails on a corrupt sidecar file.
 #[test]
 fn move_to_trash_still_relocates_the_item_when_the_manifest_record_fails() {
     let TrashFixture {
@@ -380,8 +361,6 @@ fn empty_trash_surfaces_read_dir_permission_errors() {
     assert!(result.is_err(), "unreadable trash dir should error");
 }
 
-/// `restore_from_trash_in`'s `create_dir_all(parent)` call fails when the
-/// original path's parent directory has since been replaced by a plain file.
 #[test]
 fn restore_from_trash_surfaces_create_dir_all_errors_when_the_parent_is_a_file() {
     let TrashFixture {
@@ -397,8 +376,6 @@ fn restore_from_trash_surfaces_create_dir_all_errors_when_the_parent_is_a_file()
     move_to_trash_into_for_tests(&[file.to_string_lossy().into_owned()], trash_dir.root())
         .expect("move into isolated trash");
 
-    // Replace the (now empty) original parent directory with a plain file so
-    // `create_dir_all` can no longer recreate it on restore.
     fs::remove_dir(&original_parent).expect("remove now-empty original parent");
     fs::write(&original_parent, b"not a directory anymore").expect("blocker file");
 

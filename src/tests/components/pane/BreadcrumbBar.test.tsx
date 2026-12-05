@@ -134,6 +134,7 @@ describe('BreadcrumbBar navigation', () => {
     const originalGetComputedStyle = window.getComputedStyle
 
     const charWidthPx = 10
+    const widthFittingEllipsisBrAndCharlie = '164px'
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
       font: '',
       measureText: (label: string) => ({ width: label.length * charWidthPx }) as TextMetrics,
@@ -145,9 +146,10 @@ describe('BreadcrumbBar navigation', () => {
           configurable: true,
           value: '12px ui-monospace',
         })
-        // Measured at 10px a character plus each crumb's chrome, this keeps
-        // "…", "Br" and "Charlie" but not "Bra".
-        Object.defineProperty(style, 'width', { configurable: true, value: '164px' })
+        Object.defineProperty(style, 'width', {
+          configurable: true,
+          value: widthFittingEllipsisBrAndCharlie,
+        })
       }
       return style
     })
