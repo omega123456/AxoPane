@@ -6,30 +6,23 @@ import {
   type GraphicalThumbnailRange,
 } from '@/lib/thumbnail-candidates'
 import type { DirectoryEntry } from '@/lib/types/ipc'
+import { fileEntry } from '@/tests/utils/entry-fixtures'
 
 const MODIFIED_AT = '2026-01-02T03:04:05Z'
 const MODIFIED_UNIX_SECONDS = 1767323045
 
-function file(name: string, overrides: Partial<DirectoryEntry> = {}): DirectoryEntry {
-  return {
-    id: name,
-    name,
-    path: `/photos/${name}`,
-    isDir: false,
-    sizeBytes: 100,
-    itemCount: null,
-    typeLabel: 'Image',
-    modifiedAt: MODIFIED_AT,
-    createdAt: null,
-    attributes: [],
-    isHidden: false,
-    isSystem: false,
-    ...overrides,
-  }
-}
-
 function range(direction: GraphicalThumbnailRange['direction']): GraphicalThumbnailRange {
   return { visibleStart: 2, visibleEnd: 4, prefetchStart: 0, prefetchEnd: 6, direction }
+}
+
+function file(name: string, overrides: Partial<DirectoryEntry> = {}): DirectoryEntry {
+  return fileEntry(`/photos/${name}`, {
+    id: name,
+    sizeBytes: 100,
+    typeLabel: 'Image',
+    modifiedAt: MODIFIED_AT,
+    ...overrides,
+  })
 }
 
 describe('thumbnailPriority', () => {

@@ -1,4 +1,5 @@
 import type { ListDirResponse, ListTreeChildrenResponse, SessionState } from '@/lib/types/ipc'
+import { directoryEntry, fileEntry } from '@/tests/utils/entry-fixtures'
 
 export const stickyTreeSession: SessionState = {
   activePane: 'left',
@@ -9,34 +10,19 @@ export const stickyTreeSession: SessionState = {
 export const stickyTreeListDir: ListDirResponse = {
   path: 'C:\\Users\\Omega\\Projects\\Client A\\Designs',
   entries: [
-    {
+    directoryEntry('C:\\Users\\Omega\\Projects\\Client A\\Designs\\Wireframes', {
       id: 'wireframes',
-      name: 'Wireframes',
-      path: 'C:\\Users\\Omega\\Projects\\Client A\\Designs\\Wireframes',
-      isDir: true,
-      sizeBytes: null,
       itemCount: 14,
-      typeLabel: 'Folder',
       modifiedAt: '2026-06-22T10:15:00Z',
       createdAt: '2026-06-10T10:15:00Z',
-      attributes: [],
-      isHidden: false,
-      isSystem: false,
-    },
-    {
+    }),
+    fileEntry('C:\\Users\\Omega\\Projects\\Client A\\Designs\\Handoff.pdf', {
       id: 'handoff',
-      name: 'Handoff.pdf',
-      path: 'C:\\Users\\Omega\\Projects\\Client A\\Designs\\Handoff.pdf',
-      isDir: false,
       sizeBytes: 409_600,
-      itemCount: null,
       typeLabel: 'PDF file',
       modifiedAt: '2026-06-24T10:15:00Z',
       createdAt: '2026-06-12T10:15:00Z',
-      attributes: [],
-      isHidden: false,
-      isSystem: false,
-    },
+    }),
   ],
 }
 
@@ -177,20 +163,14 @@ export const deepTreeSession: SessionState = {
 export const deepTreeListDir: ListDirResponse = {
   path: deepTreePath,
   entries: [
-    {
+    fileEntry(`${deepTreePath}\\bindings.rs`, {
       id: 'bindings',
       name: 'bindings.rs',
-      path: `${deepTreePath}\\bindings.rs`,
-      isDir: false,
       sizeBytes: 18_432,
-      itemCount: null,
       typeLabel: 'Rust source',
       modifiedAt: '2026-06-24T10:15:00Z',
       createdAt: '2026-06-12T10:15:00Z',
-      attributes: [],
-      isHidden: false,
-      isSystem: false,
-    },
+    }),
   ],
 }
 

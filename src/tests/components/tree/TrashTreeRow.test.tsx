@@ -1,49 +1,32 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, afterEach, vi } from 'vitest'
-import { ipc } from '@/tests/ipc-mock'
+import { beforeEach, afterEach, onTestFinished, vi } from 'vitest'
 import { FolderTree } from '@/components/tree/FolderTree'
 import { TRASH_PATH } from '@/lib/trash'
 import { useContextMenuStore } from '@/stores/context-menu-store'
 import { usePanesStore } from '@/stores/panes-store'
-import { useTabsStore } from '@/stores/tabs-store'
+import { EVERYTHING_INDEX_UNAVAILABLE } from '@/tests/utils/index-status-fixtures'
+import { createPlatformStub } from '@/tests/utils/dom-stubs'
+import { resetAppStores, stubStoreAction } from '@/tests/utils/stores'
+import { volumeInfo } from '@/tests/utils/volume-fixtures'
+import { openContextMenuRowLabels } from '@/tests/utils/context-menu'
 
-const originalPlatform = navigator.platform
-
-function setPlatform(value: string) {
-  Object.defineProperty(navigator, 'platform', { value, configurable: true })
-}
+const platform = createPlatformStub()
 
 beforeEach(() => {
-  ipc.install()
-  usePanesStore.getState().reset()
-  useTabsStore.getState().reset()
+  resetAppStores()
   useContextMenuStore.setState({ menu: null })
-  setPlatform('Win32')
+  platform.set('Win32')
   usePanesStore.getState().initialize({
     session: { activePane: 'left', leftPath: '.', rightPath: '.' },
     showHiddenFiles: false,
-    folderSizeIndexStatus: {
-      backend: 'everything',
-      isAvailable: false,
-      state: 'unavailable',
-      fileNamesAvailable: false,
-    },
-    volumes: [
-      {
-        mountRoot: 'C:\\',
-        label: 'Windows',
-        totalBytes: 1,
-        freeBytes: 1,
-        isNetwork: false,
-        isRemovable: false,
-      },
-    ],
+    folderSizeIndexStatus: EVERYTHING_INDEX_UNAVAILABLE,
+    volumes: [volumeInfo()],
   })
 })
 
 afterEach(() => {
-  setPlatform(originalPlatform)
+  platform.restore()
 })
 
 describe('TrashTreeRow', () => {
@@ -53,7 +36,7 @@ describe('TrashTreeRow', () => {
   })
 
   it('renders "Trash" on macOS', () => {
-    setPlatform('MacIntel')
+    platform.set('MacIntel')
     render(<FolderTree />)
     expect(screen.getByText('Trash')).toBeInTheDocument()
   })
@@ -70,7 +53,7 @@ describe('TrashTreeRow', () => {
   it('opens the trash in a new tab on the active pane via middle-click', async () => {
     const user = userEvent.setup()
     const openTab = vi.fn(() => Promise.resolve())
-    usePanesStore.setState({ openTabFromPath: openTab })
+    onTestFinished(stubStoreAction(usePanesStore, 'openTabFromPath', openTab))
     render(<FolderTree />)
 
     await user.pointer({ keys: '[MouseMiddle]', target: screen.getByText('Recycle Bin') })
@@ -84,9 +67,7 @@ describe('TrashTreeRow', () => {
 
     await user.pointer({ keys: '[MouseRight]', target: screen.getByText('Recycle Bin') })
 
-    const menu = useContextMenuStore.getState().menu
-    expect(menu).not.toBeNull()
-    const rows = menu?.sections.flatMap((section) => section.rows) ?? []
-    expect(rows.some((row) => row.label === 'Empty Trash')).toBe(true)
+    expect(useContextMenuStore.getState().menu).not.toBeNull()
+    expect(openContextMenuRowLabels()).toContain('Empty Trash')
   })
 })

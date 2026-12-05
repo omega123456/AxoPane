@@ -1,5 +1,19 @@
 import { expect, test } from '@playwright/test'
-import { gotoScenario } from './helpers'
+import { gotoScenario, requireBox, type Point } from './helpers'
+
+type Box = Awaited<ReturnType<typeof requireBox>>
+type Corner = 'top-left' | 'bottom-left' | 'right-edge'
+
+const TAB_EDGE_INSET_PX = 2
+
+const CORNER_POINTS: Record<Corner, (box: Box) => Point> = {
+  'top-left': (box) => ({ x: box.x + TAB_EDGE_INSET_PX, y: box.y + TAB_EDGE_INSET_PX }),
+  'bottom-left': (box) => ({
+    x: box.x + TAB_EDGE_INSET_PX,
+    y: box.y + box.height - TAB_EDGE_INSET_PX,
+  }),
+  'right-edge': (box) => ({ x: box.x + box.width - TAB_EDGE_INSET_PX, y: box.y + box.height / 2 }),
+}
 import { screenshotScenarios } from '../src/tests/playwright-fixtures'
 
 test('switches tabs from anywhere on the tab, not just its label', async ({ page }) => {
@@ -14,14 +28,8 @@ test('switches tabs from anywhere on the tab, not just its label', async ({ page
     [2, 'bottom-left'],
     [3, 'right-edge'],
   ] as const) {
-    const box = await tabs.nth(index).locator('..').boundingBox()
-    if (!box) throw new Error('missing tab geometry')
-    const point =
-      corner === 'top-left'
-        ? { x: box.x + 2, y: box.y + 2 }
-        : corner === 'bottom-left'
-          ? { x: box.x + 2, y: box.y + box.height - 2 }
-          : { x: box.x + box.width - 2, y: box.y + box.height / 2 }
+    const box = await requireBox(tabs.nth(index).locator('..'))
+    const point = CORNER_POINTS[corner](box)
     await page.mouse.click(point.x, point.y)
     await expect(tabs.nth(index)).toHaveAttribute('aria-selected', 'true')
   }

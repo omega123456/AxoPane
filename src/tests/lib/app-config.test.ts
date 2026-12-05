@@ -1,18 +1,16 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { ipc } from '@/tests/ipc-mock'
 import { buildAppConfig, defaultAppConfig, hydrateAppConfig, isLogLevel } from '@/lib/app-config'
 import { useConfigStore } from '@/stores/config-store'
 import { useLayoutStore } from '@/stores/layout-store'
 import type { AppConfig } from '@/lib/types/ipc'
+import { resetAppStores } from '@/tests/utils/stores'
 
 function baseConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   return { ...defaultAppConfig(), ...overrides }
 }
 
 beforeEach(() => {
-  ipc.install()
-  useConfigStore.getState().reset()
-  useLayoutStore.getState().reset()
+  resetAppStores()
 })
 
 describe('app-config favourites', () => {

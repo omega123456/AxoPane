@@ -1,20 +1,26 @@
 import { expect, test } from '@playwright/test'
 import {
   gotoScenario,
+  NARROW_DUAL_PANE_VIEWPORT,
+  openPropertiesDialog,
   openRowContextMenu,
   pressAndDragInWholePixelSteps,
+  requireBox,
   rightClickPane,
+  rightPaneRegion,
 } from './helpers'
 import { playwrightFixtures, screenshotScenarios } from '../src/tests/playwright-fixtures'
 
 const SUBMENU_VIEWPORT_MARGIN_PX = 8
 const LOADING_INDICATOR_DELAY_MS = 1_001
+const ROW_CLICK_INSET_PX = 4
+const ROW_CLICK_DROP_PX = 12
 
 test('filter follows the active pane', async ({ page }) => {
   await gotoScenario(page, screenshotScenarios.browsing.light)
   const toolbar = page.getByRole('toolbar', { name: 'Command bar' })
   await toolbar.getByRole('textbox', { name: 'Left pane filter' }).fill('doc')
-  await page.getByRole('region', { name: 'Right pane' }).click()
+  await rightPaneRegion(page).click()
   const rightFilter = toolbar.getByRole('textbox', { name: 'Right pane filter' })
   await expect(rightFilter).toHaveValue('')
   await expect(rightFilter).toHaveAttribute('placeholder', /^Filter /)
@@ -97,9 +103,9 @@ test('items sort pending', async ({ page }) => {
 })
 
 test('address bar switches to edit mode', async ({ page }) => {
-  await page.setViewportSize({ width: 720, height: 520 })
+  await page.setViewportSize(NARROW_DUAL_PANE_VIEWPORT)
   await gotoScenario(page, screenshotScenarios.breadcrumbs.light)
-  const rightPane = page.getByRole('region', { name: 'Right pane' })
+  const rightPane = rightPaneRegion(page)
   await rightPane.getByRole('button', { name: 'Foxtrot' }).click({ button: 'right' })
   const pathEditor = rightPane.getByRole('textbox', { name: 'Right pane path' })
   await expect(pathEditor).toBeFocused()
@@ -155,33 +161,29 @@ test('row context submenu falls back to the left near the viewport edge', async 
   await gotoScenario(page, screenshotScenarios.rowContextMenu.light)
   const row = page.getByRole('row', { name: /Documents/ }).first()
   const scroller = page.getByTestId('file-pane-scroll-left')
-  const [rowBox, scrollerBox] = await Promise.all([row.boundingBox(), scroller.boundingBox()])
-  expect(rowBox).not.toBeNull()
-  expect(scrollerBox).not.toBeNull()
+  const [rowBox, scrollerBox] = await Promise.all([requireBox(row), requireBox(scroller)])
 
   // With pane-level horizontal overflow enabled, the row can be wider than
   // the visible pane. Click near the visible trailing edge of the pane's
   // scroll viewport rather than the row's full scroll width so the pointer
   // still lands on the rendered row while keeping the menu close enough to
   // the viewport edge to exercise the submenu left-fallback placement.
-  const visibleRightEdge = Math.min(
-    (rowBox?.x ?? 0) + (rowBox?.width ?? 0),
-    (scrollerBox?.x ?? 0) + (scrollerBox?.width ?? 0),
-  )
-  await page.mouse.click(visibleRightEdge - 4, (rowBox?.y ?? 0) + 12, { button: 'right' })
+  const visibleRightEdge = Math.min(rowBox.x + rowBox.width, scrollerBox.x + scrollerBox.width)
+  await page.mouse.click(visibleRightEdge - ROW_CLICK_INSET_PX, rowBox.y + ROW_CLICK_DROP_PX, {
+    button: 'right',
+  })
 
   const menu = page.getByRole('menu', { name: 'Documents' })
   await expect(menu).toBeVisible()
   await menu.getByRole('menuitem', { name: '7-Zip' }).hover({ force: true })
   const submenu = page.getByRole('menu', { name: '7-Zip' })
   await expect(submenu).toBeVisible()
-  const [menuBox, submenuBox] = await Promise.all([menu.boundingBox(), submenu.boundingBox()])
-  expect(menuBox).not.toBeNull()
-  expect(submenuBox).not.toBeNull()
-  const viewportRightLimit = page.viewportSize()!.width - SUBMENU_VIEWPORT_MARGIN_PX
-  expect(submenuBox!.x + submenuBox!.width).toBeLessThanOrEqual(viewportRightLimit)
-  expect(submenuBox!.x).toBeGreaterThanOrEqual(SUBMENU_VIEWPORT_MARGIN_PX)
-  expect(submenuBox!.x + submenuBox!.width).toBeLessThanOrEqual(menuBox!.x + menuBox!.width)
+  const [menuBox, submenuBox] = await Promise.all([requireBox(menu), requireBox(submenu)])
+  const viewportWidth = page.viewportSize()?.width ?? Number.POSITIVE_INFINITY
+  const viewportRightLimit = viewportWidth - SUBMENU_VIEWPORT_MARGIN_PX
+  expect(submenuBox.x + submenuBox.width).toBeLessThanOrEqual(viewportRightLimit)
+  expect(submenuBox.x).toBeGreaterThanOrEqual(SUBMENU_VIEWPORT_MARGIN_PX)
+  expect(submenuBox.x + submenuBox.width).toBeLessThanOrEqual(menuBox.x + menuBox.width)
 })
 
 test('compress opens a confirmation dialog', async ({ page }) => {
@@ -208,8 +210,7 @@ test('calculate all folder sizes asks for confirmation', async ({ page }) => {
 
 test('set default application lists the candidate apps', async ({ page }) => {
   await gotoScenario(page, screenshotScenarios.defaultAppDialog.light)
-  const menu = await openRowContextMenu(page, 'report.pdf')
-  await menu.getByRole('menuitem', { name: 'Properties' }).click()
+  await openPropertiesDialog(page, 'report.pdf')
   await page.getByRole('button', { name: 'Set Default Application…' }).click()
   await expect(page.getByRole('dialog', { name: 'Set Default Application' })).toBeVisible()
   await expect(page.getByRole('option', { name: 'Fixture Preview' })).toBeVisible()

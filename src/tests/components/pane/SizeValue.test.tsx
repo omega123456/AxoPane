@@ -3,9 +3,10 @@ import { beforeEach } from 'vitest'
 import { SizeValue } from '@/components/pane/SizeValue'
 import { usePanesStore } from '@/stores/panes-store'
 import { directoryEntry, fileEntry } from '@/tests/utils/entry-fixtures'
+import { resetAppStores } from '@/tests/utils/stores'
 
 beforeEach(() => {
-  usePanesStore.getState().reset()
+  resetAppStores()
 })
 
 describe('SizeValue', () => {

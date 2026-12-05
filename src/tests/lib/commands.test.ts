@@ -1,7 +1,7 @@
-import { beforeEach, vi } from 'vitest'
+import { beforeEach, vi, onTestFinished } from 'vitest'
 import { act, waitFor } from '@testing-library/react'
 import { runCompressCommand, runExtractCommand } from '@/lib/archive-commands'
-import { ipc } from '@/tests/ipc-mock'
+import { ipc, captureFrontendLog } from '@/tests/ipc-mock'
 import { canExecuteCommand, executeCommand, selectedEntriesForPane } from '@/lib/commands'
 import { showPropertiesDialog, toPropertiesDialogItem } from '@/lib/properties-commands'
 import { TRASH_PATH } from '@/lib/trash'
@@ -14,59 +14,46 @@ import { usePropertiesDialogStore } from '@/stores/properties-dialog-store'
 import { useSearchPaletteStore } from '@/stores/search-palette-store'
 import { useSelectionStore } from '@/stores/selection-store'
 import { useSettingsStore } from '@/stores/settings-store'
-import type { DirectoryEntry } from '@/lib/types/ipc'
+import { fileEntry, testRootFile, testRootFolder } from '@/tests/utils/entry-fixtures'
+import { volumeInfo } from '@/tests/utils/volume-fixtures'
+import { TEST_ROOT, windowsChildPath } from '@/tests/utils/fixture-constants'
+import { stubStoreAction, resetAppStores, setPaneState, selectEntries } from '@/tests/utils/stores'
 
-function entry(name: string, isDir = true): DirectoryEntry {
-  return {
-    id: name,
-    name,
-    path: `C:\\root\\${name}`,
-    isDir,
-    sizeBytes: isDir ? null : 10,
-    itemCount: isDir ? 1 : null,
-    typeLabel: isDir ? 'Folder' : 'File',
-    modifiedAt: null,
-    createdAt: null,
-    attributes: [],
-    isHidden: false,
-    isSystem: false,
-  }
+const ENTRY_SIZE_BYTES = 10
+const ENTRY_ITEM_COUNT = 1
+
+function folder(name: string) {
+  return testRootFolder(name, { itemCount: ENTRY_ITEM_COUNT })
 }
 
-function trashEntry(name: string, hasOriginalPath = true): DirectoryEntry {
-  return {
-    ...entry(name, false),
+function file(name: string) {
+  return testRootFile(name, { sizeBytes: ENTRY_SIZE_BYTES })
+}
+
+function trashEntry(name: string) {
+  return testRootFile(name, {
+    sizeBytes: ENTRY_SIZE_BYTES,
     trashId: name,
-    originalPath: hasOriginalPath ? `C:\\root\\${name}` : undefined,
-  }
+    originalPath: windowsChildPath(TEST_ROOT, name),
+  })
+}
+
+function orphanTrashEntry(name: string) {
+  return testRootFile(name, { sizeBytes: ENTRY_SIZE_BYTES, trashId: name })
 }
 
 beforeEach(() => {
-  ipc.install()
+  resetAppStores()
   act(() => {
     useErrorToastStore.getState().dismiss()
   })
-  usePanesStore.getState().reset()
-  useSelectionStore.getState().reset()
   useActionDialogStore.getState().close()
   useClipboardStore.getState().clearClipboard()
   useInlineRenameStore.getState().reset()
   usePropertiesDialogStore.getState().close()
   useSettingsStore.getState().close()
-  usePanesStore.setState((state) => ({
-    panes: {
-      ...state.panes,
-      left: {
-        ...state.panes.left,
-        path: 'C:\\root',
-        entries: [entry('Alpha'), entry('Beta', false)],
-      },
-      right: {
-        ...state.panes.right,
-        path: 'D:\\dest',
-      },
-    },
-  }))
+  setPaneState('left', { path: 'C:\\root', entries: [folder('Alpha'), file('Beta')] })
+  setPaneState('right', { path: 'D:\\dest' })
 })
 
 describe('executeCommand file actions', () => {
@@ -98,7 +85,8 @@ describe('executeCommand file actions', () => {
   it('navigates folders and parent rows through the pane store', () => {
     const navigatePane = vi.fn()
     const goUp = vi.fn()
-    usePanesStore.setState({ navigatePane, goUp })
+    onTestFinished(stubStoreAction(usePanesStore, 'navigatePane', navigatePane))
+    onTestFinished(stubStoreAction(usePanesStore, 'goUp', goUp))
 
     executeCommand('open', 'left', 'Alpha')
     executeCommand('open', 'left', '..')
@@ -111,7 +99,9 @@ describe('executeCommand file actions', () => {
     const goUp = vi.fn()
     const refreshSizes = vi.fn()
     const clearFilter = vi.fn()
-    usePanesStore.setState({ goUp, refreshSizes, clearFilter })
+    onTestFinished(stubStoreAction(usePanesStore, 'goUp', goUp))
+    onTestFinished(stubStoreAction(usePanesStore, 'refreshSizes', refreshSizes))
+    onTestFinished(stubStoreAction(usePanesStore, 'clearFilter', clearFilter))
 
     // showSettings reopens the section the user last viewed this session.
     useSettingsStore.setState({ section: 'columns' })
@@ -136,7 +126,7 @@ describe('executeCommand file actions', () => {
 
   it('requests manual size only for the focused directory target', () => {
     const requestManualSize = vi.fn()
-    usePanesStore.setState({ requestManualSize })
+    onTestFinished(stubStoreAction(usePanesStore, 'requestManualSize', requestManualSize))
 
     executeCommand('calculateSize', 'left', 'Alpha')
     executeCommand('calculateSize', 'left')
@@ -147,7 +137,7 @@ describe('executeCommand file actions', () => {
 
   it('opens directories in a new tab in the current or opposite pane', () => {
     const openTabFromPath = vi.fn()
-    usePanesStore.setState({ openTabFromPath })
+    onTestFinished(stubStoreAction(usePanesStore, 'openTabFromPath', openTabFromPath))
 
     executeCommand('openInNewTab', 'left', 'Alpha')
     executeCommand('openInNewTab', 'left', 'Beta')
@@ -170,19 +160,13 @@ describe('executeCommand file actions', () => {
   })
 
   it('renames the sole selected entry when invoked without an explicit target', () => {
-    useSelectionStore
-      .getState()
-      .setSelection('left', { selectedIds: ['Beta'], anchorId: 'Beta', focusedId: 'Beta' })
+    selectEntries('left', ['Beta'])
     executeCommand('rename', 'left')
     expect(useInlineRenameStore.getState().rename).toMatchObject({ entryId: 'Beta' })
   })
 
   it('does not start inline rename when multiple entries are selected', () => {
-    useSelectionStore.getState().setSelection('left', {
-      selectedIds: ['Alpha', 'Beta'],
-      anchorId: 'Alpha',
-      focusedId: 'Beta',
-    })
+    selectEntries('left', ['Alpha', 'Beta'])
     executeCommand('rename', 'left')
     expect(useInlineRenameStore.getState().rename).toBeNull()
   })
@@ -190,11 +174,7 @@ describe('executeCommand file actions', () => {
   it('moves selected entries to trash without opening a dialog', async () => {
     const moveToTrash = vi.fn(() => undefined)
     ipc.override('move_to_trash', moveToTrash)
-    useSelectionStore.getState().setSelection('left', {
-      selectedIds: ['Alpha', 'Beta'],
-      anchorId: 'Alpha',
-      focusedId: 'Beta',
-    })
+    selectEntries('left', ['Alpha', 'Beta'])
 
     executeCommand('delete', 'left')
 
@@ -208,30 +188,26 @@ describe('executeCommand file actions', () => {
   it('confirms permanent deletion instead of using trash for a network volume', () => {
     const moveToTrash = vi.fn(() => undefined)
     ipc.override('move_to_trash', moveToTrash)
+    const teamShare = 'Z:\\Team'
     usePanesStore.setState({
       volumes: [
-        {
+        volumeInfo({
           mountRoot: 'Z:\\',
           label: 'Team share',
           totalBytes: 0,
           freeBytes: 0,
           isNetwork: true,
-          isRemovable: false,
-        },
+        }),
       ],
-      panes: {
-        ...usePanesStore.getState().panes,
-        left: {
-          ...usePanesStore.getState().panes.left,
-          path: 'Z:\\Team',
-          entries: [
-            {
-              ...entry('Quarterly report.pdf', false),
-              path: 'Z:\\Team\\Quarterly report.pdf',
-            },
-          ],
-        },
-      },
+    })
+    setPaneState('left', {
+      path: teamShare,
+      entries: [
+        fileEntry(windowsChildPath(teamShare, 'Quarterly report.pdf'), {
+          id: 'Quarterly report.pdf',
+          sizeBytes: ENTRY_SIZE_BYTES,
+        }),
+      ],
     })
 
     executeCommand('delete', 'left', 'Quarterly report.pdf')
@@ -257,11 +233,7 @@ describe('executeCommand file actions', () => {
   })
 
   it('opens a permanent delete confirmation for the selected entries', () => {
-    useSelectionStore.getState().setSelection('left', {
-      selectedIds: ['Alpha', 'Beta'],
-      anchorId: 'Alpha',
-      focusedId: 'Beta',
-    })
+    selectEntries('left', ['Alpha', 'Beta'])
     executeCommand('deletePermanent', 'left')
     const dialog = useActionDialogStore.getState().dialog
     expect(dialog?.kind).toBe('delete')
@@ -276,9 +248,7 @@ describe('executeCommand file actions', () => {
   it('copies and cuts selected entries into the clipboard', () => {
     const writeFileClipboard = vi.fn(() => undefined)
     ipc.override('write_file_clipboard', writeFileClipboard)
-    useSelectionStore
-      .getState()
-      .setSelection('left', { selectedIds: ['Beta'], anchorId: 'Beta', focusedId: 'Beta' })
+    selectEntries('left', ['Beta'])
 
     executeCommand('copy', 'left')
     expect(useClipboardStore.getState().snapshot).toMatchObject({
@@ -310,7 +280,7 @@ describe('executeCommand file actions', () => {
     ipc.override('clear_file_clipboard', clearFileClipboard)
     useClipboardStore
       .getState()
-      .setClipboard({ mode: 'move', sourcePaneId: 'right', entries: [entry('Beta', false)] })
+      .setClipboard({ mode: 'move', sourcePaneId: 'right', entries: [file('Beta')] })
 
     executeCommand('paste', 'left')
     await waitFor(() => expect(startOp).toHaveBeenCalledOnce())
@@ -334,17 +304,8 @@ describe('executeCommand file actions', () => {
   })
 
   it('opens a transfer confirmation for copy-to-other-pane with source and destination folders', () => {
-    usePanesStore.setState((state) => ({
-      panes: {
-        ...state.panes,
-        right: { ...state.panes.right, path: 'D:\\dest' },
-      },
-    }))
-    useSelectionStore.getState().setSelection('left', {
-      selectedIds: ['Alpha', 'Beta'],
-      anchorId: 'Alpha',
-      focusedId: 'Beta',
-    })
+    setPaneState('right', { path: 'D:\\dest' })
+    selectEntries('left', ['Alpha', 'Beta'])
 
     executeCommand('copyToOtherPane', 'left')
 
@@ -361,12 +322,7 @@ describe('executeCommand file actions', () => {
   })
 
   it('uses the focused item as the transfer target when there is no explicit target or selection', () => {
-    usePanesStore.setState((state) => ({
-      panes: {
-        ...state.panes,
-        left: { ...state.panes.left, focusedEntryId: 'Alpha' },
-      },
-    }))
+    setPaneState('left', { focusedEntryId: 'Alpha' })
 
     executeCommand('moveToOtherPane', 'left')
 
@@ -381,9 +337,7 @@ describe('executeCommand file actions', () => {
     expect(canExecuteCommand('rename', 'left', 'Alpha')).toBe(true)
     expect(canExecuteCommand('delete', 'left')).toBe(false)
     expect(canExecuteCommand('deletePermanent', 'left')).toBe(false)
-    useSelectionStore
-      .getState()
-      .setSelection('left', { selectedIds: ['Alpha'], anchorId: 'Alpha', focusedId: 'Alpha' })
+    selectEntries('left', ['Alpha'])
     expect(canExecuteCommand('delete', 'left')).toBe(true)
     expect(canExecuteCommand('deletePermanent', 'left')).toBe(true)
   })
@@ -392,7 +346,7 @@ describe('executeCommand file actions', () => {
     expect(canExecuteCommand('paste', 'left')).toBe(false)
     useClipboardStore
       .getState()
-      .setClipboard({ mode: 'copy', sourcePaneId: 'left', entries: [entry('Beta', false)] })
+      .setClipboard({ mode: 'copy', sourcePaneId: 'left', entries: [file('Beta')] })
     expect(canExecuteCommand('paste', 'left')).toBe(true)
 
     expect(canExecuteCommand('selectAll', 'left')).toBe(true)
@@ -401,20 +355,13 @@ describe('executeCommand file actions', () => {
     expect(canExecuteCommand('calculateSize', 'left', 'Alpha')).toBe(true)
     expect(canExecuteCommand('copyToOtherPane', 'left')).toBe(false)
 
-    usePanesStore.setState((state) => ({
-      panes: {
-        ...state.panes,
-        left: { ...state.panes.left, focusedEntryId: 'Beta' },
-      },
-    }))
+    setPaneState('left', { focusedEntryId: 'Beta' })
     expect(canExecuteCommand('moveToOtherPane', 'left')).toBe(true)
     expect(canExecuteCommand('showSettings', 'left')).toBe(true)
   })
 
   it('returns the concrete selected entries for the pane', () => {
-    useSelectionStore
-      .getState()
-      .setSelection('left', { selectedIds: ['Beta'], anchorId: 'Beta', focusedId: 'Beta' })
+    selectEntries('left', ['Beta'])
 
     expect(selectedEntriesForPane('left')).toEqual([
       expect.objectContaining({
@@ -447,7 +394,7 @@ describe('archive and properties helpers', () => {
   it('opens the fallback properties dialog when native properties are unsupported', async () => {
     ipc.override('show_properties', () => ({ handled: false, message: 'unsupported' }))
 
-    await showPropertiesDialog([toPropertiesDialogItem(entry('Beta', false))])
+    await showPropertiesDialog([toPropertiesDialogItem(file('Beta'))])
 
     expect(usePropertiesDialogStore.getState().dialog).toMatchObject({
       items: [expect.objectContaining({ path: 'C:\\root\\Beta' })],
@@ -459,8 +406,8 @@ describe('archive and properties helpers', () => {
     ipc.override('show_properties', nativeProperties)
 
     await showPropertiesDialog([
-      toPropertiesDialogItem(entry('Alpha')),
-      toPropertiesDialogItem(entry('Beta', false)),
+      toPropertiesDialogItem(folder('Alpha')),
+      toPropertiesDialogItem(file('Beta')),
     ])
 
     expect(nativeProperties).toHaveBeenCalledWith({
@@ -475,22 +422,14 @@ describe('trash pane commands', () => {
     act(() => {
       useErrorToastStore.getState().dismiss()
     })
-    usePanesStore.setState((state) => ({
-      panes: {
-        ...state.panes,
-        left: {
-          ...state.panes.left,
-          path: TRASH_PATH,
-          entries: [trashEntry('report.txt'), trashEntry('orphan.txt', false)],
-        },
-      },
-    }))
+    setPaneState('left', {
+      path: TRASH_PATH,
+      entries: [trashEntry('report.txt'), orphanTrashEntry('orphan.txt')],
+    })
   })
 
   it('is a no-op outside the trash pane and gates restore/emptyTrash there', () => {
-    usePanesStore.setState((state) => ({
-      panes: { ...state.panes, left: { ...state.panes.left, path: 'C:\\root' } },
-    }))
+    setPaneState('left', { path: 'C:\\root' })
     expect(canExecuteCommand('restore', 'left', 'report.txt')).toBe(false)
     expect(canExecuteCommand('emptyTrash', 'left')).toBe(false)
   })
@@ -520,12 +459,9 @@ describe('trash pane commands', () => {
   })
 
   it('shows an error toast when restore fails', async () => {
-    ipc.override(
+    ipc.reject(
       'restore_from_trash',
-      () =>
-        Promise.reject(
-          new Error("'report.txt' has no known original location and cannot be restored"),
-        ) as never,
+      new Error("'report.txt' has no known original location and cannot be restored"),
     )
 
     executeCommand('restore', 'left', 'report.txt')
@@ -566,9 +502,7 @@ describe('trash pane commands', () => {
     })
 
     useActionDialogStore.getState().close()
-    usePanesStore.setState((state) => ({
-      panes: { ...state.panes, left: { ...state.panes.left, entries: [] } },
-    }))
+    setPaneState('left', { entries: [] })
     executeCommand('emptyTrash', 'left')
     expect(useActionDialogStore.getState().dialog).toBeNull()
   })
@@ -576,8 +510,7 @@ describe('trash pane commands', () => {
 
 describe('command failure logging', () => {
   it('logs a command id the dispatch table does not know instead of throwing', () => {
-    const frontendLog = vi.fn(() => undefined)
-    ipc.override('log_frontend', frontendLog)
+    const frontendLog = captureFrontendLog()
 
     executeCommand('notACommand' as never, 'left')
 
@@ -587,10 +520,9 @@ describe('command failure logging', () => {
   })
 
   it('logs and toasts a failed launch of the focused file without the admin prompt', async () => {
-    const frontendLog = vi.fn(() => undefined)
+    const frontendLog = captureFrontendLog()
     const failure = 'Failed to open "C:\\root\\Beta": Access is denied. (os error 5)'
-    ipc.override('log_frontend', frontendLog)
-    ipc.override('open_path', () => Promise.reject(failure) as never)
+    ipc.reject('open_path', failure)
 
     executeCommand('open', 'left', 'Beta')
 
@@ -602,9 +534,8 @@ describe('command failure logging', () => {
   })
 
   it('keeps the in-app clipboard when the OS clipboard write fails', async () => {
-    const frontendLog = vi.fn(() => undefined)
-    ipc.override('log_frontend', frontendLog)
-    ipc.override('write_file_clipboard', () => Promise.reject(new Error('busy')) as never)
+    const frontendLog = captureFrontendLog()
+    ipc.reject('write_file_clipboard', new Error('busy'))
 
     executeCommand('copy', 'left', 'Alpha')
 
@@ -617,13 +548,12 @@ describe('command failure logging', () => {
   })
 
   it('logs when clearing the OS clipboard after a move paste fails', async () => {
-    const frontendLog = vi.fn(() => undefined)
-    ipc.override('log_frontend', frontendLog)
+    const frontendLog = captureFrontendLog()
     ipc.override('start_op', () => 'op-move-1')
-    ipc.override('clear_file_clipboard', () => Promise.reject(new Error('busy')) as never)
+    ipc.reject('clear_file_clipboard', new Error('busy'))
     useClipboardStore
       .getState()
-      .setClipboard({ mode: 'move', sourcePaneId: 'left', entries: [entry('Alpha')] })
+      .setClipboard({ mode: 'move', sourcePaneId: 'left', entries: [folder('Alpha')] })
 
     executeCommand('paste', 'right')
 

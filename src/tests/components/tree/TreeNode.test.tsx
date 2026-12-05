@@ -1,30 +1,18 @@
 import { createEvent, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, vi } from 'vitest'
-import { ipc } from '@/tests/ipc-mock'
+import { beforeEach, onTestFinished, vi } from 'vitest'
 import { TreeNode, type TreeRowActions } from '@/components/tree/TreeNode'
 import { useDragStore } from '@/stores/drag-store'
-import { usePanesStore, type TreeNodeState } from '@/stores/panes-store'
-import { useTabsStore } from '@/stores/tabs-store'
+import { stubNavigatorPlatform } from '@/tests/utils/dom-stubs'
+import { TEST_ROOT } from '@/tests/utils/fixture-constants'
+import { resetAppStores } from '@/tests/utils/stores'
+import { treeNode } from '@/tests/utils/tree-fixtures'
+
+const ROOT_NODE = treeNode(TEST_ROOT, { expanded: true })
 
 beforeEach(() => {
-  ipc.install()
-  usePanesStore.getState().reset()
-  useTabsStore.getState().reset()
+  resetAppStores()
 })
-
-function treeNodeState(overrides: Partial<TreeNodeState> = {}): TreeNodeState {
-  return {
-    id: 'C:\\root',
-    name: 'root',
-    path: 'C:\\root',
-    parentPath: null,
-    children: [],
-    expanded: true,
-    loaded: true,
-    ...overrides,
-  }
-}
 
 /** A dragLeave event with a reliably-set `relatedTarget` (fireEvent init leaves it read-only/null). */
 function dragLeaveTo(row: HTMLElement, relatedTarget: Element) {
@@ -46,7 +34,7 @@ function treeRowActions(overrides: Partial<TreeRowActions> = {}): TreeRowActions
 describe('TreeNode', () => {
   it('renders the node label and marks the current node opaque when pinned', () => {
     const { rerender } = render(
-      <TreeNode node={treeNodeState()} depth={0} isCurrent actions={treeRowActions()} />,
+      <TreeNode node={ROOT_NODE} depth={0} isCurrent actions={treeRowActions()} />,
     )
     const label = screen.getByText('root')
     expect(label).toBeInTheDocument()
@@ -57,9 +45,7 @@ describe('TreeNode', () => {
 
     // Current + pinned swaps to the opaque stand-in so rows scrolling under it
     // don't bleed through.
-    rerender(
-      <TreeNode node={treeNodeState()} depth={0} isCurrent isPinned actions={treeRowActions()} />,
-    )
+    rerender(<TreeNode node={ROOT_NODE} depth={0} isCurrent isPinned actions={treeRowActions()} />)
     expect(screen.getByText('root').closest('[data-tree-row]')?.className).toContain(
       'bg-light-tree-current',
     )
@@ -68,7 +54,7 @@ describe('TreeNode', () => {
   it('expands and navigates through the stable actions', async () => {
     const user = userEvent.setup()
     const actions = treeRowActions()
-    render(<TreeNode node={treeNodeState()} depth={0} isCurrent actions={actions} />)
+    render(<TreeNode node={ROOT_NODE} depth={0} isCurrent actions={actions} />)
 
     await user.click(screen.getByRole('button', { name: 'Toggle root' }))
     expect(actions.onToggle).toHaveBeenCalledWith('C:\\root')
@@ -80,7 +66,7 @@ describe('TreeNode', () => {
   it('opens a node in a new tab via middle-click', async () => {
     const user = userEvent.setup()
     const actions = treeRowActions()
-    render(<TreeNode node={treeNodeState()} depth={0} isCurrent={false} actions={actions} />)
+    render(<TreeNode node={ROOT_NODE} depth={0} isCurrent={false} actions={actions} />)
 
     await user.pointer({ keys: '[MouseMiddle]', target: screen.getByText('root') })
     expect(actions.onOpenTab).toHaveBeenCalledWith('C:\\root')
@@ -89,7 +75,7 @@ describe('TreeNode', () => {
   it('opens a node in a new tab when middle-clicking its icon', async () => {
     const user = userEvent.setup()
     const actions = treeRowActions()
-    render(<TreeNode node={treeNodeState()} depth={0} isCurrent={false} actions={actions} />)
+    render(<TreeNode node={ROOT_NODE} depth={0} isCurrent={false} actions={actions} />)
 
     const icon = screen.getByText('root').closest('button')!.querySelector('svg')!
     await user.pointer({ keys: '[MouseMiddle]', target: icon })
@@ -97,9 +83,7 @@ describe('TreeNode', () => {
   })
 
   it('suppresses middle-click autoscroll so the auxclick gesture can fire', () => {
-    render(
-      <TreeNode node={treeNodeState()} depth={0} isCurrent={false} actions={treeRowActions()} />,
-    )
+    render(<TreeNode node={ROOT_NODE} depth={0} isCurrent={false} actions={treeRowActions()} />)
 
     const label = screen.getByText('root').closest('button')!
     const prevented = !fireEvent.mouseDown(label, { button: 1 })
@@ -117,9 +101,7 @@ describe('TreeNode', () => {
       sourceDir: 'C:\\other',
       items: [{ id: 'a', name: 'A', path: 'C:\\other\\A', isDir: false, sizeBytes: 1 }],
     })
-    render(
-      <TreeNode node={treeNodeState()} depth={0} isCurrent={false} actions={treeRowActions()} />,
-    )
+    render(<TreeNode node={ROOT_NODE} depth={0} isCurrent={false} actions={treeRowActions()} />)
     const row = screen.getByRole('treeitem')
 
     fireEvent.dragOver(row, { dataTransfer: { dropEffect: '' } })
@@ -137,9 +119,7 @@ describe('TreeNode', () => {
 
   it('ignores a drag-over when nothing is being dragged', () => {
     useDragStore.getState().end()
-    render(
-      <TreeNode node={treeNodeState()} depth={0} isCurrent={false} actions={treeRowActions()} />,
-    )
+    render(<TreeNode node={ROOT_NODE} depth={0} isCurrent={false} actions={treeRowActions()} />)
     const row = screen.getByRole('treeitem')
 
     fireEvent.dragOver(row)
@@ -147,29 +127,25 @@ describe('TreeNode', () => {
   })
 
   it('reads macOS drop modifiers when computing the drop effect', () => {
-    const originalPlatform = navigator.platform
-    Object.defineProperty(navigator, 'platform', { value: 'MacIntel', configurable: true })
+    onTestFinished(stubNavigatorPlatform('MacIntel'))
     useDragStore.getState().begin({
       kind: 'file-transfer',
       sourcePaneId: 'left',
       sourceDir: 'C:\\other',
       items: [{ id: 'a', name: 'A', path: 'C:\\other\\A', isDir: false, sizeBytes: 1 }],
     })
-    render(
-      <TreeNode node={treeNodeState()} depth={0} isCurrent={false} actions={treeRowActions()} />,
-    )
+    render(<TreeNode node={ROOT_NODE} depth={0} isCurrent={false} actions={treeRowActions()} />)
     const row = screen.getByRole('treeitem')
 
     fireEvent.dragOver(row, { altKey: true, dataTransfer: { dropEffect: '' } })
     expect(row).toHaveClass('ring-light-accent dark:ring-dark-accent')
 
     useDragStore.getState().end()
-    Object.defineProperty(navigator, 'platform', { value: originalPlatform, configurable: true })
   })
 
   it('opens the context menu through the stable action', () => {
     const actions = treeRowActions()
-    render(<TreeNode node={treeNodeState()} depth={0} isCurrent={false} actions={actions} />)
+    render(<TreeNode node={ROOT_NODE} depth={0} isCurrent={false} actions={actions} />)
 
     fireEvent.contextMenu(screen.getByRole('treeitem'))
     expect(actions.onContextMenu).toHaveBeenCalledWith(

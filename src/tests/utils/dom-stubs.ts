@@ -56,3 +56,22 @@ export function withDocumentZoom(zoom: string): Restore {
   document.documentElement.style.setProperty(DOCUMENT_ZOOM_PROPERTY, zoom)
   return () => document.documentElement.style.removeProperty(DOCUMENT_ZOOM_PROPERTY)
 }
+
+export type PlatformStub = {
+  set: (platform: string) => void
+  restore: Restore
+}
+
+export function createPlatformStub(): PlatformStub {
+  let restoreCurrent: Restore = () => {}
+  return {
+    set: (platform) => {
+      restoreCurrent()
+      restoreCurrent = stubNavigatorPlatform(platform)
+    },
+    restore: () => {
+      restoreCurrent()
+      restoreCurrent = () => {}
+    },
+  }
+}

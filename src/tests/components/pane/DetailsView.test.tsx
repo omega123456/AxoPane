@@ -2,28 +2,24 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import { vi } from 'vitest'
 import { DetailsView } from '@/components/pane/DetailsView'
-import type { FileRowActions } from '@/components/pane/FileRow'
 import type { DirectoryEntry } from '@/lib/types/ipc'
-import { useConfigStore } from '@/stores/config-store'
-import { useLayoutStore } from '@/stores/layout-store'
 import { usePanesStore } from '@/stores/panes-store'
 import type { PaneState } from '@/types/pane'
+import { fileRowActions } from '@/tests/utils/file-row-actions'
+import { directoryEntry, fileEntry } from '@/tests/utils/entry-fixtures'
+import { resetAppStores } from '@/tests/utils/stores'
+
+const ENTRY_DATES = { modifiedAt: '2026-06-20T14:05:09Z', createdAt: '2026-06-01T09:00:00Z' }
+const FOLDER_ITEM_COUNT = 3
+const FOLDER_INDEX = 0
 
 function entry(index: number): DirectoryEntry {
-  return {
-    id: `entry-${index}`,
-    name: `Entry ${index}.txt`,
-    path: `C:\\root\\Entry ${index}.txt`,
-    isDir: index === 0,
-    sizeBytes: index === 0 ? null : index,
-    itemCount: index === 0 ? 3 : null,
-    typeLabel: index === 0 ? 'Folder' : 'TXT file',
-    modifiedAt: '2026-06-20T14:05:09Z',
-    createdAt: '2026-06-01T09:00:00Z',
-    attributes: [],
-    isHidden: false,
-    isSystem: false,
+  const path = `C:\\root\\Entry ${index}.txt`
+  const identity = { id: `entry-${index}`, ...ENTRY_DATES }
+  if (index === FOLDER_INDEX) {
+    return directoryEntry(path, { ...identity, itemCount: FOLDER_ITEM_COUNT })
   }
+  return fileEntry(path, { ...identity, sizeBytes: index, typeLabel: 'TXT file' })
 }
 
 function pane(entries: DirectoryEntry[] = [entry(0), entry(1)]): PaneState {
@@ -32,27 +28,6 @@ function pane(entries: DirectoryEntry[] = [entry(0), entry(1)]): PaneState {
     path: 'C:\\root',
     entries,
     focusedEntryId: null,
-  }
-}
-
-function actions(overrides: Partial<FileRowActions> = {}): FileRowActions {
-  return {
-    onPointerDown: vi.fn(),
-    onActivate: vi.fn(),
-    onClick: vi.fn(),
-    onContextMenu: vi.fn(),
-    onMiddleClick: vi.fn(),
-    onDragStart: vi.fn(),
-    onDragEnd: vi.fn(),
-    onDragEnter: vi.fn(),
-    onDragOver: vi.fn(),
-    onDragLeave: vi.fn(),
-    onDrop: vi.fn(),
-    onRenameChange: vi.fn(),
-    onRenameSubmit: vi.fn(),
-    onRenameCancel: vi.fn(),
-    onRenameBlur: vi.fn(),
-    ...overrides,
   }
 }
 
@@ -70,7 +45,7 @@ function renderDetails(overrides: Partial<ComponentProps<typeof DetailsView>> = 
         dropTargetEntryId={null}
         isPaneDropTarget={false}
         rename={null}
-        actions={actions()}
+        actions={fileRowActions()}
         usesDetachedMacScrollbars={false}
         marqueeRect={null}
         onVisibleRangeChange={onVisibleRangeChange}
@@ -89,9 +64,7 @@ function renderDetails(overrides: Partial<ComponentProps<typeof DetailsView>> = 
 }
 
 beforeEach(() => {
-  usePanesStore.getState().reset()
-  useLayoutStore.getState().reset()
-  useConfigStore.getState().reset()
+  resetAppStores()
 })
 
 describe('DetailsView', () => {
@@ -131,7 +104,7 @@ describe('DetailsView', () => {
     const onClick = vi.fn()
     const onContextMenu = vi.fn()
     const onActivate = vi.fn()
-    const stableActions = actions({ onClick, onContextMenu, onActivate })
+    const stableActions = fileRowActions({ onClick, onContextMenu, onActivate })
     const { rerender } = renderDetails({ actions: stableActions })
     const row = screen.getByRole('row', { name: /Entry 1.txt/ })
 

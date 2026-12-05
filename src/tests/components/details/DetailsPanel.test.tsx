@@ -1,33 +1,26 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeEach, vi } from 'vitest'
+import { afterEach, beforeEach, onTestFinished, vi } from 'vitest'
 import { ipc } from '@/tests/ipc-mock'
 import { DetailsPanel } from '@/components/details/DetailsPanel'
 import { usePanesStore } from '@/stores/panes-store'
 import { usePropertiesDialogStore } from '@/stores/properties-dialog-store'
 import type { DirectoryEntry } from '@/lib/types/ipc'
+import { directoryEntry } from '@/tests/utils/entry-fixtures'
+import { resetAppStores, setPaneState, stubStoreAction } from '@/tests/utils/stores'
 
 function entry(overrides: Partial<DirectoryEntry> = {}): DirectoryEntry {
-  return {
+  return directoryEntry('C:\\Users\\Omega\\Documents', {
     id: 'docs',
-    name: 'Documents',
-    path: 'C:\\Users\\Omega\\Documents',
-    isDir: true,
-    sizeBytes: null,
     itemCount: 4,
-    typeLabel: 'Folder',
     modifiedAt: '2026-06-20T10:15:00Z',
     createdAt: '2026-06-01T10:15:00Z',
-    attributes: [],
-    isHidden: false,
-    isSystem: false,
     ...overrides,
-  }
+  })
 }
 
 beforeEach(() => {
-  ipc.install()
-  usePanesStore.getState().reset()
+  resetAppStores()
   usePropertiesDialogStore.getState().close()
 })
 
@@ -54,12 +47,7 @@ describe('DetailsPanel', () => {
       isDir: false,
       typeLabel: 'TXT file',
     })
-    usePanesStore.setState((state) => ({
-      panes: {
-        ...state.panes,
-        left: { ...state.panes.left, entries: [file], focusedEntryId: 'r' },
-      },
-    }))
+    setPaneState('left', { entries: [file], focusedEntryId: 'r' })
 
     render(<DetailsPanel paneId="left" />)
     expect(screen.getByText('Report.txt')).toBeInTheDocument()
@@ -80,13 +68,8 @@ describe('DetailsPanel', () => {
   it('navigates when opening a focused folder', async () => {
     const user = userEvent.setup()
     const navigate = vi.fn(() => Promise.resolve())
-    usePanesStore.setState((state) => ({
-      navigatePane: navigate,
-      panes: {
-        ...state.panes,
-        left: { ...state.panes.left, entries: [entry()], focusedEntryId: 'docs' },
-      },
-    }))
+    onTestFinished(stubStoreAction(usePanesStore, 'navigatePane', navigate))
+    setPaneState('left', { entries: [entry()], focusedEntryId: 'docs' })
 
     render(<DetailsPanel paneId="left" />)
     await user.click(screen.getByRole('button', { name: 'Open' }))

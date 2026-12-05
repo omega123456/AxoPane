@@ -1,20 +1,5 @@
-import type { IpcCommandMap, NativeMenuItem } from '@/lib/types/ipc'
-
-function item(
-  overrides: Partial<NativeMenuItem> & Pick<NativeMenuItem, 'id' | 'label'>,
-): NativeMenuItem {
-  return {
-    id: overrides.id,
-    label: overrides.label,
-    enabled: overrides.enabled ?? true,
-    danger: overrides.danger ?? false,
-    canonicalActionKind: overrides.canonicalActionKind ?? null,
-    normalizedVerb: overrides.normalizedVerb ?? null,
-    invokeToken: overrides.invokeToken ?? null,
-    icon: overrides.icon ?? null,
-    children: overrides.children ?? [],
-  }
-}
+import type { IpcCommandMap } from '@/lib/types/ipc'
+import { nativeMenuItem } from '@/tests/utils/native-menu-fixtures'
 
 type LoadNativeMenuResponse = IpcCommandMap['load_native_menu']['response']
 
@@ -26,7 +11,7 @@ export const contextMenuFixtures: {
   nativeExtras: {
     requestId: 'fixture-native-request',
     items: [
-      item({
+      nativeMenuItem({
         id: 'fixture-send-to-code',
         label: 'Open in VS Code',
         normalizedVerb: 'openinvscode',
@@ -37,17 +22,17 @@ export const contextMenuFixtures: {
           alt: 'VS Code icon',
         },
       }),
-      item({
+      nativeMenuItem({
         id: 'fixture-archive-tools',
         label: '7-Zip',
         children: [
-          item({
+          nativeMenuItem({
             id: 'fixture-archive-open',
             label: 'Open archive',
             normalizedVerb: 'openarchive',
             invokeToken: 'native:fixture-native-request:2',
           }),
-          item({
+          nativeMenuItem({
             id: 'fixture-archive-test',
             label: 'Test archive',
             normalizedVerb: 'testarchive',
@@ -55,7 +40,7 @@ export const contextMenuFixtures: {
           }),
         ],
       }),
-      item({
+      nativeMenuItem({
         id: 'fixture-pin-to-quick-access',
         label: 'Pin to Quick access',
         normalizedVerb: 'pintoquickaccess',

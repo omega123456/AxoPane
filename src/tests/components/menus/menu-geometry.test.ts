@@ -9,24 +9,26 @@ import {
   placeSubmenuBesideAnchor,
   toZoomedGeometry,
 } from '@/components/menus/menu-geometry'
+import { setViewport, withDocumentZoom, type Restore } from '@/tests/utils/dom-stubs'
 
 const VIEWPORT_WIDTH = 800
 const VIEWPORT_HEIGHT = 600
 
-function setViewport(width: number, height: number) {
-  Object.defineProperty(window, 'innerWidth', { configurable: true, value: width })
-  Object.defineProperty(window, 'innerHeight', { configurable: true, value: height })
+let restoreViewport: Restore = () => {}
+let restoreZoom: Restore = () => {}
+
+function resizeViewport(width: number, height: number) {
+  restoreViewport()
+  restoreViewport = setViewport(width, height)
 }
 
 describe('menu geometry', () => {
-  const originalWidth = window.innerWidth
-  const originalHeight = window.innerHeight
-
-  beforeEach(() => setViewport(VIEWPORT_WIDTH, VIEWPORT_HEIGHT))
+  beforeEach(() => resizeViewport(VIEWPORT_WIDTH, VIEWPORT_HEIGHT))
 
   afterEach(() => {
-    setViewport(originalWidth, originalHeight)
-    document.documentElement.style.removeProperty('zoom')
+    restoreViewport()
+    restoreViewport = () => {}
+    restoreZoom()
   })
 
   it('leaves the viewport margin above and below the menu', () => {
@@ -34,7 +36,7 @@ describe('menu geometry', () => {
   })
 
   it('never reports a negative available height', () => {
-    setViewport(VIEWPORT_WIDTH, 4)
+    resizeViewport(VIEWPORT_WIDTH, 4)
     expect(menuAvailableHeight()).toBe(0)
   })
 
@@ -75,7 +77,7 @@ describe('menu geometry', () => {
   })
 
   it('divides geometry by the document zoom and writes it to the node', () => {
-    document.documentElement.style.setProperty('zoom', '2')
+    restoreZoom = withDocumentZoom('2')
     const node = document.createElement('div')
     applyMenuGeometry(node, toZoomedGeometry({ left: 40, top: 20, height: 100 }, 2))
     expect(node.style.left).toBe('20px')

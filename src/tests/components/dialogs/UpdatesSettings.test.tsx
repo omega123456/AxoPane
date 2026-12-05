@@ -3,15 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { UpdatesSettings } from '@/components/dialogs/UpdatesSettings'
 import { useUpdaterStore, type UpdaterOutcome } from '@/stores/updater-store'
-import type { AppUpdate } from '@/lib/updater'
-
-function fakeUpdate(): AppUpdate {
-  return {
-    currentVersion: '0.1.0',
-    version: '0.2.0',
-    downloadAndInstall: vi.fn(() => Promise.resolve()),
-  }
-}
+import { appUpdate } from '@/tests/utils/update-fixtures'
 
 beforeEach(() => {
   useUpdaterStore.getState().stopPeriodicCheck()
@@ -48,7 +40,7 @@ describe('UpdatesSettings', () => {
     vi.spyOn(useUpdaterStore.getState(), 'downloadAndInstall').mockImplementation(
       downloadAndInstall,
     )
-    useUpdaterStore.getState().setAvailable(fakeUpdate(), {
+    useUpdaterStore.getState().setAvailable(appUpdate({ body: undefined, date: undefined }), {
       currentVersion: '0.1.0',
       version: '0.2.0',
     })

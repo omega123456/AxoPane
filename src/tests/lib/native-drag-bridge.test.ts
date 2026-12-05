@@ -1,13 +1,12 @@
 import { afterEach, beforeEach } from 'vitest'
 import { ipc } from '@/tests/ipc-mock'
+import { dragPositionPayload, type DragPositionOptions } from '@/tests/utils/drag-position'
 import { mockElementFromPoint, restoreElementFromPoint } from '@/tests/utils/element-from-point'
 import {
   beginNativeDragBridge,
   endNativeDragBridge,
   subscribeNativeDragPositions,
 } from '@/lib/native-drag-bridge'
-
-const noModifiers = { ctrlKey: false, shiftKey: false, altKey: false, metaKey: false }
 
 /**
  * jsdom has no layout, so `elementFromPoint` is scripted per test: each x maps to
@@ -30,40 +29,23 @@ function record(element: HTMLElement, events: string[]) {
   }
 }
 
-/**
- * Emits a cursor position that should land on viewport point (x, y). Rust reports
- * physical pixels relative to the window frame, so the frame is sized to the
- * viewport here — no chrome — and the point scaled by the device ratio.
- */
-async function emitPosition(
-  x: number,
-  y: number,
-  { chrome = 0, ...modifiers }: { chrome?: number } & Partial<typeof noModifiers> = {},
-) {
-  const ratio = window.devicePixelRatio || 1
-  ipc.emit('drag://position', {
-    cursorX: x * ratio,
-    cursorY: (y + chrome) * ratio,
-    frameWidth: window.innerWidth * ratio,
-    frameHeight: (window.innerHeight + chrome) * ratio,
-    ...noModifiers,
-    ...modifiers,
-  })
+async function emitPosition(x: number, y: number, options: DragPositionOptions = {}) {
+  ipc.emit('drag://position', dragPositionPayload({ x: x, y: y }, options))
   // The bridge subscribes asynchronously; let that settle before asserting.
   await Promise.resolve()
 }
 
-let unsubscribe: Promise<() => void>
+let pendingUnsubscribe: Promise<() => void>
 
 beforeEach(() => {
-  ipc.install()
   document.body.innerHTML = ''
   endNativeDragBridge()
-  unsubscribe = subscribeNativeDragPositions()
+  pendingUnsubscribe = subscribeNativeDragPositions()
 })
 
 afterEach(async () => {
-  ;(await unsubscribe)()
+  const stopListening = await pendingUnsubscribe
+  stopListening()
   restoreElementFromPoint()
 })
 
@@ -87,15 +69,15 @@ describe('native drag bridge', () => {
     record(row, events)
     // Only viewport y=20 resolves to the row; a title bar left uncorrected would
     // shift every hit down by its height — one row, in practice.
-    hitTest({ 10: row })
     const hits: number[] = []
     mockElementFromPoint((x: number, y: number) => {
       hits.push(y)
-      return x === 10 && y === 20 ? row : null
+      const isTitleBarCorrectedHit = x === 10 && y === 20
+      return isTitleBarCorrectedHit ? row : null
     })
 
     beginNativeDragBridge()
-    await emitPosition(10, 20, { chrome: 32 })
+    await emitPosition(10, 20, { windowChromeHeight: 32 })
 
     expect(hits).toEqual([20])
     expect(events).toEqual(['row:dragenter', 'row:dragover'])

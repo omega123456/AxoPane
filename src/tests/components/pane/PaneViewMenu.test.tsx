@@ -3,9 +3,10 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { PaneViewMenu } from '@/components/pane/PaneViewMenu'
 import { useTabsStore } from '@/stores/tabs-store'
+import { resetAppStores } from '@/tests/utils/stores'
 
 describe('PaneViewMenu', () => {
-  beforeEach(() => useTabsStore.getState().reset())
+  beforeEach(() => resetAppStores())
 
   it('labels the active mode and patches only the active tab', async () => {
     const user = userEvent.setup()

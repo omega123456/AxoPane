@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { loadIndexStorage, rebuildIndex } from '@/lib/index-storage-commands'
 import { ipc } from '@/tests/ipc-mock'
 
@@ -9,15 +9,9 @@ const STORAGE = {
   fileCount: 7,
 }
 
-function rejectUnsupported() {
-  return Promise.reject(new Error('unsupported'))
-}
+const UNSUPPORTED = new Error('unsupported')
 
 describe('index-storage-commands', () => {
-  beforeEach(() => {
-    ipc.install()
-  })
-
   it('loads what Rust reports about the saved index', async () => {
     ipc.override('folder_size_index_storage', STORAGE)
 
@@ -34,8 +28,8 @@ describe('index-storage-commands', () => {
   })
 
   it('degrades to no storage and no rebuild when the commands are unsupported', async () => {
-    ipc.override('folder_size_index_storage', rejectUnsupported)
-    ipc.override('rebuild_folder_size_index', rejectUnsupported)
+    ipc.reject('folder_size_index_storage', UNSUPPORTED)
+    ipc.reject('rebuild_folder_size_index', UNSUPPORTED)
 
     await expect(loadIndexStorage()).resolves.toBeNull()
     await expect(rebuildIndex()).resolves.toBeUndefined()

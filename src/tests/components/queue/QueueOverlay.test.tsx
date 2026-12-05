@@ -3,38 +3,14 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ipc } from '@/tests/ipc-mock'
 import { QueueOverlay } from '@/components/queue/QueueOverlay'
-import type { OpProgress, OpSnapshot } from '@/lib/types/ipc'
 import { useActionDialogStore } from '@/stores/action-dialog-store'
 import { useConfigStore } from '@/stores/config-store'
 import { useQueueStore } from '@/stores/queue-store'
-
-function progress(overrides: Partial<OpProgress>): OpProgress {
-  return {
-    operationId: 'op-1',
-    kind: 'copy',
-    status: 'active',
-    sourceDir: 'C:\\src',
-    itemNames: ['a.txt'],
-    destinationDir: 'D:\\dst',
-    totalItems: 4,
-    completedItems: 1,
-    totalBytes: 1000,
-    copiedBytes: 250,
-    progressPercent: 25,
-    bytesPerSecond: 100,
-    etaSeconds: 12,
-    currentFileName: 'a.txt',
-    currentFileCopiedBytes: 50,
-    currentFileTotalBytes: 100,
-    errorMessage: null,
-    ...overrides,
-  }
-}
+import { resetAppStores } from '@/tests/utils/stores'
+import { opProgress, queueSnapshotOf } from '@/tests/utils/queue-fixtures'
 
 beforeEach(() => {
-  ipc.install()
-  useConfigStore.getState().reset()
-  useQueueStore.getState().reset()
+  resetAppStores()
   useActionDialogStore.getState().close()
 })
 
@@ -48,7 +24,7 @@ describe('QueueOverlay', () => {
   })
 
   it('hydrates from the queue snapshot on mount', async () => {
-    const snapshot: OpSnapshot[] = [{ progress: progress({}), conflict: null }]
+    const snapshot = queueSnapshotOf(opProgress())
     ipc.override('queue_snapshot', snapshot)
 
     render(<QueueOverlay />)
@@ -56,9 +32,10 @@ describe('QueueOverlay', () => {
   })
 
   it('summarizes active delete operations as deleting', async () => {
-    ipc.override('queue_snapshot', [
-      { progress: progress({ kind: 'delete', destinationDir: '' }), conflict: null },
-    ])
+    ipc.override(
+      'queue_snapshot',
+      queueSnapshotOf(opProgress({ kind: 'delete', destinationDir: '' })),
+    )
 
     render(<QueueOverlay />)
 
@@ -68,9 +45,10 @@ describe('QueueOverlay', () => {
   })
 
   it('summarizes active archive operations by their job kind', async () => {
-    ipc.override('queue_snapshot', [
-      { progress: progress({ kind: 'extract', itemNames: ['Archive.zip'] }), conflict: null },
-    ])
+    ipc.override(
+      'queue_snapshot',
+      queueSnapshotOf(opProgress({ kind: 'extract', itemNames: ['Archive.zip'] })),
+    )
 
     render(<QueueOverlay />)
 
@@ -79,7 +57,7 @@ describe('QueueOverlay', () => {
 
   it('expands the collapsed toast into the panel and collapses again', async () => {
     const user = userEvent.setup()
-    ipc.override('queue_snapshot', [{ progress: progress({}), conflict: null }])
+    ipc.override('queue_snapshot', queueSnapshotOf(opProgress()))
     render(<QueueOverlay />)
 
     const toast = await screen.findByRole('button', { name: 'Expand job queue' })
@@ -92,7 +70,7 @@ describe('QueueOverlay', () => {
 
   it('expands the collapsed toast when clicking the chevron area, not just the label', async () => {
     const user = userEvent.setup()
-    ipc.override('queue_snapshot', [{ progress: progress({}), conflict: null }])
+    ipc.override('queue_snapshot', queueSnapshotOf(opProgress()))
     const { container } = render(<QueueOverlay />)
 
     const toast = await screen.findByRole('button', { name: 'Expand job queue' })
@@ -106,9 +84,10 @@ describe('QueueOverlay', () => {
   })
 
   it('caps the expanded panel height instead of reserving fixed space once jobs finish', async () => {
-    ipc.override('queue_snapshot', [
-      { progress: progress({ status: 'completed', currentFileName: null }), conflict: null },
-    ])
+    ipc.override(
+      'queue_snapshot',
+      queueSnapshotOf(opProgress({ status: 'completed', currentFileName: null })),
+    )
     render(<QueueOverlay />)
 
     act(() => {
@@ -124,13 +103,11 @@ describe('QueueOverlay', () => {
   })
 
   it('keeps a newer successful job above an older sticky failure', async () => {
-    ipc.override('queue_snapshot', [
-      {
-        progress: progress({ status: 'failed', errorMessage: 'boom' }),
-        conflict: null,
-      },
-      {
-        progress: progress({
+    ipc.override(
+      'queue_snapshot',
+      queueSnapshotOf(
+        opProgress({ status: 'failed', errorMessage: 'boom' }),
+        opProgress({
           operationId: 'op-2',
           status: 'completed',
           progressPercent: 100,
@@ -138,9 +115,8 @@ describe('QueueOverlay', () => {
           completedItems: 4,
           currentFileName: null,
         }),
-        conflict: null,
-      },
-    ])
+      ),
+    )
     render(<QueueOverlay />)
 
     act(() => {
@@ -163,7 +139,7 @@ describe('QueueOverlay', () => {
     })
 
     act(() => {
-      ipc.emit('queue://progress', progress({}))
+      ipc.emit('queue://progress', opProgress())
     })
 
     expect(await screen.findByRole('region', { name: 'Job queue' })).toBeInTheDocument()
@@ -180,7 +156,7 @@ describe('QueueOverlay', () => {
     act(() => {
       ipc.emit(
         'queue://progress',
-        progress({ status: 'failed', errorMessage: 'Access is denied. (os error 5)' }),
+        opProgress({ status: 'failed', errorMessage: 'Access is denied. (os error 5)' }),
       )
     })
 
@@ -199,7 +175,7 @@ describe('QueueOverlay', () => {
     act(() => {
       ipc.emit(
         'queue://progress',
-        progress({ status: 'failed', errorMessage: 'source file is missing' }),
+        opProgress({ status: 'failed', errorMessage: 'source file is missing' }),
       )
     })
 
@@ -214,7 +190,7 @@ describe('QueueOverlay', () => {
     act(() => {
       useConfigStore.setState({ autoExpandActiveQueueToasts: true })
     })
-    ipc.override('queue_snapshot', [{ progress: progress({}), conflict: null }])
+    ipc.override('queue_snapshot', queueSnapshotOf(opProgress()))
     render(<QueueOverlay />)
 
     expect(await screen.findByRole('region', { name: 'Job queue' })).toBeInTheDocument()
@@ -223,7 +199,7 @@ describe('QueueOverlay', () => {
     expect(screen.queryByRole('region', { name: 'Job queue' })).not.toBeInTheDocument()
 
     act(() => {
-      ipc.emit('queue://progress', progress({ progressPercent: 50, copiedBytes: 500 }))
+      ipc.emit('queue://progress', opProgress({ progressPercent: 50, copiedBytes: 500 }))
     })
 
     await waitFor(() => {
@@ -234,14 +210,12 @@ describe('QueueOverlay', () => {
   })
 
   it('applies live progress events', async () => {
-    ipc.override('queue_snapshot', [
-      { progress: progress({ progressPercent: 25 }), conflict: null },
-    ])
+    ipc.override('queue_snapshot', queueSnapshotOf(opProgress({ progressPercent: 25 })))
     render(<QueueOverlay />)
     await screen.findByRole('button', { name: 'Expand job queue' })
 
     act(() => {
-      ipc.emit('queue://progress', progress({ progressPercent: 75, copiedBytes: 750 }))
+      ipc.emit('queue://progress', opProgress({ progressPercent: 75, copiedBytes: 750 }))
     })
 
     await waitFor(() => {
@@ -250,7 +224,7 @@ describe('QueueOverlay', () => {
   })
 
   it('prunes a transfer card when the backend emits a removed event', async () => {
-    ipc.override('queue_snapshot', [{ progress: progress({}), conflict: null }])
+    ipc.override('queue_snapshot', queueSnapshotOf(opProgress()))
     render(<QueueOverlay />)
     await screen.findByRole('button', { name: 'Expand job queue' })
 
@@ -266,12 +240,12 @@ describe('QueueOverlay', () => {
 
   it('lets the collapsed toast dismiss terminal jobs', async () => {
     const user = userEvent.setup()
-    ipc.override('queue_snapshot', [
-      {
-        progress: progress({ status: 'cancelled', currentFileName: null, bytesPerSecond: 0 }),
-        conflict: null,
-      },
-    ])
+    ipc.override(
+      'queue_snapshot',
+      queueSnapshotOf(
+        opProgress({ status: 'cancelled', currentFileName: null, bytesPerSecond: 0 }),
+      ),
+    )
     render(<QueueOverlay />)
 
     await screen.findByRole('button', { name: 'Expand job queue' })
@@ -287,7 +261,7 @@ describe('QueueOverlay', () => {
     const user = userEvent.setup()
     const cancelSpy = vi.fn(() => undefined)
     ipc.override('cancel_op', cancelSpy)
-    ipc.override('queue_snapshot', [{ progress: progress({}), conflict: null }])
+    ipc.override('queue_snapshot', queueSnapshotOf(opProgress()))
     render(<QueueOverlay />)
     await screen.findByRole('button', { name: 'Expand job queue' })
 
@@ -307,7 +281,7 @@ describe('QueueOverlay', () => {
     const user = userEvent.setup()
     ipc.override('pause_op', () => undefined)
     ipc.override('resume_op', () => undefined)
-    ipc.override('queue_snapshot', [{ progress: progress({ status: 'active' }), conflict: null }])
+    ipc.override('queue_snapshot', queueSnapshotOf(opProgress({ status: 'active' })))
     render(<QueueOverlay />)
     await screen.findByRole('button', { name: 'Expand job queue' })
 
@@ -330,7 +304,7 @@ describe('QueueOverlay', () => {
     const user = userEvent.setup()
     const skipSpy = vi.fn(() => undefined)
     ipc.override('skip_op', skipSpy)
-    ipc.override('queue_snapshot', [{ progress: progress({ status: 'paused' }), conflict: null }])
+    ipc.override('queue_snapshot', queueSnapshotOf(opProgress({ status: 'paused' })))
     render(<QueueOverlay />)
     await screen.findByRole('button', { name: 'Expand job queue' })
 
@@ -347,9 +321,10 @@ describe('QueueOverlay', () => {
     const cancelSpy = vi.fn(() => undefined)
     ipc.override('cancel_op', cancelSpy)
     ipc.override('retry_op', () => undefined)
-    ipc.override('queue_snapshot', [
-      { progress: progress({ status: 'failed', errorMessage: 'boom' }), conflict: null },
-    ])
+    ipc.override(
+      'queue_snapshot',
+      queueSnapshotOf(opProgress({ status: 'failed', errorMessage: 'boom' })),
+    )
     render(<QueueOverlay />)
     await screen.findByRole('button', { name: 'Expand job queue' })
 
@@ -371,10 +346,13 @@ describe('QueueOverlay', () => {
     const user = userEvent.setup()
     const reorderSpy = vi.fn(() => undefined)
     ipc.override('reorder_ops', reorderSpy)
-    ipc.override('queue_snapshot', [
-      { progress: progress({ operationId: 'op-1', status: 'pending' }), conflict: null },
-      { progress: progress({ operationId: 'op-2', status: 'pending' }), conflict: null },
-    ])
+    ipc.override(
+      'queue_snapshot',
+      queueSnapshotOf(
+        opProgress({ operationId: 'op-1', status: 'pending' }),
+        opProgress({ operationId: 'op-2', status: 'pending' }),
+      ),
+    )
     render(<QueueOverlay />)
     await screen.findByRole('button', { name: 'Expand job queue' })
 
@@ -395,19 +373,19 @@ describe('QueueOverlay', () => {
     const user = userEvent.setup()
     const cancelSpy = vi.fn(() => undefined)
     ipc.override('cancel_op', cancelSpy)
-    ipc.override('queue_snapshot', [
-      { progress: progress({ operationId: 'op-1', status: 'active' }), conflict: null },
-      {
-        progress: progress({
+    ipc.override(
+      'queue_snapshot',
+      queueSnapshotOf(
+        opProgress({ operationId: 'op-1', status: 'active' }),
+        opProgress({
           operationId: 'op-2',
           status: 'pending',
           itemNames: ['queued.zip'],
           currentFileName: null,
           bytesPerSecond: 0,
         }),
-        conflict: null,
-      },
-    ])
+      ),
+    )
     render(<QueueOverlay />)
     await screen.findByRole('button', { name: 'Expand job queue' })
 
@@ -422,7 +400,7 @@ describe('QueueOverlay', () => {
     act(() => {
       ipc.emit(
         'queue://progress',
-        progress({
+        opProgress({
           operationId: 'op-2',
           status: 'cancelled',
           itemNames: ['queued.zip'],

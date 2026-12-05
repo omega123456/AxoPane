@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { ipc } from '@/tests/ipc-mock'
 import { installCloseGuard, type GuardableWindow } from '@/lib/close-guard'
 
@@ -24,10 +24,6 @@ function fakeWindow() {
     },
   }
 }
-
-beforeEach(() => {
-  ipc.install()
-})
 
 describe('installCloseGuard', () => {
   it('does nothing without a guardable window', async () => {

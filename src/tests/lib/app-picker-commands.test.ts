@@ -7,67 +7,56 @@ import {
 } from '@/lib/app-picker-commands'
 import { ipc } from '@/tests/ipc-mock'
 import type { PropertiesDialogItem } from '@/stores/properties-dialog-store'
+import { fileEntry } from '@/tests/utils/entry-fixtures'
+import { createPlatformStub } from '@/tests/utils/dom-stubs'
 
-const originalPlatform = navigator.platform
-
-function setPlatform(value: string) {
-  Object.defineProperty(navigator, 'platform', { value, configurable: true })
-}
+const platform = createPlatformStub()
 
 afterEach(() => {
-  setPlatform(originalPlatform)
+  platform.restore()
 })
 
-const baseFile: PropertiesDialogItem = {
-  attributes: [],
-  createdAt: null,
+const baseFile: PropertiesDialogItem = fileEntry('/Users/example/Report.pdf', {
   id: 'report',
-  isDir: false,
-  isHidden: false,
-  isSystem: false,
-  itemCount: null,
-  modifiedAt: null,
-  name: 'Report.pdf',
-  path: '/Users/example/Report.pdf',
   sizeBytes: 100,
   typeLabel: 'PDF document',
-}
+})
 
 describe('canSetDefaultApplication', () => {
   it('is true for a single macOS file with an extension', () => {
-    setPlatform('MacIntel')
+    platform.set('MacIntel')
     expect(canSetDefaultApplication([baseFile])).toBe(true)
   })
 
   it('is false on Windows', () => {
-    setPlatform('Win32')
+    platform.set('Win32')
     expect(canSetDefaultApplication([baseFile])).toBe(false)
   })
 
   it('is false for folders', () => {
-    setPlatform('MacIntel')
+    platform.set('MacIntel')
     expect(canSetDefaultApplication([{ ...baseFile, isDir: true }])).toBe(false)
   })
 
   it('is false for multi-selections', () => {
-    setPlatform('MacIntel')
+    platform.set('MacIntel')
     expect(
       canSetDefaultApplication([baseFile, { ...baseFile, id: 'other', name: 'Other.pdf' }]),
     ).toBe(false)
   })
 
   it('is false when the name has no extension', () => {
-    setPlatform('MacIntel')
+    platform.set('MacIntel')
     expect(canSetDefaultApplication([{ ...baseFile, name: 'README' }])).toBe(false)
   })
 
   it('is false for a leading-dot dotfile name', () => {
-    setPlatform('MacIntel')
+    platform.set('MacIntel')
     expect(canSetDefaultApplication([{ ...baseFile, name: '.gitignore' }])).toBe(false)
   })
 
   it('is false when there is no selection at all', () => {
-    setPlatform('MacIntel')
+    platform.set('MacIntel')
     expect(canSetDefaultApplication([])).toBe(false)
   })
 })

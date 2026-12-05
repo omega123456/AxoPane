@@ -2,21 +2,18 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { vi } from 'vitest'
 import { PermissionDenied } from '@/components/states/PermissionDenied'
-import { ipc } from '@/tests/ipc-mock'
+import { ipc, captureFrontendLog } from '@/tests/ipc-mock'
+import { createPlatformStub } from '@/tests/utils/dom-stubs'
 
-const originalPlatform = navigator.platform
-
-function setPlatform(value: string) {
-  Object.defineProperty(navigator, 'platform', { value, configurable: true })
-}
+const platform = createPlatformStub()
 
 afterEach(() => {
-  setPlatform(originalPlatform)
+  platform.restore()
 })
 
 describe('PermissionDenied', () => {
   it('offers to restart as administrator on Windows', async () => {
-    setPlatform('Win32')
+    platform.set('Win32')
     const user = userEvent.setup()
     const restart = vi.fn()
     ipc.override('restart_as_admin', restart)
@@ -32,7 +29,7 @@ describe('PermissionDenied', () => {
   })
 
   it('opens the Full Disk Access settings on macOS', async () => {
-    setPlatform('MacIntel')
+    platform.set('MacIntel')
     const user = userEvent.setup()
     const openSettings = vi.fn()
     ipc.override('open_full_disk_access_settings', openSettings)
@@ -45,10 +42,9 @@ describe('PermissionDenied', () => {
   })
 
   it('logs a permission fix that fails', async () => {
-    setPlatform('MacIntel')
+    platform.set('MacIntel')
     const user = userEvent.setup()
-    const logged = vi.fn()
-    ipc.override('log_frontend', logged)
+    const logged = captureFrontendLog()
     ipc.override('open_full_disk_access_settings', () => {
       throw new Error('denied')
     })

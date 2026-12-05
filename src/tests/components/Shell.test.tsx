@@ -1,13 +1,12 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, vi } from 'vitest'
-import { ipc } from '@/tests/ipc-mock'
 import { CommandBar } from '@/components/shell/CommandBar'
 import { usePanesStore } from '@/stores/panes-store'
+import { resetAppStores, setPaneState } from '@/tests/utils/stores'
 
 beforeEach(() => {
-  ipc.install()
-  usePanesStore.getState().reset()
+  resetAppStores()
 })
 
 describe('CommandBar', () => {
@@ -24,10 +23,8 @@ describe('CommandBar', () => {
   })
 
   it('reflects the hidden-files state and theme label', () => {
-    usePanesStore.setState((state) => ({
-      showHiddenFiles: true,
-      panes: { ...state.panes, left: { ...state.panes.left, filterApplied: 'mkv' } },
-    }))
+    usePanesStore.setState({ showHiddenFiles: true })
+    setPaneState('left', { filterApplied: 'mkv' })
     render(<CommandBar theme="light" setTheme={vi.fn()} />)
     expect(screen.getByRole('button', { name: /hidden files/i })).toHaveAttribute(
       'aria-pressed',

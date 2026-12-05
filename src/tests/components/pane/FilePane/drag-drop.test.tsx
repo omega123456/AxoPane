@@ -6,38 +6,28 @@ import { endNativeDragBridge, subscribeNativeDragPositions } from '@/lib/native-
 import { FilePane } from '@/components/pane/FilePane'
 import { useDragStore } from '@/stores/drag-store'
 import { useDragCursorStore } from '@/stores/drag-cursor-store'
-import { usePanesStore } from '@/stores/panes-store'
-import { useSelectionStore } from '@/stores/selection-store'
-import type { DirectoryEntry } from '@/lib/types/ipc'
-import type { PaneId } from '@/types/pane'
+import { createDeferred } from '@/tests/utils/deferred'
+import {
+  dragPositionPayload,
+  type DragPositionOptions,
+  type ViewportPoint,
+} from '@/tests/utils/drag-position'
+import { fileEntry, testRootFile, testRootFolder } from '@/tests/utils/entry-fixtures'
+import { windowsChildPath } from '@/tests/utils/fixture-constants'
+import { resetAppStores, selectEntries, setPaneState } from '@/tests/utils/stores'
 
-function entry(name: string, isDir = false, dir = 'C:\\root'): DirectoryEntry {
-  return {
-    id: name,
-    name,
-    path: `${dir}\\${name}`,
-    isDir,
-    sizeBytes: isDir ? null : 10,
-    itemCount: isDir ? 1 : null,
-    typeLabel: isDir ? 'Folder' : 'File',
-    modifiedAt: null,
-    createdAt: null,
-    attributes: [],
-    isHidden: false,
-    isSystem: false,
-  }
+const DESTINATION_PATH = 'D:\\dest'
+const ENTRY_SIZE_BYTES = 10
+const ENTRY_ITEM_COUNT = 1
+const POINTER_INSIDE_ROW: ViewportPoint = { x: 10, y: 20 }
+const POINTER_OUTSIDE_WINDOW: ViewportPoint = { x: 4000, y: 20 }
+
+function file(name: string) {
+  return testRootFile(name, { sizeBytes: ENTRY_SIZE_BYTES })
 }
 
-function seedPane(
-  paneId: PaneId,
-  partial: Partial<ReturnType<typeof usePanesStore.getState>['panes']['left']>,
-) {
-  usePanesStore.setState((state) => ({
-    panes: {
-      ...state.panes,
-      [paneId]: { ...state.panes[paneId], ...partial },
-    },
-  }))
+function folder(name: string) {
+  return testRootFolder(name, { itemCount: ENTRY_ITEM_COUNT })
 }
 
 function dataTransfer() {
@@ -52,95 +42,65 @@ function dataTransfer() {
  */
 function nativeDragSession() {
   const paths: string[][] = []
-  let finish = () => {}
-  let fail: (error: unknown) => void = () => {}
-  const session = new Promise<void>((resolve, reject) => {
-    finish = resolve
-    fail = reject
-  })
+  const session = createDeferred<undefined>()
   ipc.override('start_native_drag', (payload) => {
     paths.push(payload.paths)
-    return session
+    return session.promise
   })
 
   return {
     paths,
     async end() {
-      finish()
+      session.resolve(undefined)
       await act(async () => {
-        await session
+        await session.promise
       })
     },
     async reject(error: unknown) {
-      fail(error)
+      session.reject(error)
       await act(async () => {
-        await session.catch(() => {})
+        await session.promise.catch(() => {})
       })
     },
   }
 }
 
 let nativeDrag: ReturnType<typeof nativeDragSession>
-let unsubscribeDragPositions: Promise<() => void>
+let pendingUnsubscribe: Promise<() => void>
 
 beforeEach(() => {
-  ipc.install()
-  usePanesStore.getState().reset()
-  useSelectionStore.getState().reset()
+  resetAppStores()
   useDragStore.getState().end()
   nativeDrag = nativeDragSession()
   endNativeDragBridge()
   // `App` owns this subscription in the real app.
-  unsubscribeDragPositions = subscribeNativeDragPositions()
+  pendingUnsubscribe = subscribeNativeDragPositions()
 })
 
 afterEach(async () => {
-  ;(await unsubscribeDragPositions)()
+  const stopListening = await pendingUnsubscribe
+  stopListening()
   restoreElementFromPoint()
 })
 
-/** A position payload that resolves to viewport point (x, y) — no window chrome. */
-function dragPosition(x: number, y: number, modifiers: Partial<DragModifierFlags> = {}) {
-  const ratio = window.devicePixelRatio || 1
-  return {
-    cursorX: x * ratio,
-    cursorY: y * ratio,
-    frameWidth: window.innerWidth * ratio,
-    frameHeight: window.innerHeight * ratio,
-    ctrlKey: false,
-    shiftKey: false,
-    altKey: false,
-    metaKey: false,
-    ...modifiers,
-  }
-}
-
-type DragModifierFlags = {
-  ctrlKey: boolean
-  shiftKey: boolean
-  altKey: boolean
-  metaKey: boolean
+async function emitDragPosition(point: ViewportPoint, options: DragPositionOptions = {}) {
+  await act(async () => {
+    ipc.emit('drag://position', dragPositionPayload(point, options))
+    await Promise.resolve()
+  })
 }
 
 /** Moves the OS drag pointer onto `element`, as Rust's position stream would. */
-async function dragPointerOnto(
-  element: Element,
-  modifiers: Partial<DragModifierFlags> = {},
-  x = 10,
-  y = 20,
-) {
+async function dragPointerOnto(element: Element, options: DragPositionOptions = {}) {
   mockElementFromPoint(() => element)
-  await act(async () => {
-    ipc.emit('drag://position', dragPosition(x, y, modifiers))
-    await Promise.resolve()
-  })
+  await emitDragPosition(POINTER_INSIDE_ROW, options)
 }
 
 describe('FilePane internal drag-and-drop', () => {
   it('moves a dropped item into a folder row on the same volume', async () => {
     const startOp = vi.fn(() => 'op-1')
     ipc.override('start_op', startOp)
-    seedPane('left', { path: 'C:\\root', entries: [entry('Alpha'), entry('Target', true)] })
+    setPaneState('left', { path: 'C:\\root', entries: [file('Alpha'), folder('Target')] })
 
     render(<FilePane paneId="left" />)
     const pane = within(screen.getByLabelText('Left pane'))
@@ -169,8 +129,11 @@ describe('FilePane internal drag-and-drop', () => {
   it('copies across volumes when dropped onto the other pane background', async () => {
     const startOp = vi.fn(() => 'op-2')
     ipc.override('start_op', startOp)
-    seedPane('left', { path: 'C:\\root', entries: [entry('Alpha')] })
-    seedPane('right', { path: 'D:\\dest', entries: [entry('Existing', false, 'D:\\dest')] })
+    setPaneState('left', { path: 'C:\\root', entries: [file('Alpha')] })
+    setPaneState('right', {
+      path: 'D:\\dest',
+      entries: [fileEntry(windowsChildPath(DESTINATION_PATH, 'Existing'), { id: 'Existing' })],
+    })
 
     render(
       <>
@@ -197,15 +160,11 @@ describe('FilePane internal drag-and-drop', () => {
   it('drags the whole selection when the grabbed row is part of it', async () => {
     const startOp = vi.fn(() => 'op-3')
     ipc.override('start_op', startOp)
-    seedPane('left', {
+    setPaneState('left', {
       path: 'C:\\root',
-      entries: [entry('Alpha'), entry('Beta'), entry('Target', true)],
+      entries: [file('Alpha'), file('Beta'), folder('Target')],
     })
-    useSelectionStore.getState().setSelection('left', {
-      selectedIds: ['Alpha', 'Beta'],
-      anchorId: 'Alpha',
-      focusedId: 'Beta',
-    })
+    selectEntries('left', ['Alpha', 'Beta'])
 
     render(<FilePane paneId="left" />)
     const pane = within(screen.getByLabelText('Left pane'))
@@ -227,7 +186,7 @@ describe('FilePane internal drag-and-drop', () => {
   it('rejects dropping a folder onto itself', async () => {
     const startOp = vi.fn(() => 'op-4')
     ipc.override('start_op', startOp)
-    seedPane('left', { path: 'C:\\root', entries: [entry('Self', true)] })
+    setPaneState('left', { path: 'C:\\root', entries: [folder('Self')] })
 
     render(<FilePane paneId="left" />)
     const self = within(screen.getByLabelText('Left pane')).getByRole('row', { name: /Self/ })
@@ -245,7 +204,7 @@ describe('FilePane internal drag-and-drop', () => {
 
 describe('FilePane drag-out to other applications', () => {
   it('hands the grabbed row to the OS as an absolute path', async () => {
-    seedPane('left', { path: 'C:\\root', entries: [entry('Alpha')] })
+    setPaneState('left', { path: 'C:\\root', entries: [file('Alpha')] })
 
     render(<FilePane paneId="left" />)
     const row = within(screen.getByLabelText('Left pane')).getByRole('row', { name: /Alpha/ })
@@ -266,12 +225,11 @@ describe('FilePane drag-out to other applications', () => {
   })
 
   it('hands the whole selection to the OS when the grabbed row is part of it', async () => {
-    seedPane('left', { path: 'C:\\root', entries: [entry('Alpha'), entry('Beta'), entry('Gamma')] })
-    useSelectionStore.getState().setSelection('left', {
-      selectedIds: ['Alpha', 'Gamma'],
-      anchorId: 'Alpha',
-      focusedId: 'Gamma',
+    setPaneState('left', {
+      path: 'C:\\root',
+      entries: [file('Alpha'), file('Beta'), file('Gamma')],
     })
+    selectEntries('left', ['Alpha', 'Gamma'])
 
     render(<FilePane paneId="left" />)
     const pane = within(screen.getByLabelText('Left pane'))
@@ -283,7 +241,7 @@ describe('FilePane drag-out to other applications', () => {
   })
 
   it('clears the drag state when the OS drag ends without an in-app drop', async () => {
-    seedPane('left', { path: 'C:\\root', entries: [entry('Alpha')] })
+    setPaneState('left', { path: 'C:\\root', entries: [file('Alpha')] })
 
     render(<FilePane paneId="left" />)
     const row = within(screen.getByLabelText('Left pane')).getByRole('row', { name: /Alpha/ })
@@ -297,7 +255,7 @@ describe('FilePane drag-out to other applications', () => {
   })
 
   it('clears the drag state when the OS refuses to start the drag', async () => {
-    seedPane('left', { path: 'C:\\root', entries: [entry('Alpha')] })
+    setPaneState('left', { path: 'C:\\root', entries: [file('Alpha')] })
 
     render(<FilePane paneId="left" />)
     const row = within(screen.getByLabelText('Left pane')).getByRole('row', { name: /Alpha/ })
@@ -311,9 +269,9 @@ describe('FilePane drag-out to other applications', () => {
   })
 
   it('never starts an OS drag for a trash row, which has no real path', async () => {
-    seedPane('left', {
+    setPaneState('left', {
       path: 'C:\\root',
-      entries: [{ ...entry('Deleted'), trashId: 'trash-1' }],
+      entries: [testRootFile('Deleted', { sizeBytes: ENTRY_SIZE_BYTES, trashId: 'trash-1' })],
     })
 
     render(<FilePane paneId="left" />)
@@ -330,7 +288,7 @@ describe('FilePane in-app drops during an OS-owned drag', () => {
   it('highlights a folder row the OS pointer moves over and drops onto it', async () => {
     const startOp = vi.fn(() => 'op-native-1')
     ipc.override('start_op', startOp)
-    seedPane('left', { path: 'C:\\root', entries: [entry('Alpha'), entry('Target', true)] })
+    setPaneState('left', { path: 'C:\\root', entries: [file('Alpha'), folder('Target')] })
 
     render(<FilePane paneId="left" />)
     const pane = within(screen.getByLabelText('Left pane'))
@@ -363,7 +321,7 @@ describe('FilePane in-app drops during an OS-owned drag', () => {
   it('drops nothing when the drag ends outside the window', async () => {
     const startOp = vi.fn(() => 'op-native-2')
     ipc.override('start_op', startOp)
-    seedPane('left', { path: 'C:\\root', entries: [entry('Alpha'), entry('Target', true)] })
+    setPaneState('left', { path: 'C:\\root', entries: [file('Alpha'), folder('Target')] })
 
     render(<FilePane paneId="left" />)
     const pane = within(screen.getByLabelText('Left pane'))
@@ -375,10 +333,7 @@ describe('FilePane in-app drops during an OS-owned drag', () => {
     await dragPointerOnto(pane.getByRole('row', { name: /Target/ }))
     // Pointer leaves the webview — the file belongs to whatever app is under it.
     mockElementFromPoint(() => null)
-    await act(async () => {
-      ipc.emit('drag://position', dragPosition(4000, 20))
-      await Promise.resolve()
-    })
+    await emitDragPosition(POINTER_OUTSIDE_WINDOW)
 
     await nativeDrag.end()
 
@@ -389,7 +344,7 @@ describe('FilePane in-app drops during an OS-owned drag', () => {
   it('honours a modifier pressed after the drag has already started', async () => {
     const startOp = vi.fn(() => 'op-native-3')
     ipc.override('start_op', startOp)
-    seedPane('left', { path: 'C:\\root', entries: [entry('Alpha'), entry('Target', true)] })
+    setPaneState('left', { path: 'C:\\root', entries: [file('Alpha'), folder('Target')] })
 
     render(<FilePane paneId="left" />)
     const pane = within(screen.getByLabelText('Left pane'))
@@ -412,7 +367,7 @@ describe('FilePane in-app drops during an OS-owned drag', () => {
 
 describe('FilePane drag cursor badge', () => {
   it('reports the operation the hovered drop target resolved', async () => {
-    seedPane('left', { path: 'C:\\root', entries: [entry('Alpha'), entry('Target', true)] })
+    setPaneState('left', { path: 'C:\\root', entries: [file('Alpha'), folder('Target')] })
 
     render(<FilePane paneId="left" />)
     const pane = within(screen.getByLabelText('Left pane'))
@@ -431,7 +386,7 @@ describe('FilePane drag cursor badge', () => {
   })
 
   it('shows nothing over a target that rejects the drop', async () => {
-    seedPane('left', { path: 'C:\\root', entries: [entry('Self', true)] })
+    setPaneState('left', { path: 'C:\\root', entries: [folder('Self')] })
 
     render(<FilePane paneId="left" />)
     const self = within(screen.getByLabelText('Left pane')).getByRole('row', { name: /Self/ })
@@ -446,7 +401,7 @@ describe('FilePane drag cursor badge', () => {
   })
 
   it('clears the badge when the drag ends', async () => {
-    seedPane('left', { path: 'C:\\root', entries: [entry('Alpha'), entry('Target', true)] })
+    setPaneState('left', { path: 'C:\\root', entries: [file('Alpha'), folder('Target')] })
 
     render(<FilePane paneId="left" />)
     const pane = within(screen.getByLabelText('Left pane'))

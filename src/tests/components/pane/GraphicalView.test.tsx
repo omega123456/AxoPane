@@ -2,65 +2,28 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createRef } from 'react'
 import { vi } from 'vitest'
 import { GraphicalView, type GraphicalViewHandle } from '@/components/pane/GraphicalView'
-import type { FileRowActions } from '@/components/pane/FileRow'
 import type { DirectoryEntry } from '@/lib/types/ipc'
 import type { PaneState } from '@/types/pane'
-import { mockComputedWidth } from '@/tests/element-width'
+import { createPane } from '@/stores/panes/pane-state'
+import { mockGridViewport, type Restore } from '@/tests/utils/dom-stubs'
+import { fileRowActions } from '@/tests/utils/file-row-actions'
+import { fileEntry } from '@/tests/utils/entry-fixtures'
 
 function entries(count: number): DirectoryEntry[] {
-  return Array.from({ length: count }, (_, index) => ({
-    id: `entry-${index}`,
-    name: `Entry ${index}`,
-    path: `C:\\root\\Entry ${index}`,
-    isDir: false,
-    sizeBytes: index,
-    itemCount: null,
-    typeLabel: 'File',
-    modifiedAt: null,
-    createdAt: null,
-    attributes: [],
-    isHidden: false,
-    isSystem: false,
-  }))
-}
-
-function actions(): FileRowActions {
-  return {
-    onPointerDown: vi.fn(),
-    onActivate: vi.fn(),
-    onClick: vi.fn(),
-    onContextMenu: vi.fn(),
-    onMiddleClick: vi.fn(),
-    onDragStart: vi.fn(),
-    onDragEnd: vi.fn(),
-    onDragEnter: vi.fn(),
-    onDragOver: vi.fn(),
-    onDragLeave: vi.fn(),
-    onDrop: vi.fn(),
-    onRenameChange: vi.fn(),
-    onRenameSubmit: vi.fn(),
-    onRenameCancel: vi.fn(),
-    onRenameBlur: vi.fn(),
-  }
+  return Array.from({ length: count }, (_, index) =>
+    fileEntry(`C:\\root\\Entry ${index}`, {
+      id: `entry-${index}`,
+      name: `Entry ${index}`,
+      sizeBytes: index,
+    }),
+  )
 }
 
 function pane(items = entries(10), focusedEntryId: string | null = null): PaneState {
   return {
-    id: 'left',
-    title: 'Left',
-    path: 'C:\\root',
+    ...createPane('left', 'Left', 'C:\\root'),
     entries: items,
-    focusedEntryId,
-    sortKey: 'name',
-    sortDirection: 'asc',
-    filterDraft: '',
-    filterApplied: '',
-    typing: false,
-    loading: false,
-    itemsSortStatus: 'idle',
-    error: null,
-    listRequestId: 0,
-    scrollPositions: {},
+    focusedEntryId: focusedEntryId,
   }
 }
 
@@ -79,7 +42,7 @@ function renderView(overrides: Partial<React.ComponentProps<typeof GraphicalView
         cutEntryPaths={new Set()}
         dropTargetEntryId={null}
         rename={null}
-        actions={actions()}
+        actions={fileRowActions()}
         onVisibleRangeChange={onVisibleRangeChange}
         onFocusEntry={onFocusEntry}
         {...overrides}
@@ -88,23 +51,21 @@ function renderView(overrides: Partial<React.ComponentProps<typeof GraphicalView
   }
 }
 
+const GRID_WIDTH = 640
+const GRID_HEIGHT = 480
+const NARROWER_THAN_ONE_CELL_WIDTH = 80
+
+let restoreViewport: Restore = () => {}
+
 describe('GraphicalView', () => {
   beforeEach(() => {
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
-      x: 0,
-      y: 0,
-      width: 640,
-      height: 480,
-      top: 0,
-      left: 0,
-      right: 640,
-      bottom: 480,
-      toJSON: () => ({}),
-    })
-    mockComputedWidth(640)
+    restoreViewport = mockGridViewport(GRID_WIDTH, GRID_HEIGHT)
   })
 
-  afterEach(() => vi.restoreAllMocks())
+  afterEach(() => {
+    restoreViewport()
+    vi.restoreAllMocks()
+  })
 
   it('uses responsive grid columns and row-major accessibility positions without a Parent item', async () => {
     renderView()
@@ -116,18 +77,8 @@ describe('GraphicalView', () => {
   })
 
   it('falls back to one column when the pane is narrower than one complete cell', async () => {
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
-      x: 0,
-      y: 0,
-      width: 80,
-      height: 480,
-      top: 0,
-      left: 0,
-      right: 80,
-      bottom: 480,
-      toJSON: () => ({}),
-    })
-    mockComputedWidth(80)
+    restoreViewport()
+    restoreViewport = mockGridViewport(NARROWER_THAN_ONE_CELL_WIDTH, GRID_HEIGHT)
     renderView()
     await waitFor(() => expect(screen.getByRole('grid')).toHaveAttribute('aria-colcount', '1'))
   })
@@ -174,7 +125,7 @@ describe('GraphicalView', () => {
         cutEntryPaths={new Set()}
         dropTargetEntryId={null}
         rename={null}
-        actions={actions()}
+        actions={fileRowActions()}
         onVisibleRangeChange={view.onVisibleRangeChange}
         onFocusEntry={view.onFocusEntry}
       />,

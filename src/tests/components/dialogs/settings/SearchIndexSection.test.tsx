@@ -2,11 +2,14 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { SettingsModal } from '@/components/dialogs/SettingsModal'
-import type { AppConfig, IndexExclusionOutcome, IndexExclusionOutcomeKind } from '@/lib/types/ipc'
-import { ipc } from '@/tests/ipc-mock'
+import type { IndexExclusionOutcome, IndexExclusionOutcomeKind } from '@/lib/types/ipc'
+import { ipc, echoSavedConfig } from '@/tests/ipc-mock'
 import { useConfigStore } from '@/stores/config-store'
 import { usePanesStore } from '@/stores/panes-store'
 import { useSettingsStore } from '@/stores/settings-store'
+import { APP_VERSION_LABEL } from '@/tests/utils/fixture-constants'
+import { macIndexStatus } from '@/tests/utils/index-status-fixtures'
+import { resetAppStores } from '@/tests/utils/stores'
 
 const BUILD_CACHE = '/Users/alex/Projects/app/build-cache'
 const NODE_MODULES = '/Users/alex/Projects/web/node_modules'
@@ -31,7 +34,7 @@ async function openSearchIndex(exclusions: string[] = []) {
   useConfigStore.setState({ indexExclusions: exclusions })
   useSettingsStore.getState().open('searchIndex')
   render(<SettingsModal />)
-  await screen.findByText('AxoPane 0.1.0')
+  await screen.findByText(APP_VERSION_LABEL)
 }
 
 function indexSwitch(name: 'Folder index' | 'File index') {
@@ -45,12 +48,11 @@ function savedIndexToggles() {
 
 function showIndexAsOff() {
   usePanesStore.setState({
-    folderSizeIndexStatus: {
-      backend: 'macIndex',
+    folderSizeIndexStatus: macIndexStatus({
       isAvailable: false,
       state: 'off',
       fileNamesAvailable: false,
-    },
+    }),
   })
 }
 
@@ -76,18 +78,11 @@ function announcement() {
 
 describe('SearchIndexSection', () => {
   beforeEach(() => {
-    ipc.install()
-    ipc.override('save_config', (payload) => payload.config)
+    resetAppStores()
+    echoSavedConfig()
     useSettingsStore.getState().close()
-    useConfigStore.getState().reset()
-    usePanesStore.getState().reset()
     usePanesStore.setState({
-      folderSizeIndexStatus: {
-        backend: 'macIndex',
-        isAvailable: true,
-        state: 'upToDate',
-        fileNamesAvailable: true,
-      },
+      folderSizeIndexStatus: macIndexStatus(),
     })
   })
 
@@ -111,8 +106,7 @@ describe('SearchIndexSection', () => {
 
   it('turns on the folder index alone and saves it', async () => {
     const user = userEvent.setup()
-    const save = vi.fn((payload: { config: AppConfig }) => payload.config)
-    ipc.override('save_config', save)
+    const save = echoSavedConfig()
     showIndexAsOff()
     await openSearchIndex()
 
@@ -245,39 +239,34 @@ describe('SearchIndexSection', () => {
   })
 
   it.each([
-    [
-      'insideExisting',
-      { path: `${NODE_MODULES}/react`, outcome: 'insideExisting', detail: NODE_MODULES },
-      'info',
-      'Already inside node_modules, which is excluded. Remove that exclusion to index this folder.',
-    ],
-    [
-      'alwaysSkipped',
-      { path: '/Volumes', outcome: 'alwaysSkipped' },
-      'info',
-      'AxoPane always skips /Volumes.',
-    ],
-    [
-      'rootRejected',
-      { path: '/', outcome: 'rootRejected' },
-      'danger',
-      "You can't exclude the whole disk.",
-    ],
-    [
-      'notFound',
-      { path: '/Users/alex/missing', outcome: 'notFound' },
-      'danger',
-      "/Users/alex/missing doesn't exist.",
-    ],
-    [
-      'notAFolder',
-      { path: '/Users/alex/notes.txt', outcome: 'notAFolder' },
-      'danger',
-      '/Users/alex/notes.txt is not a folder.',
-    ],
+    {
+      outcome: { path: `${NODE_MODULES}/react`, outcome: 'insideExisting', detail: NODE_MODULES },
+      tone: 'info',
+      text: 'Already inside node_modules, which is excluded. Remove that exclusion to index this folder.',
+    },
+    {
+      outcome: { path: '/Volumes', outcome: 'alwaysSkipped' },
+      tone: 'info',
+      text: 'AxoPane always skips /Volumes.',
+    },
+    {
+      outcome: { path: '/', outcome: 'rootRejected' },
+      tone: 'danger',
+      text: "You can't exclude the whole disk.",
+    },
+    {
+      outcome: { path: '/Users/alex/missing', outcome: 'notFound' },
+      tone: 'danger',
+      text: "/Users/alex/missing doesn't exist.",
+    },
+    {
+      outcome: { path: '/Users/alex/notes.txt', outcome: 'notAFolder' },
+      tone: 'danger',
+      text: '/Users/alex/notes.txt is not a folder.',
+    },
   ] as const)(
-    'reports %s without adding anything and keeps focus in the field',
-    async (_kind, outcome, tone, text) => {
+    'reports $outcome.outcome without adding anything and keeps focus in the field',
+    async ({ outcome, tone, text }) => {
       const user = userEvent.setup()
       respondToAdd([outcome as IndexExclusionOutcome])
       await openSearchIndex([NODE_MODULES])
@@ -407,9 +396,9 @@ describe('SearchIndexSection', () => {
 
   it('keeps the list and shows nothing when the commands fail', async () => {
     const user = userEvent.setup()
-    ipc.override('remove_index_exclusion', () => Promise.reject(new Error('unsupported')))
-    ipc.override('add_index_exclusion', () => Promise.reject(new Error('unsupported')))
-    ipc.override('pick_index_exclusions', () => Promise.reject(new Error('unsupported')))
+    ipc.reject('remove_index_exclusion', new Error('unsupported'))
+    ipc.reject('add_index_exclusion', new Error('unsupported'))
+    ipc.reject('pick_index_exclusions', new Error('unsupported'))
     await openSearchIndex([BUILD_CACHE])
 
     await user.click(removeButton(BUILD_CACHE))
@@ -424,14 +413,13 @@ describe('SearchIndexSection', () => {
 
   it('keeps the warning row in place when Try again fails', async () => {
     const user = userEvent.setup()
-    ipc.override('retry_folder_size_index', () => Promise.reject(new Error('unsupported')))
+    ipc.reject('retry_folder_size_index', new Error('unsupported'))
     usePanesStore.setState({
-      folderSizeIndexStatus: {
-        backend: 'macIndex',
+      folderSizeIndexStatus: macIndexStatus({
         isAvailable: false,
         state: 'unavailable',
         fileNamesAvailable: false,
-      },
+      }),
     })
     await openSearchIndex()
 

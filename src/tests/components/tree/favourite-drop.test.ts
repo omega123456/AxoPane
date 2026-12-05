@@ -1,10 +1,11 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi, onTestFinished } from 'vitest'
 import {
   canDropOnFavourite,
   dropAtFavouritesEnd,
   dropOntoFavourite,
 } from '@/components/tree/favourite-drop'
 import { useConfigStore } from '@/stores/config-store'
+import { stubStoreAction } from '@/tests/utils/stores'
 
 const SLOT = { path: '/fav', index: 2 }
 const ORIGINAL_CONFIG = useConfigStore.getState()
@@ -32,7 +33,7 @@ describe('favourite drop', () => {
 
   it('reorders a dragged favourite unless it is dropped on itself', async () => {
     const reorderFavourite = vi.fn(async () => undefined)
-    useConfigStore.setState({ reorderFavourite })
+    onTestFinished(stubStoreAction(useConfigStore, 'reorderFavourite', reorderFavourite))
     await dropOntoFavourite({ kind: 'favourite', path: '/a' }, SLOT)
     await dropOntoFavourite({ kind: 'favourite', path: '/fav' }, SLOT)
     expect(reorderFavourite).toHaveBeenCalledTimes(1)
@@ -41,7 +42,7 @@ describe('favourite drop', () => {
 
   it('adds dropped folders in order at the slot and ignores files', async () => {
     const addFavourite = vi.fn(async () => undefined)
-    useConfigStore.setState({ addFavourite })
+    onTestFinished(stubStoreAction(useConfigStore, 'addFavourite', addFavourite))
     const drag = fileTransfer([
       { path: '/one', isDir: true },
       { path: '/file', isDir: false },

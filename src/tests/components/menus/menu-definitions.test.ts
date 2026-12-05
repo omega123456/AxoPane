@@ -5,22 +5,11 @@ import {
   resolveMenuTarget,
 } from '@/components/menus/menu-definitions'
 import { usePanesStore } from '@/stores/panes-store'
-import { useSelectionStore } from '@/stores/selection-store'
+import { directoryEntry } from '@/tests/utils/entry-fixtures'
+import { resetAppStores, selectEntries, setPaneState } from '@/tests/utils/stores'
+import { volumeInfo } from '@/tests/utils/volume-fixtures'
 
-const folderEntry = {
-  id: 'docs',
-  name: 'Documents',
-  path: 'C:\\Users\\Omega\\Documents',
-  isDir: true,
-  sizeBytes: null,
-  itemCount: 3,
-  typeLabel: 'Folder',
-  modifiedAt: null,
-  createdAt: null,
-  attributes: [],
-  isHidden: false,
-  isSystem: false,
-}
+const folderEntry = directoryEntry('C:\\Users\\Omega\\Documents', { id: 'docs', itemCount: 3 })
 
 const fileEntry = {
   ...folderEntry,
@@ -33,16 +22,11 @@ const fileEntry = {
 
 describe('menu definitions', () => {
   beforeEach(() => {
-    usePanesStore.getState().reset()
-    useSelectionStore.getState().reset()
+    resetAppStores()
   })
 
   it('resolves multi-select targets when the right-clicked entry is inside the current selection', () => {
-    useSelectionStore.getState().setSelection('left', {
-      selectedIds: [folderEntry.id, fileEntry.id],
-      anchorId: folderEntry.id,
-      focusedId: fileEntry.id,
-    })
+    selectEntries('left', [folderEntry.id, fileEntry.id])
     expect(resolveMenuTarget('left', folderEntry)).toEqual({ kind: 'multi' })
     expect(resolveMenuTarget('left')).toEqual({ kind: 'multi' })
   })
@@ -62,31 +46,9 @@ describe('menu definitions', () => {
   })
 
   it('builds native enrichment requests for file, mixed multi-select, tree, and tab targets', () => {
-    usePanesStore.setState((state) => ({
-      panes: {
-        ...state.panes,
-        left: {
-          ...state.panes.left,
-          path: 'C:\\Users\\Omega',
-          entries: [folderEntry, fileEntry],
-        },
-      },
-      volumes: [
-        {
-          mountRoot: 'C:\\',
-          label: 'Windows',
-          totalBytes: 1,
-          freeBytes: 1,
-          isNetwork: false,
-          isRemovable: false,
-        },
-      ],
-    }))
-    useSelectionStore.getState().setSelection('left', {
-      selectedIds: [folderEntry.id, fileEntry.id],
-      anchorId: folderEntry.id,
-      focusedId: fileEntry.id,
-    })
+    setPaneState('left', { path: 'C:\\Users\\Omega', entries: [folderEntry, fileEntry] })
+    usePanesStore.setState({ volumes: [volumeInfo()] })
+    selectEntries('left', [folderEntry.id, fileEntry.id])
 
     expect(
       buildContextMenuContent('left', { kind: 'file', entry: fileEntry }, 'windows').nativeRequest,

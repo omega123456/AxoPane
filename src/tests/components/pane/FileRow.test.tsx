@@ -2,54 +2,27 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { parseISO } from 'date-fns'
 import { useState } from 'react'
 import { afterEach, beforeEach, vi } from 'vitest'
-import { FileRow, type FileRowActions } from '@/components/pane/FileRow'
+import { FileRow } from '@/components/pane/FileRow'
 import type { DirectoryEntry } from '@/lib/types/ipc'
 import * as configStoreModule from '@/stores/config-store'
 import { useConfigStore } from '@/stores/config-store'
-import { useLayoutStore } from '@/stores/layout-store'
+import { fileRowActions } from '@/tests/utils/file-row-actions'
+import { fileEntry } from '@/tests/utils/entry-fixtures'
+import { resetAppStores } from '@/tests/utils/stores'
 
 function makeEntry(overrides: Partial<DirectoryEntry> = {}): DirectoryEntry {
-  return {
+  return fileEntry('C:\\root\\Doc.txt', {
     id: 'doc',
-    name: 'Doc.txt',
-    path: 'C:\\root\\Doc.txt',
-    isDir: false,
     sizeBytes: 2048,
-    itemCount: null,
     typeLabel: 'TXT file',
     modifiedAt: '2026-06-20T14:05:09Z',
     createdAt: '2026-06-01T09:00:00Z',
-    attributes: [],
-    isHidden: false,
-    isSystem: false,
     ...overrides,
-  }
-}
-
-function makeActions(overrides: Partial<FileRowActions> = {}): FileRowActions {
-  return {
-    onPointerDown: vi.fn(),
-    onActivate: vi.fn(),
-    onClick: vi.fn(),
-    onContextMenu: vi.fn(),
-    onMiddleClick: vi.fn(),
-    onDragStart: vi.fn(),
-    onDragEnd: vi.fn(),
-    onDragEnter: vi.fn(),
-    onDragOver: vi.fn(),
-    onDragLeave: vi.fn(),
-    onDrop: vi.fn(),
-    onRenameChange: vi.fn(),
-    onRenameSubmit: vi.fn(),
-    onRenameCancel: vi.fn(),
-    onRenameBlur: vi.fn(),
-    ...overrides,
-  }
+  })
 }
 
 beforeEach(() => {
-  useLayoutStore.getState().reset()
-  useConfigStore.getState().reset()
+  resetAppStores()
 })
 
 afterEach(() => {
@@ -66,7 +39,7 @@ describe('FileRow date column', () => {
         isActivePane
         isFocused={false}
         isSelected={false}
-        actions={makeActions()}
+        actions={fileRowActions()}
       />,
     )
 
@@ -84,7 +57,7 @@ describe('FileRow date column', () => {
         isActivePane
         isFocused={false}
         isSelected={false}
-        actions={makeActions()}
+        actions={fileRowActions()}
       />,
     )
 
@@ -108,7 +81,7 @@ describe('FileRow date column', () => {
         isActivePane
         isFocused={false}
         isSelected={false}
-        actions={makeActions()}
+        actions={fileRowActions()}
       />,
     )
 
@@ -126,7 +99,7 @@ describe('FileRow drag-and-drop', () => {
         isFocused={false}
         isSelected={false}
         draggable
-        actions={makeActions({ onDragStart })}
+        actions={fileRowActions({ onDragStart })}
       />,
     )
 
@@ -145,7 +118,7 @@ describe('FileRow drag-and-drop', () => {
         isActivePane
         isFocused={false}
         isSelected={false}
-        actions={makeActions()}
+        actions={fileRowActions()}
       />,
     )
     expect(screen.getByRole('row')).not.toHaveClass('ring-light-accent dark:ring-dark-accent')
@@ -157,7 +130,7 @@ describe('FileRow drag-and-drop', () => {
         isFocused={false}
         isSelected={false}
         isDropTarget
-        actions={makeActions()}
+        actions={fileRowActions()}
       />,
     )
     expect(screen.getByRole('row')).toHaveClass('ring-light-accent dark:ring-dark-accent')
@@ -175,7 +148,7 @@ describe('FileRow action dispatcher', () => {
         isActivePane
         isFocused={false}
         isSelected={false}
-        actions={makeActions({ onClick, onContextMenu, onActivate })}
+        actions={fileRowActions({ onClick, onContextMenu, onActivate })}
       />,
     )
 
@@ -200,7 +173,7 @@ describe('FileRow action dispatcher', () => {
         isActivePane
         isFocused={false}
         isSelected={false}
-        actions={makeActions({ onPointerDown, onDragEnd })}
+        actions={fileRowActions({ onPointerDown, onDragEnd })}
       />,
     )
 
@@ -220,7 +193,7 @@ describe('FileRow action dispatcher', () => {
         isActivePane
         isFocused={false}
         isSelected={false}
-        actions={makeActions({ onMiddleClick })}
+        actions={fileRowActions({ onMiddleClick })}
       />,
     )
 
@@ -240,7 +213,7 @@ describe('FileRow action dispatcher', () => {
         isActivePane
         isFocused={false}
         isSelected={false}
-        actions={makeActions({ onMiddleClick })}
+        actions={fileRowActions({ onMiddleClick })}
       />,
     )
 
@@ -263,7 +236,7 @@ describe('FileRow action dispatcher', () => {
         isActivePane
         isFocused={false}
         isSelected={false}
-        actions={makeActions({ onDragEnter, onDragOver, onDragLeave, onDrop })}
+        actions={fileRowActions({ onDragEnter, onDragOver, onDragLeave, onDrop })}
       />,
     )
 
@@ -294,7 +267,7 @@ describe('FileRow rename mode', () => {
         isFocused={false}
         isSelected={false}
         rename={{ value: 'Doc.txt', busy: false, error: null }}
-        actions={makeActions({
+        actions={fileRowActions({
           onRenameChange,
           onRenameSubmit,
           onRenameCancel,
@@ -328,7 +301,7 @@ describe('FileRow rename mode', () => {
         isFocused={false}
         isSelected={false}
         rename={{ value: 'Doc', busy: false, error: 'Name already exists' }}
-        actions={makeActions()}
+        actions={fileRowActions()}
       />,
     )
 
@@ -355,7 +328,7 @@ describe('FileRow memoization', () => {
     // detail beyond "FileRow calls useConfigStore every time it renders".
     const configStoreSpy = vi.spyOn(configStoreModule, 'useConfigStore')
     const renderCountAtStart = configStoreSpy.mock.calls.length
-    const actions = makeActions()
+    const actions = fileRowActions()
     const entry = makeEntry()
 
     function Harness() {

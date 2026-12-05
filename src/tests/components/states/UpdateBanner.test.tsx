@@ -3,18 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, vi } from 'vitest'
 import { UpdateBanner } from '@/components/states/UpdateBanner'
 import { useUpdaterStore } from '@/stores/updater-store'
-import type { AppUpdate } from '@/lib/updater'
-
-function fakeUpdate(overrides: Partial<AppUpdate> = {}): AppUpdate {
-  return {
-    currentVersion: '0.1.0',
-    version: '0.2.0',
-    body: 'Fixes',
-    date: '2026-06-24',
-    downloadAndInstall: vi.fn(() => Promise.resolve()),
-    ...overrides,
-  }
-}
+import { appUpdate } from '@/tests/utils/update-fixtures'
 
 beforeEach(() => {
   useUpdaterStore.getState().dismiss()
@@ -32,7 +21,7 @@ describe('UpdateBanner', () => {
     vi.spyOn(useUpdaterStore.getState(), 'downloadAndInstall').mockImplementation(
       downloadAndInstall,
     )
-    const update = fakeUpdate()
+    const update = appUpdate()
     useUpdaterStore.getState().setAvailable(update, {
       currentVersion: '0.1.0',
       version: '0.2.0',
@@ -50,7 +39,7 @@ describe('UpdateBanner', () => {
   })
 
   it('renders an install failure message', () => {
-    const update = fakeUpdate()
+    const update = appUpdate()
     useUpdaterStore.getState().setAvailable(update, { currentVersion: '0.1.0', version: '0.2.0' })
     useUpdaterStore.getState().setStatus('error', 'network down')
 
@@ -66,7 +55,7 @@ describe('UpdateBanner', () => {
     const user = userEvent.setup()
     useUpdaterStore
       .getState()
-      .setAvailable(fakeUpdate(), { currentVersion: '0.1.0', version: '0.2.0' })
+      .setAvailable(appUpdate(), { currentVersion: '0.1.0', version: '0.2.0' })
 
     render(<UpdateBanner />)
     await user.click(screen.getByRole('button', { name: /dismiss update banner/i }))

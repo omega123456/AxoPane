@@ -9,6 +9,8 @@ import {
 import type { SearchHit } from '@/lib/types/ipc'
 import { useErrorToastStore } from '@/stores/error-toast-store'
 import { usePanesStore } from '@/stores/panes-store'
+import { stubStoreAction } from '@/tests/utils/stores'
+import { type Restore } from '@/tests/utils/dom-stubs'
 
 const folder: SearchHit = {
   path: 'C:\\Users\\alex\\Invoices',
@@ -32,19 +34,22 @@ type PanesState = ReturnType<typeof usePanesStore.getState>
 
 let navigatePane: ReturnType<typeof vi.fn<PanesState['navigatePane']>>
 let openTabFromPath: ReturnType<typeof vi.fn<PanesState['openTabFromPath']>>
-const original = usePanesStore.getState()
+let restorePaneActions: Restore[] = []
 
 beforeEach(() => {
   navigatePane = vi.fn<PanesState['navigatePane']>(() => Promise.resolve())
   openTabFromPath = vi.fn<PanesState['openTabFromPath']>(() => Promise.resolve())
-  usePanesStore.setState({ activePaneId: 'left', navigatePane, openTabFromPath })
+  usePanesStore.setState({ activePaneId: 'left' })
+  restorePaneActions = [
+    stubStoreAction(usePanesStore, 'navigatePane', navigatePane),
+    stubStoreAction(usePanesStore, 'openTabFromPath', openTabFromPath),
+  ]
 })
 
 afterEach(() => {
-  usePanesStore.setState({
-    navigatePane: original.navigatePane,
-    openTabFromPath: original.openTabFromPath,
-  })
+  for (const restore of restorePaneActions) {
+    restore()
+  }
 })
 
 describe('activateSearchHit', () => {
@@ -82,7 +87,7 @@ describe('activateSearchHit', () => {
     await activateSearchHit(file, 'open')
     expect(opened).toEqual([file.path])
 
-    ipc.override('open_path', () => Promise.reject(new Error('no app')))
+    ipc.reject('open_path', new Error('no app'))
     await expect(activateSearchHit(file, 'open')).resolves.toBeUndefined()
     expect(navigatePane).not.toHaveBeenCalled()
     expect(useErrorToastStore.getState().message).toBe('no app')

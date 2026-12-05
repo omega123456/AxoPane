@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, vi } from 'vitest'
 import { waitFor } from '@testing-library/react'
-import { ipc } from '@/tests/ipc-mock'
+import { ipc, captureFrontendLog, echoSavedConfig, echoSavedSession } from '@/tests/ipc-mock'
 import { invokeCommand, subscribeToEvent } from '@/lib/ipc/client'
 import {
   cancelSize,
@@ -34,10 +34,33 @@ import {
   onThumbnailState,
 } from '@/lib/ipc/events'
 import { invokePlaywrightCommand, listenPlaywrightEvent } from '@/lib/ipc/playwright-ipc-mock'
+import type { DirPatchEvent, ListDirRequest } from '@/lib/types/ipc'
+import type { PlaywrightScenario } from '@/tests/playwright-fixtures'
+import { appConfig } from '@/tests/utils/config-fixtures'
+import { volumeInfo } from '@/tests/utils/volume-fixtures'
 
-beforeEach(() => {
-  ipc.install()
-})
+const LIST_REQUEST: ListDirRequest = {
+  path: 'C:\\x',
+  sortKey: 'name',
+  sortDirection: 'asc',
+  filter: '',
+  showHidden: false,
+  includeItemCounts: true,
+}
+
+const WATCH_TARGET = { tabId: 't', ...LIST_REQUEST }
+
+const EMPTY_WATCH_PATCH: DirPatchEvent = {
+  tabId: 't',
+  path: 'p',
+  reason: 'watch',
+  changed: [],
+  removed: [],
+}
+
+function setPlaywrightScenario(scenario: PlaywrightScenario) {
+  window.__PLAYWRIGHT_IPC_SCENARIO__ = scenario
+}
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -55,16 +78,7 @@ describe('ipc client + command wrappers (Tauri IPC bridge)', () => {
 
   it('passes payloads for request commands', async () => {
     ipc.override('list_dir', (payload) => ({ path: payload.path, entries: [] }))
-    await expect(
-      listDir({
-        path: 'C:\\x',
-        sortKey: 'name',
-        sortDirection: 'asc',
-        filter: '',
-        showHidden: false,
-        includeItemCounts: true,
-      }),
-    ).resolves.toEqual({ path: 'C:\\x', entries: [] })
+    await expect(listDir(LIST_REQUEST)).resolves.toEqual({ path: 'C:\\x', entries: [] })
 
     ipc.override('cancel_size', (payload) => ({ cancelled: payload.path === 'C:\\x' }))
     await expect(cancelSize('C:\\x')).resolves.toEqual({ cancelled: true })
@@ -72,15 +86,10 @@ describe('ipc client + command wrappers (Tauri IPC bridge)', () => {
     ipc.override('cancel_sizes', (payload) => ({ cancelled: payload.paths.length }))
     await expect(cancelSizes(['C:\\x', 'C:\\y'])).resolves.toEqual({ cancelled: 2 })
 
-    ipc.override('request_folder_size', () => undefined)
-    ipc.override('request_folder_sizes', () => undefined)
-    ipc.override('request_visible_item_counts', () => undefined)
     ipc.override('request_thumbnails', (payload) => ({
       revision: payload.revision,
       acceptedCount: payload.candidates.length,
     }))
-    ipc.override('cancel_thumbnails', () => undefined)
-    ipc.override('open_path', () => undefined)
     let lastSetTabWatchPayload: unknown
     ipc.override('set_tab_watch', (payload) => {
       lastSetTabWatchPayload = payload
@@ -116,35 +125,15 @@ describe('ipc client + command wrappers (Tauri IPC bridge)', () => {
     })
 
     await expect(
-      setTabWatch(
-        {
-          tabId: 't',
-          path: 'C:\\x',
-          sortKey: 'name',
-          sortDirection: 'asc',
-          filter: '',
-          showHidden: false,
-          includeItemCounts: true,
-        },
-        [],
-        { tabId: 't', requestId: 9, path: 'C:\\x' },
-      ),
+      setTabWatch(WATCH_TARGET, [], { tabId: 't', requestId: 9, path: 'C:\\x' }),
     ).resolves.toBeUndefined()
     expect(lastSetTabWatchPayload).toEqual({
-      target: {
-        tabId: 't',
-        path: 'C:\\x',
-        sortKey: 'name',
-        sortDirection: 'asc',
-        filter: '',
-        showHidden: false,
-        includeItemCounts: true,
-      },
+      target: WATCH_TARGET,
       seedReference: { tabId: 't', requestId: 9, path: 'C:\\x' },
       entries: [],
     })
 
-    ipc.override('save_config', (payload) => payload.config)
+    echoSavedConfig()
     await expect(
       sortActiveItems({
         context: { paneId: 'left', tabId: 'left-1', requestId: 4, path: 'C:\\x' },
@@ -160,70 +149,22 @@ describe('ipc client + command wrappers (Tauri IPC bridge)', () => {
     })
 
     await expect(
-      saveConfig({
-        theme: 'light',
-        showHiddenFiles: true,
-        dismissedEverythingBanner: false,
-        updateCheckInterval: '1d',
-        logLevel: 'info',
-        dateFormat: 'ymd',
-        showTime: false,
-        showSeconds: false,
-        relativeDates: false,
-        autoFolderSize: true,
-        autoExpandActiveQueueToasts: false,
-        favourites: [],
-        favouriteNames: {},
-        favouritesCollapsed: false,
-        indexExclusions: [],
-        indexFolders: false,
-        indexFiles: false,
-        keybindings: {},
-        columns: [],
-        layout: {
-          detailsVisible: false,
-          treeWidthPx: 204,
-          favouritesHeightPx: 112,
-          paneSplit: 0.5,
-          columnWidths: {
-            name: 320,
-            size: 96,
-            items: 72,
-            type: 136,
-            modified: 128,
-            created: 128,
-          },
-          defaultPaneMode: 'dual',
-          defaultViewMode: 'details',
-          restoreSession: true,
-          zoom: '100',
-        },
-      }),
+      saveConfig(appConfig({ theme: 'light', showHiddenFiles: true })),
     ).resolves.toHaveProperty('theme', 'light')
 
-    ipc.override('save_session', (payload) => payload.session)
+    echoSavedSession()
     await expect(
       saveSession({ activePane: 'left', leftPath: 'a', rightPath: 'b' }),
     ).resolves.toHaveProperty('activePane', 'left')
   })
 
   it('logs and rethrows when a command fails', async () => {
-    const frontendLog = vi.fn(() => undefined)
-    ipc.override('log_frontend', frontendLog)
+    const frontendLog = captureFrontendLog()
     ipc.override('list_dir', () => {
       throw new Error('boom')
     })
 
-    await expect(
-      listDir({
-        path: 'C:\\x',
-        sortKey: 'name',
-        sortDirection: 'asc',
-        filter: '',
-        showHidden: false,
-        includeItemCounts: true,
-      }),
-    ).rejects.toThrow('boom')
+    await expect(listDir(LIST_REQUEST)).rejects.toThrow('boom')
     await waitFor(() =>
       expect(frontendLog).toHaveBeenCalledWith(
         expect.objectContaining({ level: 'error', message: 'ipc ✗ list_dir' }),
@@ -234,22 +175,10 @@ describe('ipc client + command wrappers (Tauri IPC bridge)', () => {
   it('subscribes through the global bridge and cleans up listeners', async () => {
     const handler = vi.fn()
     const unlisten = await subscribeToEvent('dir://patch', handler)
-    ipc.emit('dir://patch', {
-      tabId: 't',
-      path: 'p',
-      reason: 'watch',
-      changed: [],
-      removed: [],
-    })
+    ipc.emit('dir://patch', EMPTY_WATCH_PATCH)
     expect(handler).toHaveBeenCalledOnce()
     unlisten()
-    ipc.emit('dir://patch', {
-      tabId: 't',
-      path: 'p',
-      reason: 'watch',
-      changed: [],
-      removed: [],
-    })
+    ipc.emit('dir://patch', EMPTY_WATCH_PATCH)
     expect(handler).toHaveBeenCalledOnce()
   })
 
@@ -296,7 +225,7 @@ describe('ipc client (Playwright web build fallback)', () => {
 
 describe('playwright ipc mock module', () => {
   afterEach(() => {
-    delete (globalThis as { __PLAYWRIGHT_IPC_SCENARIO__?: unknown }).__PLAYWRIGHT_IPC_SCENARIO__
+    Reflect.deleteProperty(window, '__PLAYWRIGHT_IPC_SCENARIO__')
   })
 
   it('returns fixture responses and manages listeners', async () => {
@@ -309,20 +238,19 @@ describe('playwright ipc mock module', () => {
 
   it('uses scenario command overrides, command errors, and async delays', async () => {
     const overriddenVolumes = [
-      {
+      volumeInfo({
         mountRoot: 'Z:\\',
         label: 'Archive',
         totalBytes: 100,
         freeBytes: 25,
         isNetwork: true,
-        isRemovable: false,
-      },
+      }),
     ]
-    ;(globalThis as { __PLAYWRIGHT_IPC_SCENARIO__?: unknown }).__PLAYWRIGHT_IPC_SCENARIO__ = {
+    setPlaywrightScenario({
       commands: { list_volumes: overriddenVolumes },
       commandErrors: { open_path: 'Cannot open this file' },
       delaysMs: { list_volumes: 1 },
-    }
+    })
 
     await expect(invokePlaywrightCommand('list_volumes', undefined)).resolves.toEqual(
       overriddenVolumes,
@@ -333,7 +261,7 @@ describe('playwright ipc mock module', () => {
   })
 
   it('replays scripted scenario events to all current listeners', async () => {
-    ;(globalThis as { __PLAYWRIGHT_IPC_SCENARIO__?: unknown }).__PLAYWRIGHT_IPC_SCENARIO__ = {
+    setPlaywrightScenario({
       events: {
         'size://state': [
           [
@@ -346,7 +274,7 @@ describe('playwright ipc mock module', () => {
           ],
         ],
       },
-    }
+    })
     const first = vi.fn()
     const second = vi.fn()
 

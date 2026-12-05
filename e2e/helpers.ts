@@ -3,11 +3,7 @@ import type { PlaywrightScenario } from '../src/tests/playwright-fixtures'
 
 async function injectScenario(page: Page, scenario: PlaywrightScenario) {
   await page.addInitScript((value) => {
-    ;(
-      window as unknown as {
-        __PLAYWRIGHT_IPC_SCENARIO__?: PlaywrightScenario
-      }
-    ).__PLAYWRIGHT_IPC_SCENARIO__ = value
+    window.__PLAYWRIGHT_IPC_SCENARIO__ = value
   }, scenario)
 
   // The app derives keyboard hints and the Windows-only native shell-extension
@@ -46,8 +42,63 @@ export async function openSettingsSection(
   await page.getByRole('button', settingsSectionButtons[section]).click()
 }
 
-export async function rightClickPane(page: Page, paneName: 'Left pane' | 'Right pane') {
-  await page.getByRole('region', { name: paneName }).click({ button: 'right' })
+export type PaneName = 'Left pane' | 'Right pane'
+
+export type ScenarioOverrides = Pick<PlaywrightScenario, 'platform' | 'commands' | 'commandErrors'>
+
+export const NARROW_DUAL_PANE_VIEWPORT = { width: 720, height: 520 }
+
+export function withOverrides(
+  scenario: PlaywrightScenario,
+  overrides: ScenarioOverrides,
+): PlaywrightScenario {
+  return {
+    ...scenario,
+    ...overrides,
+    commands: { ...scenario.commands, ...overrides.commands },
+  }
+}
+
+export function paneRegion(page: Page, paneName: PaneName) {
+  return page.getByRole('region', { name: paneName })
+}
+
+export function leftPaneRegion(page: Page) {
+  return paneRegion(page, 'Left pane')
+}
+
+export function rightPaneRegion(page: Page) {
+  return paneRegion(page, 'Right pane')
+}
+
+export function settingsDialog(page: Page) {
+  return page.getByRole('dialog', { name: 'Settings' })
+}
+
+export async function rightClickPane(page: Page, paneName: PaneName) {
+  await paneRegion(page, paneName).click({ button: 'right' })
+}
+
+export async function openNewFolderDialog(page: Page) {
+  await rightClickPane(page, 'Left pane')
+  await page.getByRole('menuitem', { name: 'New folder' }).click()
+  return page.getByRole('dialog', { name: 'New folder' })
+}
+
+export async function openPropertiesDialog(page: Page, rowName: string) {
+  const menu = await openRowContextMenu(page, rowName)
+  await menu.getByRole('menuitem', { name: 'Properties' }).click()
+  return page.getByRole('dialog', { name: 'Properties' })
+}
+
+export async function openDeletePermanentlyDialog(page: Page, rowName: string) {
+  const menu = await openRowContextMenu(page, rowName)
+  await menu.getByRole('menuitem', { name: 'Delete permanently' }).click()
+  return page.getByRole('dialog', { name: 'Confirm delete' })
+}
+
+export async function expandJobQueue(page: Page) {
+  await page.getByRole('button', { name: 'Expand job queue' }).click()
 }
 
 /** The visible card inside a modal's full-window overlay. */
@@ -75,7 +126,7 @@ const CLIP_PADDING_PX = 8
 
 type Box = { x: number; y: number; width: number; height: number }
 
-async function requireBox(locator: Locator): Promise<Box> {
+export async function requireBox(locator: Locator): Promise<Box> {
   const box = await locator.boundingBox()
   if (!box) throw new Error('missing element geometry')
   return box
@@ -101,12 +152,51 @@ export async function unionClip(page: Page, locators: Locator[]): Promise<Box> {
 
 const DRAG_STEP_COUNT = 6
 
-type Point = { x: number; y: number }
+export type Point = { x: number; y: number }
 
-async function centerOf(locator: Locator): Promise<Point> {
-  const box = await locator.boundingBox()
-  if (!box) throw new Error('missing element geometry')
+export function boxCenter(box: Box): Point {
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+}
+
+export async function centerOf(locator: Locator): Promise<Point> {
+  return boxCenter(await requireBox(locator))
+}
+
+export async function pressAndDragBetweenPoints(page: Page, start: Point, end: Point) {
+  await page.mouse.move(start.x, start.y)
+  await page.mouse.down()
+  await page.mouse.move(end.x, end.y, { steps: DRAG_STEP_COUNT })
+}
+
+export async function emitNativeDragPosition(page: Page, point: Point) {
+  await page.evaluate((viewportPoint) => {
+    const ratio = window.devicePixelRatio || 1
+    window.__PLAYWRIGHT_IPC_EMIT__?.('drag://position', {
+      cursorX: viewportPoint.x * ratio,
+      cursorY: viewportPoint.y * ratio,
+      frameWidth: window.innerWidth * ratio,
+      frameHeight: window.innerHeight * ratio,
+      ctrlKey: false,
+      shiftKey: false,
+      altKey: false,
+      metaKey: false,
+    })
+  }, point)
+}
+
+/** Starts an OS-owned drag of a Left pane row and moves the pointer onto another row. */
+export async function startNativeDragOntoRow(
+  page: Page,
+  rows: { source: RegExp; target: RegExp },
+): Promise<Point> {
+  const pane = leftPaneRegion(page)
+  const source = pane.getByRole('row', { name: rows.source }).first()
+  const target = pane.getByRole('row', { name: rows.target }).first()
+  await expect(target).toBeVisible()
+  await source.dispatchEvent('dragstart')
+  const pointer = await centerOf(target)
+  await emitNativeDragPosition(page, pointer)
+  return pointer
 }
 
 export async function pressAndDragInWholePixelSteps(page: Page, source: Locator, target: Locator) {

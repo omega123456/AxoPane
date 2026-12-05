@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeEach, vi } from 'vitest'
+import { parseISO } from 'date-fns'
+import { afterEach, beforeEach, onTestFinished, vi } from 'vitest'
 import { DefaultAppDialog } from '@/components/dialogs/DefaultAppDialog'
 import { PropertiesDialog } from '@/components/dialogs/PropertiesDialog'
 import { useConfigStore } from '@/stores/config-store'
@@ -8,30 +9,19 @@ import { useDefaultAppDialogStore } from '@/stores/default-app-dialog-store'
 import { usePropertiesDialogStore } from '@/stores/properties-dialog-store'
 import { ipc } from '@/tests/ipc-mock'
 import type { ListApplicationsResponse } from '@/lib/types/ipc'
-
-function createDeferred<T>() {
-  let resolve!: (value: T) => void
-  const promise = new Promise<T>((nextResolve) => {
-    resolve = nextResolve
-  })
-  return { promise, resolve }
-}
-
-const originalPlatform = navigator.platform
-
-function setPlatform(value: string) {
-  Object.defineProperty(navigator, 'platform', { value, configurable: true })
-}
+import { createDeferred } from '@/tests/utils/deferred'
+import { stubNavigatorPlatform } from '@/tests/utils/dom-stubs'
+import { directoryEntry, fileEntry } from '@/tests/utils/entry-fixtures'
+import { resetAppStores } from '@/tests/utils/stores'
 
 beforeEach(() => {
   usePropertiesDialogStore.getState().close()
   useDefaultAppDialogStore.getState().close()
-  useConfigStore.getState().reset()
+  resetAppStores()
 })
 
 afterEach(() => {
   vi.useRealTimers()
-  setPlatform(originalPlatform)
 })
 
 describe('PropertiesDialog', () => {
@@ -39,20 +29,14 @@ describe('PropertiesDialog', () => {
     const user = userEvent.setup()
     usePropertiesDialogStore.getState().open({
       items: [
-        {
+        fileEntry('C:\\root\\Report.txt', {
           id: 'report',
-          name: 'Report.txt',
-          path: 'C:\\root\\Report.txt',
-          isDir: false,
           sizeBytes: 2048,
-          itemCount: null,
           typeLabel: 'TXT file',
           modifiedAt: '2026-06-20T10:15:00Z',
           createdAt: '2026-06-01T10:15:00Z',
           attributes: ['Archive'],
-          isHidden: false,
-          isSystem: false,
-        },
+        }),
       ],
     })
 
@@ -71,34 +55,8 @@ describe('PropertiesDialog', () => {
     const user = userEvent.setup()
     usePropertiesDialogStore.getState().open({
       items: [
-        {
-          id: 'a',
-          name: 'Alpha.txt',
-          path: 'C:\\root\\Alpha.txt',
-          isDir: false,
-          sizeBytes: 12,
-          itemCount: null,
-          typeLabel: 'TXT file',
-          modifiedAt: null,
-          createdAt: null,
-          attributes: [],
-          isHidden: false,
-          isSystem: false,
-        },
-        {
-          id: 'b',
-          name: 'Beta.zip',
-          path: 'C:\\root\\Beta.zip',
-          isDir: false,
-          sizeBytes: 24,
-          itemCount: null,
-          typeLabel: 'ZIP archive',
-          modifiedAt: null,
-          createdAt: null,
-          attributes: [],
-          isHidden: false,
-          isSystem: false,
-        },
+        fileEntry('C:\\root\\Alpha.txt', { id: 'a', sizeBytes: 12, typeLabel: 'TXT file' }),
+        fileEntry('C:\\root\\Beta.zip', { id: 'b', sizeBytes: 24, typeLabel: 'ZIP archive' }),
       ],
     })
 
@@ -121,20 +79,13 @@ describe('PropertiesDialog', () => {
     })
     usePropertiesDialogStore.getState().open({
       items: [
-        {
+        fileEntry('C:\\root\\Report.txt', {
           id: 'report',
-          name: 'Report.txt',
-          path: 'C:\\root\\Report.txt',
-          isDir: false,
           sizeBytes: 2048,
-          itemCount: null,
           typeLabel: 'TXT file',
           modifiedAt: '2026-06-20T14:05:09Z',
           createdAt: '2026-06-01T09:00:00Z',
-          attributes: [],
-          isHidden: false,
-          isSystem: false,
-        },
+        }),
       ],
     })
 
@@ -146,7 +97,7 @@ describe('PropertiesDialog', () => {
 
   it('keeps properties timestamps absolute even when relative dates are enabled', () => {
     vi.useFakeTimers()
-    vi.setSystemTime(new Date('2026-06-30T12:00:00Z'))
+    vi.setSystemTime(parseISO('2026-06-30T12:00:00Z'))
     useConfigStore.setState({
       dateFormat: 'ymd',
       showTime: true,
@@ -155,20 +106,13 @@ describe('PropertiesDialog', () => {
     })
     usePropertiesDialogStore.getState().open({
       items: [
-        {
+        fileEntry('C:\\root\\Fresh.txt', {
           id: 'fresh',
-          name: 'Fresh.txt',
-          path: 'C:\\root\\Fresh.txt',
-          isDir: false,
           sizeBytes: 10,
-          itemCount: null,
           typeLabel: 'TXT file',
           modifiedAt: '2026-06-30T11:45:00Z',
           createdAt: '2026-06-20T11:45:00Z',
-          attributes: [],
-          isHidden: false,
-          isSystem: false,
-        },
+        }),
       ],
     })
 
@@ -181,22 +125,7 @@ describe('PropertiesDialog', () => {
 
   it('renders folder fallback details when native properties are unavailable', () => {
     usePropertiesDialogStore.getState().open({
-      items: [
-        {
-          id: 'folder',
-          name: 'Projects',
-          path: 'C:\\root\\Projects',
-          isDir: true,
-          sizeBytes: null,
-          itemCount: 5,
-          typeLabel: 'Folder',
-          modifiedAt: null,
-          createdAt: null,
-          attributes: [],
-          isHidden: false,
-          isSystem: false,
-        },
-      ],
+      items: [directoryEntry('C:\\root\\Projects', { id: 'folder', itemCount: 5 })],
     })
 
     render(<PropertiesDialog />)
@@ -207,24 +136,15 @@ describe('PropertiesDialog', () => {
   })
 })
 
-const macFile = {
+const macFile = fileEntry('/Users/example/Report.pdf', {
   id: 'report',
-  name: 'Report.pdf',
-  path: '/Users/example/Report.pdf',
-  isDir: false,
   sizeBytes: 100,
-  itemCount: null,
   typeLabel: 'PDF document',
-  modifiedAt: null,
-  createdAt: null,
-  attributes: [],
-  isHidden: false,
-  isSystem: false,
-}
+})
 
 describe('PropertiesDialog set-default-application button', () => {
   it('shows the button on macOS for a single file with an extension', async () => {
-    setPlatform('MacIntel')
+    onTestFinished(stubNavigatorPlatform('MacIntel'))
     usePropertiesDialogStore.getState().open({ items: [macFile] })
 
     render(<PropertiesDialog />)
@@ -234,7 +154,7 @@ describe('PropertiesDialog set-default-application button', () => {
   })
 
   it('hides the button on Windows', () => {
-    setPlatform('Win32')
+    onTestFinished(stubNavigatorPlatform('Win32'))
     usePropertiesDialogStore.getState().open({ items: [macFile] })
 
     render(<PropertiesDialog />)
@@ -245,7 +165,7 @@ describe('PropertiesDialog set-default-application button', () => {
   })
 
   it('hides the button for a folder selection', () => {
-    setPlatform('MacIntel')
+    onTestFinished(stubNavigatorPlatform('MacIntel'))
     usePropertiesDialogStore.getState().open({ items: [{ ...macFile, isDir: true }] })
 
     render(<PropertiesDialog />)
@@ -256,7 +176,7 @@ describe('PropertiesDialog set-default-application button', () => {
   })
 
   it('hides the button for a multi-selection', () => {
-    setPlatform('MacIntel')
+    onTestFinished(stubNavigatorPlatform('MacIntel'))
     usePropertiesDialogStore.getState().open({
       items: [
         macFile,
@@ -273,7 +193,7 @@ describe('PropertiesDialog set-default-application button', () => {
 
   it('opens the default-app dialog store with the selected file on click', async () => {
     const user = userEvent.setup()
-    setPlatform('MacIntel')
+    onTestFinished(stubNavigatorPlatform('MacIntel'))
     usePropertiesDialogStore.getState().open({ items: [macFile] })
 
     render(<PropertiesDialog />)
@@ -305,8 +225,8 @@ describe('PropertiesDialog set-default-application button', () => {
   it('disables the button and shows a spinner while apps are being fetched, and does not open the picker until they resolve', async () => {
     const user = userEvent.setup()
     const deferred = createDeferred<ListApplicationsResponse>()
-    ipc.override('list_applications', () => deferred.promise as never)
-    setPlatform('MacIntel')
+    ipc.override('list_applications', () => deferred.promise)
+    onTestFinished(stubNavigatorPlatform('MacIntel'))
     usePropertiesDialogStore.getState().open({ items: [macFile] })
 
     render(<PropertiesDialog />)
@@ -331,12 +251,8 @@ describe('PropertiesDialog set-default-application button', () => {
 })
 
 describe('PropertiesDialog default application row', () => {
-  afterEach(() => {
-    ipc.reset()
-  })
-
   it('shows the current default app once loaded, on macOS for a file with an extension', async () => {
-    setPlatform('MacIntel')
+    onTestFinished(stubNavigatorPlatform('MacIntel'))
     usePropertiesDialogStore.getState().open({ items: [macFile] })
 
     render(<PropertiesDialog />)
@@ -357,7 +273,7 @@ describe('PropertiesDialog default application row', () => {
         iconDataUrl: null,
       },
     })
-    setPlatform('MacIntel')
+    onTestFinished(stubNavigatorPlatform('MacIntel'))
     usePropertiesDialogStore.getState().open({ items: [macFile] })
 
     render(<PropertiesDialog />)
@@ -370,7 +286,7 @@ describe('PropertiesDialog default application row', () => {
 
   it('shows "Not set" when there is no registered default app', async () => {
     ipc.override('get_default_application', { app: null })
-    setPlatform('MacIntel')
+    onTestFinished(stubNavigatorPlatform('MacIntel'))
     usePropertiesDialogStore.getState().open({ items: [macFile] })
 
     render(<PropertiesDialog />)
@@ -379,13 +295,13 @@ describe('PropertiesDialog default application row', () => {
   })
 
   it('does not render the row on Windows, for folders, or for multi-selections', () => {
-    setPlatform('Win32')
+    onTestFinished(stubNavigatorPlatform('Win32'))
     usePropertiesDialogStore.getState().open({ items: [macFile] })
 
     const { rerender } = render(<PropertiesDialog />)
     expect(screen.queryByText('Default App')).not.toBeInTheDocument()
 
-    setPlatform('MacIntel')
+    onTestFinished(stubNavigatorPlatform('MacIntel'))
     act(() => {
       usePropertiesDialogStore.getState().open({ items: [{ ...macFile, isDir: true }] })
     })
@@ -406,7 +322,7 @@ describe('PropertiesDialog default application row', () => {
 
   it('refreshes after the Set Default Application picker closes', async () => {
     const user = userEvent.setup()
-    setPlatform('MacIntel')
+    onTestFinished(stubNavigatorPlatform('MacIntel'))
     usePropertiesDialogStore.getState().open({ items: [macFile] })
 
     render(<PropertiesDialog />)

@@ -1,40 +1,33 @@
 import type { DirectoryEntry, ListDirResponse } from '@/lib/types/ipc'
+import { directoryEntry, fileEntry } from '@/tests/utils/entry-fixtures'
+import { OMEGA_HOME, windowsChildPath } from '@/tests/utils/fixture-constants'
 
-const base = {
-  sizeBytes: 4096,
-  itemCount: null,
+const ENTRY_DATES = {
   modifiedAt: '2026-06-22T10:15:00Z',
   createdAt: '2026-06-10T10:15:00Z',
-  attributes: [],
-  isHidden: false,
-  isSystem: false,
 } satisfies Partial<DirectoryEntry>
+
+const FILE_SIZE_BYTES = 4096
+const FOLDER_ITEM_COUNT = 7
 
 /** Wider than the Type column so a row's cell has to clip rather than bleed. */
 export const longTypeLabel = 'Unrecognised proprietary archive container'
 
 function file(name: string, typeLabel: string): DirectoryEntry {
-  return {
-    ...base,
+  return fileEntry(windowsChildPath(OMEGA_HOME, name), {
+    ...ENTRY_DATES,
     id: name,
-    name,
-    path: `C:\\Users\\Omega\\${name}`,
-    isDir: false,
-    typeLabel,
-  }
+    sizeBytes: FILE_SIZE_BYTES,
+    typeLabel: typeLabel,
+  })
 }
 
 function folder(name: string): DirectoryEntry {
-  return {
-    ...base,
+  return directoryEntry(windowsChildPath(OMEGA_HOME, name), {
+    ...ENTRY_DATES,
     id: name,
-    name,
-    path: `C:\\Users\\Omega\\${name}`,
-    isDir: true,
-    sizeBytes: null,
-    itemCount: 7,
-    typeLabel: 'Folder',
-  }
+    itemCount: FOLDER_ITEM_COUNT,
+  })
 }
 
 function symlinkedFolder(name: string): DirectoryEntry {

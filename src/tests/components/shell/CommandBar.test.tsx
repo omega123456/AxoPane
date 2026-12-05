@@ -1,6 +1,6 @@
 import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, vi } from 'vitest'
+import { beforeEach, onTestFinished, vi } from 'vitest'
 import { CommandBar } from '@/components/shell/CommandBar'
 import { registerPaneFilterKeys } from '@/lib/pane-filter-keys'
 import { useActionDialogStore } from '@/stores/action-dialog-store'
@@ -11,33 +11,21 @@ import { useKeymapStore } from '@/stores/keymap-store'
 import { useSettingsStore } from '@/stores/settings-store'
 import { useTabsStore } from '@/stores/tabs-store'
 import type { DirectoryEntry } from '@/lib/types/ipc'
-import type { PaneId } from '@/types/pane'
-
-type StorePane = ReturnType<typeof usePanesStore.getState>['panes']['left']
+import {
+  EVERYTHING_INDEX_READY,
+  EVERYTHING_INDEX_UNAVAILABLE,
+  macIndexStatus,
+} from '@/tests/utils/index-status-fixtures'
+import { directoryEntry } from '@/tests/utils/entry-fixtures'
+import { resetAppStores, setPaneState, stubStoreAction } from '@/tests/utils/stores'
 
 function folderEntries(count: number): DirectoryEntry[] {
-  return Array.from({ length: count }, (_, index) => ({
-    id: `dir-${index}`,
-    name: `dir-${index}`,
-    path: `C:\\Users\\Omega\\dir-${index}`,
-    isDir: true,
-    sizeBytes: null,
-    itemCount: 1,
-    typeLabel: 'Folder',
-    modifiedAt: null,
-    createdAt: null,
-    attributes: [],
-    isHidden: false,
-    isSystem: false,
-  }))
-}
-
-function seedPane(paneId: PaneId, partial: Partial<StorePane>) {
-  act(() => {
-    usePanesStore.setState((state) => ({
-      panes: { ...state.panes, [paneId]: { ...state.panes[paneId], ...partial } },
-    }))
-  })
+  return Array.from({ length: count }, (_, index) =>
+    directoryEntry(`C:\\Users\\Omega\\dir-${index}`, {
+      id: `dir-${index}`,
+      itemCount: 1,
+    }),
+  )
 }
 
 function renderBar(theme: 'light' | 'dark' = 'light', setTheme = vi.fn()) {
@@ -53,9 +41,7 @@ function renderBar(theme: 'light' | 'dark' = 'light', setTheme = vi.fn()) {
 const calculateName = 'Calculate all folder sizes in Left pane'
 
 beforeEach(() => {
-  usePanesStore.getState().reset()
-  useTabsStore.getState().reset()
-  useConfigStore.getState().reset()
+  resetAppStores()
   useActionDialogStore.getState().close()
   useSettingsStore.getState().close()
 })
@@ -67,8 +53,14 @@ describe('CommandBar', () => {
     const goUp = vi.fn(() => Promise.resolve())
     const refreshSizes = vi.fn(() => Promise.resolve())
     const navigatePane = vi.fn(() => Promise.resolve())
-    usePanesStore.setState({ goBack, goUp, refreshSizes, navigatePane, activePaneId: 'right' })
-    seedPane('right', { history: ['D:\\', 'D:\\src'], historyIndex: 1 })
+    onTestFinished(stubStoreAction(usePanesStore, 'goBack', goBack))
+    onTestFinished(stubStoreAction(usePanesStore, 'goUp', goUp))
+    onTestFinished(stubStoreAction(usePanesStore, 'refreshSizes', refreshSizes))
+    onTestFinished(stubStoreAction(usePanesStore, 'navigatePane', navigatePane))
+    act(() => {
+      usePanesStore.setState({ activePaneId: 'right' })
+    })
+    setPaneState('right', { history: ['D:\\', 'D:\\src'], historyIndex: 1 })
 
     renderBar()
 
@@ -119,12 +111,7 @@ describe('CommandBar', () => {
   it('shows the size action when sizing is unavailable and opens its confirmation', async () => {
     const user = userEvent.setup()
     usePanesStore.setState({
-      folderSizeIndexStatus: {
-        backend: 'everything',
-        isAvailable: false,
-        state: 'unavailable',
-        fileNamesAvailable: false,
-      },
+      folderSizeIndexStatus: EVERYTHING_INDEX_UNAVAILABLE,
     })
     renderBar()
 
@@ -140,37 +127,27 @@ describe('CommandBar', () => {
 
   it('uses availability, configuration and the folder threshold for the size action', () => {
     usePanesStore.setState({
-      folderSizeIndexStatus: {
-        backend: 'macIndex',
-        isAvailable: true,
-        state: 'upToDate',
-        fileNamesAvailable: true,
-      },
+      folderSizeIndexStatus: macIndexStatus(),
     })
     act(() => useConfigStore.setState({ autoFolderSize: true }))
-    seedPane('left', { entries: folderEntries(500) })
+    setPaneState('left', { entries: folderEntries(500) })
     renderBar()
     expect(screen.queryByRole('button', { name: calculateName })).not.toBeInTheDocument()
 
-    seedPane('left', { entries: folderEntries(501) })
+    setPaneState('left', { entries: folderEntries(501) })
     expect(screen.getByRole('button', { name: calculateName })).toBeInTheDocument()
 
-    seedPane('left', { entries: [] })
+    setPaneState('left', { entries: [] })
     act(() => useConfigStore.setState({ autoFolderSize: false }))
     expect(screen.getByRole('button', { name: calculateName })).toBeInTheDocument()
   })
 
   it('shows the size action when automatic sizing left a folder unknown', () => {
     usePanesStore.setState({
-      folderSizeIndexStatus: {
-        backend: 'macIndex',
-        isAvailable: true,
-        state: 'upToDate',
-        fileNamesAvailable: true,
-      },
+      folderSizeIndexStatus: macIndexStatus(),
     })
     const entries = folderEntries(2)
-    seedPane('left', { entries })
+    setPaneState('left', { entries })
     renderBar()
     expect(screen.queryByRole('button', { name: calculateName })).not.toBeInTheDocument()
 
@@ -191,12 +168,7 @@ describe('CommandBar', () => {
 
     act(() => {
       usePanesStore.setState({
-        folderSizeIndexStatus: {
-          backend: 'everything',
-          isAvailable: true,
-          state: 'upToDate',
-          fileNamesAvailable: false,
-        },
+        folderSizeIndexStatus: EVERYTHING_INDEX_READY,
       })
     })
     const button = screen.getByRole('button', { name: 'Search everywhere' })
@@ -218,7 +190,10 @@ describe('CommandBar', () => {
   it('toggles hidden files with a pressed state', async () => {
     const user = userEvent.setup()
     const setShowHiddenFiles = vi.fn(() => Promise.resolve())
-    usePanesStore.setState({ setShowHiddenFiles, showHiddenFiles: true })
+    onTestFinished(stubStoreAction(usePanesStore, 'setShowHiddenFiles', setShowHiddenFiles))
+    act(() => {
+      usePanesStore.setState({ showHiddenFiles: true })
+    })
     renderBar()
 
     const hidden = screen.getByRole('button', { name: 'Hidden files' })
@@ -248,8 +223,8 @@ describe('CommandBar', () => {
 
   it("binds the one filter to the active pane's own text and folder name", async () => {
     const user = userEvent.setup()
-    seedPane('left', { path: 'C:\\Users\\Omega', filterDraft: 'doc' })
-    seedPane('right', { path: 'D:\\Projects\\src', filterDraft: '' })
+    setPaneState('left', { path: 'C:\\Users\\Omega', filterDraft: 'doc' })
+    setPaneState('right', { path: 'D:\\Projects\\src', filterDraft: '' })
     renderBar()
 
     const leftFilter = screen.getByRole('textbox', { name: 'Left pane filter' })
@@ -274,7 +249,7 @@ describe('CommandBar', () => {
     const unregisterLeft = registerPaneFilterKeys('left', (event) => leftKeys(event.key))
     const unregisterRight = registerPaneFilterKeys('right', (event) => rightKeys(event.key))
     const clearFilter = vi.fn()
-    usePanesStore.setState({ clearFilter })
+    onTestFinished(stubStoreAction(usePanesStore, 'clearFilter', clearFilter))
     try {
       renderBar()
       const filter = screen.getByRole('textbox', { name: 'Left pane filter' })

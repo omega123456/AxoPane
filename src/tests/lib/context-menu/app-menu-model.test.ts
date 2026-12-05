@@ -1,273 +1,214 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { buildAppContextMenuContent } from '@/lib/context-menu/app-menu-model'
+import type { PlatformOs } from '@/lib/keymap'
 import { TRASH_PATH } from '@/lib/trash'
+import type {
+  ContextMenuContent,
+  ContextMenuRowItem,
+  ContextMenuTarget,
+} from '@/lib/types/context-menu'
 import { useClipboardStore } from '@/stores/clipboard-store'
 import { useKeymapStore } from '@/stores/keymap-store'
 import { defaultLayout, useLayoutStore } from '@/stores/layout-store'
 import { usePanesStore } from '@/stores/panes-store'
-import { useSelectionStore } from '@/stores/selection-store'
 import { useTabsStore } from '@/stores/tabs-store'
 import { useConfigStore } from '@/stores/config-store'
+import {
+  EVERYTHING_INDEX_READY,
+  EVERYTHING_INDEX_UNAVAILABLE,
+  macIndexStatus,
+} from '@/tests/utils/index-status-fixtures'
+import { directoryEntry, fileEntry as fileEntryAt } from '@/tests/utils/entry-fixtures'
+import { OMEGA_HOME, windowsChildPath } from '@/tests/utils/fixture-constants'
+import { resetAppStores, setPaneState, selectEntries } from '@/tests/utils/stores'
+import { tabInput } from '@/tests/utils/tab-fixtures'
+import { volumeInfo } from '@/tests/utils/volume-fixtures'
 
-const folderEntry = {
+const ACTIVE_TAB_PATH = '.'
+const PRIMARY_SECTION = 0
+const SECONDARY_SECTION = 1
+const FOOTER_SECTION = 2
+const NETWORK_SHARE_PATH = '\\\\server\\Share'
+
+const folderEntry = directoryEntry(windowsChildPath(OMEGA_HOME, 'Documents'), {
   id: 'docs',
-  name: 'Documents',
-  path: 'C:\\Users\\Omega\\Documents',
-  isDir: true,
+  itemCount: 3,
+})
+
+const fileEntry = fileEntryAt(windowsChildPath(OMEGA_HOME, 'Report.txt'), {
+  id: 'report',
   sizeBytes: null,
   itemCount: 3,
-  typeLabel: 'Folder',
-  modifiedAt: null,
-  createdAt: null,
-  attributes: [],
-  isHidden: false,
-  isSystem: false,
-}
-
-const fileEntry = {
-  ...folderEntry,
-  id: 'report',
-  name: 'Report.txt',
-  path: 'C:\\Users\\Omega\\Report.txt',
-  isDir: false,
   typeLabel: 'TXT file',
+})
+
+const zipEntry = fileEntryAt(windowsChildPath(OMEGA_HOME, 'Archive.zip'), {
+  id: 'archive',
+  sizeBytes: null,
+  itemCount: 3,
+  typeLabel: 'ZIP archive',
+})
+
+const MENU_VOLUMES = [
+  volumeInfo({ label: 'System' }),
+  volumeInfo({ mountRoot: '\\\\server\\', label: 'Share', isNetwork: true }),
+  volumeInfo({ mountRoot: 'E:\\', label: 'USB Stick', isRemovable: true }),
+]
+
+function menuFor(target: ContextMenuTarget, platform: PlatformOs = 'windows') {
+  return buildAppContextMenuContent('left', target, platform)
 }
 
-const zipEntry = {
-  ...fileEntry,
-  id: 'archive',
-  name: 'Archive.zip',
-  path: 'C:\\Users\\Omega\\Archive.zip',
-  typeLabel: 'ZIP archive',
+function treeMenu(path: string, platform: PlatformOs = 'windows') {
+  return menuFor({ kind: 'tree', path: path }, platform)
+}
+
+function rowsOf(content: ContextMenuContent): ContextMenuRowItem[] {
+  return content.sections.flatMap((section) => section.rows)
+}
+
+function rowNamed(content: ContextMenuContent, label: string) {
+  return rowsOf(content).find((row) => row.label === label)
+}
+
+function sectionRows(content: ContextMenuContent, sectionIndex: number) {
+  return content.sections[sectionIndex]?.rows ?? []
+}
+
+function sectionLabels(content: ContextMenuContent, sectionIndex: number) {
+  return sectionRows(content, sectionIndex).map((row) => row.label)
+}
+
+function sectionRowNamed(content: ContextMenuContent, sectionIndex: number, label: string) {
+  return sectionRows(content, sectionIndex).find((row) => row.label === label)
+}
+
+function sectionIds(content: ContextMenuContent) {
+  return content.sections.map((section) => section.id)
 }
 
 describe('buildAppContextMenuContent', () => {
   beforeEach(() => {
     useClipboardStore.getState().clearClipboard()
-    useSelectionStore.getState().reset()
+    resetAppStores()
     useKeymapStore.getState().reset()
-    useTabsStore.getState().reset()
-    useConfigStore.getState().reset()
-    usePanesStore.getState().reset()
     useLayoutStore.setState({ defaultPaneMode: defaultLayout.defaultPaneMode })
     usePanesStore.setState({
-      folderSizeIndexStatus: {
-        backend: 'everything',
-        isAvailable: false,
-        state: 'unavailable',
-        fileNamesAvailable: false,
-      },
-      volumes: [
-        {
-          mountRoot: 'C:\\',
-          label: 'System',
-          totalBytes: 1,
-          freeBytes: 1,
-          isNetwork: false,
-          isRemovable: false,
-        },
-        {
-          mountRoot: '\\\\server\\',
-          label: 'Share',
-          totalBytes: 1,
-          freeBytes: 1,
-          isNetwork: true,
-          isRemovable: false,
-        },
-        {
-          mountRoot: 'E:\\',
-          label: 'USB Stick',
-          totalBytes: 1,
-          freeBytes: 1,
-          isNetwork: false,
-          isRemovable: true,
-        },
-      ],
-      panes: {
-        left: {
-          ...usePanesStore.getState().panes.left,
-          path: 'C:\\Users\\Omega',
-          entries: [folderEntry, fileEntry],
-          focusedEntryId: folderEntry.id,
-        },
-        right: usePanesStore.getState().panes.right,
-      },
+      folderSizeIndexStatus: EVERYTHING_INDEX_UNAVAILABLE,
+      volumes: MENU_VOLUMES,
+    })
+    setPaneState('left', {
+      path: OMEGA_HOME,
+      entries: [folderEntry, fileEntry],
+      focusedEntryId: folderEntry.id,
     })
   })
 
   it('builds folder content with the quick strip and Open first in the primary group', () => {
-    const content = buildAppContextMenuContent(
-      'left',
-      { kind: 'folder', entry: folderEntry },
-      'windows',
-    )
+    const content = menuFor({ kind: 'folder', entry: folderEntry })
 
     expect(content.topStrip.map((item) => item.label)).toEqual(['Cut', 'Copy', 'Rename', 'Delete'])
-    expect(content.sections.map((section) => section.id)).toEqual([
-      'primary',
-      'secondary',
-      'footer',
-    ])
-    expect(content.sections[0]?.rows.map((row) => row.label)).toEqual([
+    expect(sectionIds(content)).toEqual(['primary', 'secondary', 'footer'])
+    expect(sectionLabels(content, PRIMARY_SECTION)).toEqual([
       'Open',
       'Open in new tab',
       'Open in other pane',
       'Open with',
     ])
-    expect(content.sections[1]?.rows.map((row) => row.label)).toContain('Copy as path')
-    expect(content.sections[1]?.rows.map((row) => row.label)).toContain('Add to Favourites')
-    const appRows = content.sections
-      .flatMap((section) => section.rows)
-      .filter((row) => row.owner === 'app')
+    expect(sectionLabels(content, SECONDARY_SECTION)).toContain('Copy as path')
+    expect(sectionLabels(content, SECONDARY_SECTION)).toContain('Add to Favourites')
+    const appRows = rowsOf(content).filter((row) => row.owner === 'app')
     expect(appRows.every((row) => row.icon?.kind === 'app')).toBe(true)
-    expect(content.sections[0]?.rows[0]?.strong).toBe(true)
-    expect(content.sections[1]?.rows.find((row) => row.label === 'Calculate size')?.disabled).toBe(
-      false,
-    )
-    expect(
-      content.sections[1]?.rows.find((row) => row.label === 'Delete permanently'),
-    ).toMatchObject({ danger: true })
-    expect(content.sections[2]?.rows.map((row) => row.label)).toEqual(['Properties'])
+    expect(sectionRows(content, PRIMARY_SECTION)[0]?.strong).toBe(true)
+    expect(sectionRowNamed(content, SECONDARY_SECTION, 'Calculate size')?.disabled).toBe(false)
+    expect(sectionRowNamed(content, SECONDARY_SECTION, 'Delete permanently')).toMatchObject({
+      danger: true,
+    })
+    expect(sectionLabels(content, FOOTER_SECTION)).toEqual(['Properties'])
   })
 
   it('disables duplicate favourite actions and offers removal for favourite shortcuts', () => {
     useConfigStore.setState({ favourites: [folderEntry.path] })
-    const folderContent = buildAppContextMenuContent(
-      'left',
-      { kind: 'folder', entry: folderEntry },
-      'windows',
-    )
-    expect(
-      folderContent.sections
-        .flatMap((item) => item.rows)
-        .find((row) => row.label === 'Add to Favourites'),
-    ).toMatchObject({ disabled: true })
+    const folderContent = menuFor({ kind: 'folder', entry: folderEntry })
+    expect(rowNamed(folderContent, 'Add to Favourites')).toMatchObject({ disabled: true })
 
-    const favouriteContent = buildAppContextMenuContent(
-      'left',
-      { kind: 'favourite', path: folderEntry.path },
-      'windows',
-    )
-    expect(
-      favouriteContent.sections
-        .flatMap((item) => item.rows)
-        .find((row) => row.label === 'Remove from Favourites'),
-    ).toMatchObject({ action: { kind: 'remove-favourite', path: folderEntry.path } })
-    expect(
-      favouriteContent.sections
-        .flatMap((item) => item.rows)
-        .find((row) => row.label === 'Rename Favourite'),
-    ).toMatchObject({ action: { kind: 'rename-favourite', path: folderEntry.path } })
+    const favouriteContent = menuFor({ kind: 'favourite', path: folderEntry.path })
+    expect(rowNamed(favouriteContent, 'Remove from Favourites')).toMatchObject({
+      action: { kind: 'remove-favourite', path: folderEntry.path },
+    })
+    expect(rowNamed(favouriteContent, 'Rename Favourite')).toMatchObject({
+      action: { kind: 'rename-favourite', path: folderEntry.path },
+    })
 
-    const treeRows = buildAppContextMenuContent(
-      'left',
-      { kind: 'tree', path: folderEntry.path },
-      'windows',
-    ).sections.flatMap((item) => item.rows)
-    expect(treeRows.some((row) => row.label === 'Rename Favourite')).toBe(false)
+    expect(rowNamed(treeMenu(folderEntry.path), 'Rename Favourite')).toBeUndefined()
   })
 
   it('uses the targeted tab path and exposes lock state in tab menus', () => {
     const first = useTabsStore.getState().panes.left.tabs[0]
     useTabsStore.getState().setTabLocked('left', first.id, true)
-    useTabsStore
-      .getState()
-      .addTab('left', { path: 'C:\\active', sortKey: 'name', sortDirection: 'asc', filter: '' })
-    const content = buildAppContextMenuContent('left', { kind: 'tab', tabId: first.id }, 'windows')
-    const rows = content.sections.flatMap((item) => item.rows)
-    expect(rows.find((row) => row.label === 'Open in other pane')).toMatchObject({
-      action: { kind: 'navigate', path: '.', destination: 'other-pane' },
+    useTabsStore.getState().addTab('left', tabInput('C:\\active'))
+    const content = menuFor({ kind: 'tab', tabId: first.id })
+    expect(rowNamed(content, 'Open in other pane')).toMatchObject({
+      action: { kind: 'navigate', path: ACTIVE_TAB_PATH, destination: 'other-pane' },
     })
-    expect(rows.find((row) => row.label === 'Add to Favourites')).toMatchObject({
-      action: { kind: 'add-favourite', path: '.' },
+    expect(rowNamed(content, 'Add to Favourites')).toMatchObject({
+      action: { kind: 'add-favourite', path: ACTIVE_TAB_PATH },
     })
-    expect(rows.find((row) => row.label === 'Unlock tab')).toBeDefined()
-    expect(rows.find((row) => row.label === 'Clone tab')).toMatchObject({
+    expect(rowNamed(content, 'Unlock tab')).toBeDefined()
+    expect(rowNamed(content, 'Clone tab')).toMatchObject({
       action: { kind: 'clone-tab', tabId: first.id },
     })
-    expect(rows.find((row) => row.label === 'Close tab')).toMatchObject({ disabled: true })
-    expect(rows.find((row) => row.label === 'Close tabs to the left')).toMatchObject({
-      disabled: true,
-    })
-    expect(rows.find((row) => row.label === 'Close tabs to the right')).toMatchObject({
+    expect(rowNamed(content, 'Close tab')).toMatchObject({ disabled: true })
+    expect(rowNamed(content, 'Close tabs to the left')).toMatchObject({ disabled: true })
+    expect(rowNamed(content, 'Close tabs to the right')).toMatchObject({
       disabled: false,
       action: { kind: 'close-tabs-beside', tabId: first.id, side: 'right' },
     })
     const last = useTabsStore.getState().panes.left.tabs[1].id
-    const lastRows = buildAppContextMenuContent(
-      'left',
-      { kind: 'tab', tabId: last },
-      'windows',
-    ).sections.flatMap((item) => item.rows)
-    expect(lastRows.find((row) => row.label === 'Close tabs to the left')).toMatchObject({
-      disabled: true,
-    })
-    expect(lastRows.find((row) => row.label === 'Close tabs to the right')).toMatchObject({
-      disabled: true,
-    })
+    const lastContent = menuFor({ kind: 'tab', tabId: last })
+    expect(rowNamed(lastContent, 'Close tabs to the left')).toMatchObject({ disabled: true })
+    expect(rowNamed(lastContent, 'Close tabs to the right')).toMatchObject({ disabled: true })
 
-    useConfigStore.setState({ favourites: ['.'] })
-    const favouriteRows = buildAppContextMenuContent(
-      'left',
-      { kind: 'tab', tabId: first.id },
-      'windows',
-    ).sections.flatMap((item) => item.rows)
-    expect(favouriteRows.find((row) => row.label === 'Remove from Favourites')).toMatchObject({
-      action: { kind: 'remove-favourite', path: '.' },
+    useConfigStore.setState({ favourites: [ACTIVE_TAB_PATH] })
+    const favouriteContent = menuFor({ kind: 'tab', tabId: first.id })
+    expect(rowNamed(favouriteContent, 'Remove from Favourites')).toMatchObject({
+      action: { kind: 'remove-favourite', path: ACTIVE_TAB_PATH },
     })
   })
 
   it('exposes canonical tab movement actions with boundary and single-pane rules', () => {
     const first = useTabsStore.getState().panes.left.tabs[0].id
-    const second = useTabsStore
-      .getState()
-      .addTab('left', { path: 'C:\\next', sortKey: 'name', sortDirection: 'asc', filter: '' })
-    const rows = buildAppContextMenuContent(
-      'left',
-      { kind: 'tab', tabId: first },
-      'windows',
-    ).sections.flatMap((section) => section.rows)
+    const second = useTabsStore.getState().addTab('left', tabInput('C:\\next'))
+    const content = menuFor({ kind: 'tab', tabId: first })
+    const rows = rowsOf(content)
 
-    expect(rows.find((row) => row.label === 'Move tab left')).toMatchObject({
+    expect(rowNamed(content, 'Move tab left')).toMatchObject({
       disabled: true,
       icon: { kind: 'app', name: 'arrow-left' },
     })
-    expect(rows.find((row) => row.label === 'Move tab right')).toMatchObject({
+    expect(rowNamed(content, 'Move tab right')).toMatchObject({
       action: { kind: 'move-tab', tabId: first, destinationPaneId: 'left', destinationIndex: 1 },
       icon: { kind: 'app', name: 'arrow-right' },
     })
-    expect(rows.find((row) => row.label === 'Move tab to right pane')).toMatchObject({
+    expect(rowNamed(content, 'Move tab to right pane')).toMatchObject({
       action: { kind: 'move-tab', tabId: first, destinationPaneId: 'right', destinationIndex: 1 },
       icon: { kind: 'app', name: 'panel-right' },
     })
     expect(new Set(rows.map((row) => row.id)).size).toBe(rows.length)
 
     useLayoutStore.getState().setDefaultPaneMode('single')
-    const singleRows = buildAppContextMenuContent(
-      'left',
-      { kind: 'tab', tabId: second },
-      'windows',
-    ).sections.flatMap((section) => section.rows)
-    expect(singleRows.find((row) => row.label === 'Move tab to right pane')).toMatchObject({
-      hidden: true,
-    })
+    const singleContent = menuFor({ kind: 'tab', tabId: second })
+    expect(rowNamed(singleContent, 'Move tab to right pane')).toMatchObject({ hidden: true })
   })
 
   it('keeps unsupported file actions disabled and hides folder-size rows when Everything is available', () => {
-    usePanesStore.setState({
-      folderSizeIndexStatus: {
-        backend: 'everything',
-        isAvailable: true,
-        state: 'upToDate',
-        fileNamesAvailable: false,
-      },
-    })
+    usePanesStore.setState({ folderSizeIndexStatus: EVERYTHING_INDEX_READY })
     const folderCalculateRow = () =>
-      buildAppContextMenuContent(
-        'left',
-        { kind: 'folder', entry: folderEntry },
-        'windows',
-      ).sections[1]?.rows.find((row) => row.label === 'Calculate size')
+      sectionRowNamed(
+        menuFor({ kind: 'folder', entry: folderEntry }),
+        SECONDARY_SECTION,
+        'Calculate size',
+      )
 
     // No size state yet (e.g. a pane over the auto-size cap) counts as unknown.
     expect(folderCalculateRow()?.hidden).toBe(false)
@@ -277,61 +218,30 @@ describe('buildAppContextMenuContent', () => {
         { path: folderEntry.path, state: 'ready', source: 'everything', sizeBytes: 1 },
       ])
 
-    const folderContent = buildAppContextMenuContent(
-      'left',
-      { kind: 'folder', entry: folderEntry },
-      'windows',
-    )
-    const fileContent = buildAppContextMenuContent(
-      'left',
-      { kind: 'file', entry: fileEntry },
-      'macos',
-    )
-    const zipContent = buildAppContextMenuContent(
-      'left',
-      { kind: 'file', entry: zipEntry },
-      'windows',
-    )
+    const fileContent = menuFor({ kind: 'file', entry: fileEntry }, 'macos')
+    const zipContent = menuFor({ kind: 'file', entry: zipEntry })
 
-    expect(
-      folderContent.sections[1]?.rows.find((row) => row.label === 'Calculate size')?.hidden,
-    ).toBe(true)
-    expect(fileContent.sections[1]?.rows.find((row) => row.label === 'Extract')?.disabled).toBe(
-      true,
+    expect(folderCalculateRow()?.hidden).toBe(true)
+    expect(sectionRowNamed(fileContent, SECONDARY_SECTION, 'Extract')?.disabled).toBe(true)
+    expect(sectionRowNamed(zipContent, SECONDARY_SECTION, 'Extract')?.disabled).toBe(false)
+    expect(sectionRowNamed(fileContent, PRIMARY_SECTION, 'Open in new tab')?.disabled).toBe(true)
+    expect(sectionRowNamed(fileContent, PRIMARY_SECTION, 'Open in new tab')?.shortcut).toBe(
+      '⌘Enter',
     )
-    expect(zipContent.sections[1]?.rows.find((row) => row.label === 'Extract')?.disabled).toBe(
-      false,
+    expect(sectionRowNamed(fileContent, PRIMARY_SECTION, 'Open in other pane')?.shortcut).toBe(
+      '⌘⇧Enter',
     )
-    expect(
-      fileContent.sections[0]?.rows.find((row) => row.label === 'Open in new tab')?.disabled,
-    ).toBe(true)
-    expect(
-      fileContent.sections[0]?.rows.find((row) => row.label === 'Open in new tab')?.shortcut,
-    ).toBe('⌘Enter')
-    expect(
-      fileContent.sections[0]?.rows.find((row) => row.label === 'Open in other pane')?.shortcut,
-    ).toBe('⌘⇧Enter')
   })
 
   it('shows "Calculate size" when automatic sizing is off or the folder size is unknown', () => {
-    usePanesStore.setState({
-      folderSizeIndexStatus: {
-        backend: 'macIndex',
-        isAvailable: true,
-        state: 'upToDate',
-        fileNamesAvailable: true,
-      },
-    })
+    usePanesStore.setState({ folderSizeIndexStatus: macIndexStatus() })
     const calculateRow = () =>
-      buildAppContextMenuContent(
-        'left',
-        { kind: 'folder', entry: folderEntry },
-        'macos',
-      ).sections[1]?.rows.find((row) => row.label === 'Calculate size')
-    const treeRow = () =>
-      buildAppContextMenuContent('left', { kind: 'tree', path: folderEntry.path }, 'macos')
-        .sections.flatMap((section) => section.rows)
-        .find((row) => row.label === 'Calculate size')
+      sectionRowNamed(
+        menuFor({ kind: 'folder', entry: folderEntry }, 'macos'),
+        SECONDARY_SECTION,
+        'Calculate size',
+      )
+    const treeRow = () => rowNamed(treeMenu(folderEntry.path, 'macos'), 'Calculate size')
 
     // A folder with no size state counts as unknown.
     expect(calculateRow()?.hidden).toBe(false)
@@ -360,42 +270,27 @@ describe('buildAppContextMenuContent', () => {
   })
 
   it('uses a reduced strip for multi-select and keeps tree menus app-owned with disabled network size calculation', () => {
-    useSelectionStore.getState().setSelection('left', {
-      selectedIds: [folderEntry.id, fileEntry.id],
-      anchorId: folderEntry.id,
-      focusedId: fileEntry.id,
-    })
+    selectEntries('left', [folderEntry.id, fileEntry.id])
 
-    const multiContent = buildAppContextMenuContent('left', { kind: 'multi' }, 'windows')
-    const treeContent = buildAppContextMenuContent(
-      'left',
-      { kind: 'tree', path: '\\\\server\\Share' },
-      'windows',
-    )
+    const multiContent = menuFor({ kind: 'multi' })
+    const treeContent = treeMenu(NETWORK_SHARE_PATH)
 
     expect(multiContent.topStrip.map((item) => item.label)).toEqual(['Cut', 'Copy', 'Delete'])
-    expect(multiContent.sections[0]?.rows.map((row) => row.label)).toContain('Copy as path')
-    expect(
-      multiContent.sections[0]?.rows.find((row) => row.label === 'Delete permanently'),
-    ).toMatchObject({ danger: true, disabled: false })
-    expect(multiContent.sections[1]?.rows.map((row) => row.label)).toEqual(['Properties'])
+    expect(sectionLabels(multiContent, PRIMARY_SECTION)).toContain('Copy as path')
+    expect(sectionRowNamed(multiContent, PRIMARY_SECTION, 'Delete permanently')).toMatchObject({
+      danger: true,
+      disabled: false,
+    })
+    expect(sectionLabels(multiContent, SECONDARY_SECTION)).toEqual(['Properties'])
     expect(treeContent.topStrip).toEqual([])
-    expect(treeContent.sections[0]?.rows[0]?.label).toBe('Open')
-    expect(treeContent.sections[1]?.rows.map((row) => row.label)).toContain('Copy as path')
-    expect(
-      treeContent.sections[1]?.rows.find((row) => row.label === 'Calculate size')?.disabled,
-    ).toBe(true)
-    expect(treeContent.sections[2]?.rows.map((row) => row.label)).toEqual(['Properties'])
+    expect(sectionRows(treeContent, PRIMARY_SECTION)[0]?.label).toBe('Open')
+    expect(sectionLabels(treeContent, SECONDARY_SECTION)).toContain('Copy as path')
+    expect(sectionRowNamed(treeContent, SECONDARY_SECTION, 'Calculate size')?.disabled).toBe(true)
+    expect(sectionLabels(treeContent, FOOTER_SECTION)).toEqual(['Properties'])
   })
 
   it('offers explicit right/left pane open rows for tree nodes in dual-pane mode', () => {
-    const treeContent = buildAppContextMenuContent(
-      'left',
-      { kind: 'tree', path: 'C:\\' },
-      'windows',
-    )
-
-    expect(treeContent.sections[0]?.rows.map((row) => row.label)).toEqual([
+    expect(sectionLabels(treeMenu('C:\\'), PRIMARY_SECTION)).toEqual([
       'Open',
       'Open in right pane',
       'Open in left pane',
@@ -405,41 +300,13 @@ describe('buildAppContextMenuContent', () => {
   it('falls back to a single "Open in new tab" row for tree nodes in single-pane mode', () => {
     useLayoutStore.getState().setDefaultPaneMode('single')
 
-    const treeContent = buildAppContextMenuContent(
-      'left',
-      { kind: 'tree', path: 'C:\\' },
-      'windows',
-    )
-
-    expect(treeContent.sections[0]?.rows.map((row) => row.label)).toEqual([
-      'Open',
-      'Open in new tab',
-    ])
+    expect(sectionLabels(treeMenu('C:\\'), PRIMARY_SECTION)).toEqual(['Open', 'Open in new tab'])
   })
 
   it('offers Eject only for removable volume roots in the tree menu on macOS', () => {
-    const removableRootContent = buildAppContextMenuContent(
-      'left',
-      { kind: 'tree', path: 'E:\\' },
-      'macos',
-    )
-    const fixedRootContent = buildAppContextMenuContent(
-      'left',
-      { kind: 'tree', path: 'C:\\' },
-      'macos',
-    )
-    const networkRootContent = buildAppContextMenuContent(
-      'left',
-      { kind: 'tree', path: '\\\\server\\Share' },
-      'macos',
-    )
-    const nonRootContent = buildAppContextMenuContent(
-      'left',
-      { kind: 'tree', path: 'E:\\Photos' },
-      'macos',
-    )
+    const removableRootContent = treeMenu('E:\\', 'macos')
 
-    expect(removableRootContent.sections.map((section) => section.id)).toContain('eject')
+    expect(sectionIds(removableRootContent)).toContain('eject')
     const ejectRow = removableRootContent.sections
       .find((section) => section.id === 'eject')
       ?.rows.find((row) => row.label === 'Eject')
@@ -448,65 +315,36 @@ describe('buildAppContextMenuContent', () => {
       action: { kind: 'eject-volume', mountRoot: 'E:\\' },
     })
 
-    expect(fixedRootContent.sections.map((section) => section.id)).not.toContain('eject')
-    expect(networkRootContent.sections.map((section) => section.id)).not.toContain('eject')
-    expect(nonRootContent.sections.map((section) => section.id)).not.toContain('eject')
+    expect(sectionIds(treeMenu('C:\\', 'macos'))).not.toContain('eject')
+    expect(sectionIds(treeMenu(NETWORK_SHARE_PATH, 'macos'))).not.toContain('eject')
+    expect(sectionIds(treeMenu('E:\\Photos', 'macos'))).not.toContain('eject')
   })
 
   it('never offers Eject on Windows (native shell Eject is used instead)', () => {
-    const removableRootContent = buildAppContextMenuContent(
-      'left',
-      { kind: 'tree', path: 'E:\\' },
-      'windows',
-    )
-
-    expect(removableRootContent.sections.map((section) => section.id)).not.toContain('eject')
+    expect(sectionIds(treeMenu('E:\\'))).not.toContain('eject')
   })
 
   it('only enables Extract for all-ZIP multi-selections', () => {
-    usePanesStore.setState((state) => ({
-      panes: {
-        ...state.panes,
-        left: {
-          ...state.panes.left,
-          entries: [
-            zipEntry,
-            {
-              ...zipEntry,
-              id: 'archive-2',
-              path: 'C:\\Users\\Omega\\Other.ZIP',
-              name: 'Other.ZIP',
-            },
-            fileEntry,
-          ],
-        },
-      },
-    }))
+    const otherZip = {
+      ...zipEntry,
+      id: 'archive-2',
+      path: windowsChildPath(OMEGA_HOME, 'Other.ZIP'),
+      name: 'Other.ZIP',
+    }
+    setPaneState('left', { entries: [zipEntry, otherZip, fileEntry] })
 
-    useSelectionStore.getState().setSelection('left', {
-      selectedIds: [zipEntry.id, 'archive-2'],
-      anchorId: zipEntry.id,
-      focusedId: 'archive-2',
-    })
-    const zipOnlyContent = buildAppContextMenuContent('left', { kind: 'multi' }, 'windows')
+    selectEntries('left', [zipEntry.id, otherZip.id])
+    const zipOnlyContent = menuFor({ kind: 'multi' })
 
-    useSelectionStore.getState().setSelection('left', {
-      selectedIds: [zipEntry.id, fileEntry.id],
-      anchorId: zipEntry.id,
-      focusedId: fileEntry.id,
-    })
-    const mixedContent = buildAppContextMenuContent('left', { kind: 'multi' }, 'windows')
+    selectEntries('left', [zipEntry.id, fileEntry.id])
+    const mixedContent = menuFor({ kind: 'multi' })
 
-    expect(zipOnlyContent.sections[0]?.rows.find((row) => row.label === 'Extract')?.disabled).toBe(
-      false,
-    )
-    expect(mixedContent.sections[0]?.rows.find((row) => row.label === 'Extract')?.disabled).toBe(
-      true,
-    )
+    expect(sectionRowNamed(zipOnlyContent, PRIMARY_SECTION, 'Extract')?.disabled).toBe(false)
+    expect(sectionRowNamed(mixedContent, PRIMARY_SECTION, 'Extract')?.disabled).toBe(true)
   })
 
   it('adds a properties footer to empty background menus', () => {
-    const content = buildAppContextMenuContent('left', { kind: 'empty' }, 'windows')
+    const content = menuFor({ kind: 'empty' })
 
     expect(content.sections.at(-1)?.rows.map((row) => row.label)).toEqual(['Properties'])
   })
@@ -516,7 +354,7 @@ describe('buildAppContextMenuContent', () => {
       ...fileEntry,
       id: 'report.txt',
       trashId: 'report.txt',
-      originalPath: 'C:\\Users\\Omega\\Report.txt',
+      originalPath: windowsChildPath(OMEGA_HOME, 'Report.txt'),
     }
     const trashEntryOrphaned = {
       ...fileEntry,
@@ -527,75 +365,37 @@ describe('buildAppContextMenuContent', () => {
     }
 
     beforeEach(() => {
-      usePanesStore.setState((state) => ({
-        panes: {
-          ...state.panes,
-          left: {
-            ...state.panes.left,
-            path: TRASH_PATH,
-            entries: [trashEntryWithOriginal, trashEntryOrphaned],
-          },
-        },
-      }))
+      setPaneState('left', {
+        path: TRASH_PATH,
+        entries: [trashEntryWithOriginal, trashEntryOrphaned],
+      })
     })
 
     it('offers restore and delete-permanently for a single trash entry, disabling restore without an original path', () => {
-      const restorable = buildAppContextMenuContent(
-        'left',
-        { kind: 'file', entry: trashEntryWithOriginal },
-        'windows',
-      )
-      expect(restorable.sections[0]?.rows.map((row) => row.label)).toEqual([
-        'Restore',
-        'Delete permanently',
-      ])
-      expect(restorable.sections[0]?.rows[0]).toMatchObject({ disabled: false })
-      expect(restorable.sections[0]?.rows[1]).toMatchObject({ danger: true })
+      const restorable = menuFor({ kind: 'file', entry: trashEntryWithOriginal })
+      expect(sectionLabels(restorable, PRIMARY_SECTION)).toEqual(['Restore', 'Delete permanently'])
+      expect(sectionRows(restorable, PRIMARY_SECTION)[0]).toMatchObject({ disabled: false })
+      expect(sectionRows(restorable, PRIMARY_SECTION)[1]).toMatchObject({ danger: true })
 
-      const orphaned = buildAppContextMenuContent(
-        'left',
-        { kind: 'file', entry: trashEntryOrphaned },
-        'windows',
-      )
-      expect(orphaned.sections[0]?.rows[0]).toMatchObject({ disabled: true })
+      const orphaned = menuFor({ kind: 'file', entry: trashEntryOrphaned })
+      expect(sectionRows(orphaned, PRIMARY_SECTION)[0]).toMatchObject({ disabled: true })
     })
 
     it('disables multi-select restore when any selected entry lacks an original path', () => {
-      useSelectionStore.getState().setSelection('left', {
-        selectedIds: [trashEntryWithOriginal.id, trashEntryOrphaned.id],
-        anchorId: trashEntryWithOriginal.id,
-        focusedId: trashEntryOrphaned.id,
-      })
+      selectEntries('left', [trashEntryWithOriginal.id, trashEntryOrphaned.id])
 
-      const content = buildAppContextMenuContent('left', { kind: 'multi' }, 'windows')
-      expect(content.sections[0]?.rows.map((row) => row.label)).toEqual([
-        'Restore',
-        'Delete permanently',
-      ])
-      expect(content.sections[0]?.rows[0]).toMatchObject({ disabled: true })
+      const content = menuFor({ kind: 'multi' })
+      expect(sectionLabels(content, PRIMARY_SECTION)).toEqual(['Restore', 'Delete permanently'])
+      expect(sectionRows(content, PRIMARY_SECTION)[0]).toMatchObject({ disabled: true })
     })
 
     it('offers a single Empty trash action for the trash tree row and the pane background', () => {
-      const treeContent = buildAppContextMenuContent(
-        'left',
-        { kind: 'tree', path: TRASH_PATH },
-        'windows',
-      )
-      expect(treeContent.sections[0]?.rows.map((row) => row.label)).toEqual(['Empty Trash'])
-
-      const emptyContent = buildAppContextMenuContent('left', { kind: 'empty' }, 'windows')
-      expect(emptyContent.sections[0]?.rows.map((row) => row.label)).toEqual(['Empty Trash'])
+      expect(sectionLabels(treeMenu(TRASH_PATH), PRIMARY_SECTION)).toEqual(['Empty Trash'])
+      expect(sectionLabels(menuFor({ kind: 'empty' }), PRIMARY_SECTION)).toEqual(['Empty Trash'])
     })
 
     it('offers a Properties row for the trash tree node, targeting the native Recycle Bin on Windows', () => {
-      const windowsContent = buildAppContextMenuContent(
-        'left',
-        { kind: 'tree', path: TRASH_PATH },
-        'windows',
-      )
-      const propertiesRow = windowsContent.sections
-        .flatMap((section) => section.rows)
-        .find((row) => row.label === 'Properties')
+      const propertiesRow = rowNamed(treeMenu(TRASH_PATH), 'Properties')
       expect(propertiesRow).toBeDefined()
       expect(propertiesRow).toMatchObject({
         action: {
@@ -604,15 +404,7 @@ describe('buildAppContextMenuContent', () => {
         },
       })
 
-      const macContent = buildAppContextMenuContent(
-        'left',
-        { kind: 'tree', path: TRASH_PATH },
-        'macos',
-      )
-      const macPropertiesRow = macContent.sections
-        .flatMap((section) => section.rows)
-        .find((row) => row.label === 'Properties')
-      expect(macPropertiesRow).toMatchObject({
+      expect(rowNamed(treeMenu(TRASH_PATH, 'macos'), 'Properties')).toMatchObject({
         action: {
           kind: 'properties',
           items: [expect.objectContaining({ path: TRASH_PATH, name: 'Recycle Bin' })],

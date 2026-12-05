@@ -4,19 +4,8 @@ import {
   flattenVisibleTree,
   type TreeFoldState,
 } from '@/lib/tree-sticky'
-import type { TreeNodeState } from '@/stores/panes-store'
-
-function node(overrides: Partial<TreeNodeState> & Pick<TreeNodeState, 'path'>): TreeNodeState {
-  return {
-    id: overrides.path,
-    name: overrides.path,
-    parentPath: null,
-    children: [],
-    expanded: true,
-    loaded: true,
-    ...overrides,
-  }
-}
+import type { TreeNodes } from '@/stores/panes/pane-state'
+import { treeNode, treeOf } from '@/tests/utils/tree-fixtures'
 
 describe('buildStickyChain', () => {
   it('returns an empty chain when there is no active path', () => {
@@ -28,19 +17,17 @@ describe('buildStickyChain', () => {
   })
 
   it('walks parentPath links from the active node up to the volume root', () => {
-    const treeNodes: Record<string, TreeNodeState> = {
-      'C:\\': node({ path: 'C:\\', parentPath: null }),
-      'C:\\aa': node({ path: 'C:\\aa', parentPath: 'C:\\' }),
-      'C:\\aa\\bb': node({ path: 'C:\\aa\\bb', parentPath: 'C:\\aa' }),
-    }
+    const treeNodes = treeOf(
+      treeNode('C:\\', { expanded: true, parentPath: null }),
+      treeNode('C:\\aa', { expanded: true, parentPath: 'C:\\' }),
+      treeNode('C:\\aa\\bb', { expanded: true, parentPath: 'C:\\aa' }),
+    )
 
     expect(buildStickyChain(treeNodes, 'C:\\aa\\bb')).toEqual(['C:\\', 'C:\\aa', 'C:\\aa\\bb'])
   })
 
   it('stops walking once a node has no parentPath', () => {
-    const treeNodes: Record<string, TreeNodeState> = {
-      'C:\\': node({ path: 'C:\\', parentPath: null }),
-    }
+    const treeNodes = treeOf(treeNode('C:\\', { expanded: true, parentPath: null }))
 
     expect(buildStickyChain(treeNodes, 'C:\\')).toEqual(['C:\\'])
   })
@@ -50,14 +37,14 @@ describe('buildStickyChain', () => {
     // bookmark) reveals every ancestor's tree node in a single state update,
     // not incrementally - the chain must include all of them, not just the
     // first few, or deeper rows never get their own sticky offset.
-    const treeNodes: Record<string, TreeNodeState> = {
-      'C:\\': node({ path: 'C:\\', parentPath: null }),
-      'C:\\a': node({ path: 'C:\\a', parentPath: 'C:\\' }),
-      'C:\\a\\b': node({ path: 'C:\\a\\b', parentPath: 'C:\\a' }),
-      'C:\\a\\b\\c': node({ path: 'C:\\a\\b\\c', parentPath: 'C:\\a\\b' }),
-      'C:\\a\\b\\c\\d': node({ path: 'C:\\a\\b\\c\\d', parentPath: 'C:\\a\\b\\c' }),
-      'C:\\a\\b\\c\\d\\e': node({ path: 'C:\\a\\b\\c\\d\\e', parentPath: 'C:\\a\\b\\c\\d' }),
-    }
+    const treeNodes = treeOf(
+      treeNode('C:\\', { expanded: true, parentPath: null }),
+      treeNode('C:\\a', { expanded: true, parentPath: 'C:\\' }),
+      treeNode('C:\\a\\b', { expanded: true, parentPath: 'C:\\a' }),
+      treeNode('C:\\a\\b\\c', { expanded: true, parentPath: 'C:\\a\\b' }),
+      treeNode('C:\\a\\b\\c\\d', { expanded: true, parentPath: 'C:\\a\\b\\c' }),
+      treeNode('C:\\a\\b\\c\\d\\e', { expanded: true, parentPath: 'C:\\a\\b\\c\\d' }),
+    )
 
     expect(buildStickyChain(treeNodes, 'C:\\a\\b\\c\\d\\e')).toEqual([
       'C:\\',
@@ -72,32 +59,12 @@ describe('buildStickyChain', () => {
 
 describe('flattenVisibleTree', () => {
   it('returns the root and expanded descendants in depth-first render order', () => {
-    const treeNodes: Record<string, TreeNodeState> = {
-      'C:\\': node({
-        path: 'C:\\',
-        parentPath: null,
-        children: ['C:\\aa', 'C:\\cc'],
-        expanded: true,
-      }),
-      'C:\\aa': node({
-        path: 'C:\\aa',
-        parentPath: 'C:\\',
-        children: ['C:\\aa\\bb'],
-        expanded: true,
-      }),
-      'C:\\aa\\bb': node({
-        path: 'C:\\aa\\bb',
-        parentPath: 'C:\\aa',
-        children: [],
-        expanded: false,
-      }),
-      'C:\\cc': node({
-        path: 'C:\\cc',
-        parentPath: 'C:\\',
-        children: [],
-        expanded: false,
-      }),
-    }
+    const treeNodes = treeOf(
+      treeNode('C:\\', { parentPath: null, children: ['C:\\aa', 'C:\\cc'], expanded: true }),
+      treeNode('C:\\aa', { parentPath: 'C:\\', children: ['C:\\aa\\bb'], expanded: true }),
+      treeNode('C:\\aa\\bb', { parentPath: 'C:\\aa', children: [], expanded: false }),
+      treeNode('C:\\cc', { parentPath: 'C:\\', children: [], expanded: false }),
+    )
 
     expect(flattenVisibleTree(treeNodes, 'C:\\')).toEqual([
       { kind: 'node', path: 'C:\\', depth: 0 },
@@ -108,26 +75,11 @@ describe('flattenVisibleTree', () => {
   })
 
   it('does not include descendants under collapsed nodes', () => {
-    const treeNodes: Record<string, TreeNodeState> = {
-      'C:\\': node({
-        path: 'C:\\',
-        parentPath: null,
-        children: ['C:\\aa'],
-        expanded: true,
-      }),
-      'C:\\aa': node({
-        path: 'C:\\aa',
-        parentPath: 'C:\\',
-        children: ['C:\\aa\\bb'],
-        expanded: false,
-      }),
-      'C:\\aa\\bb': node({
-        path: 'C:\\aa\\bb',
-        parentPath: 'C:\\aa',
-        children: [],
-        expanded: true,
-      }),
-    }
+    const treeNodes = treeOf(
+      treeNode('C:\\', { parentPath: null, children: ['C:\\aa'], expanded: true }),
+      treeNode('C:\\aa', { parentPath: 'C:\\', children: ['C:\\aa\\bb'], expanded: false }),
+      treeNode('C:\\aa\\bb', { parentPath: 'C:\\aa', children: [], expanded: true }),
+    )
 
     expect(flattenVisibleTree(treeNodes, 'C:\\')).toEqual([
       { kind: 'node', path: 'C:\\', depth: 0 },
@@ -136,32 +88,20 @@ describe('flattenVisibleTree', () => {
   })
 
   it('does not render nested mounted volume roots from an ancestor volume', () => {
-    const treeNodes: Record<string, TreeNodeState> = {
-      '/': node({
-        path: '/',
-        parentPath: null,
-        children: ['/Volumes'],
-        expanded: true,
-      }),
-      '/Volumes': node({
-        path: '/Volumes',
-        parentPath: '/',
-        children: ['/Volumes/team'],
-        expanded: true,
-      }),
-      '/Volumes/team': node({
-        path: '/Volumes/team',
+    const treeNodes = treeOf(
+      treeNode('/', { parentPath: null, children: ['/Volumes'], expanded: true }),
+      treeNode('/Volumes', { parentPath: '/', children: ['/Volumes/team'], expanded: true }),
+      treeNode('/Volumes/team', {
         parentPath: null,
         children: ['/Volumes/team/Project'],
         expanded: true,
       }),
-      '/Volumes/team/Project': node({
-        path: '/Volumes/team/Project',
+      treeNode('/Volumes/team/Project', {
         parentPath: '/Volumes/team',
         children: [],
         expanded: false,
       }),
-    }
+    )
 
     expect(
       flattenVisibleTree(treeNodes, '/', { excludedRootPaths: new Set(['/volumes/team']) }),
@@ -191,20 +131,19 @@ function pathTree(levels: number) {
   for (let level = 1; level <= levels; level += 1) {
     chain.push(`${chain[level - 1].replace(/\\$/, '')}\\p${level}`)
   }
-  const treeNodes: Record<string, TreeNodeState> = {}
+  const treeNodes: TreeNodes = {}
   chain.forEach((path, index) => {
     const next = chain[index + 1]
     const children = next
       ? [`${path.replace(/\\$/, '')}\\a`, next, `${path.replace(/\\$/, '')}\\z`]
       : []
-    treeNodes[path] = node({
-      path,
+    treeNodes[path] = treeNode(path, {
       parentPath: chain[index - 1] ?? null,
       children,
       expanded: next !== undefined,
     })
     for (const sibling of children.filter((child) => child !== next)) {
-      treeNodes[sibling] = node({ path: sibling, parentPath: path, expanded: false })
+      treeNodes[sibling] = treeNode(sibling, { parentPath: path, expanded: false })
     }
   })
   return { chain, treeNodes }
@@ -228,10 +167,10 @@ describe('flattenVisibleTree folding', () => {
   })
 
   it('omits the other-folders row when the path folder has no siblings', () => {
-    const treeNodes: Record<string, TreeNodeState> = {
-      'C:\\': node({ path: 'C:\\', children: ['C:\\only'] }),
-      'C:\\only': node({ path: 'C:\\only', parentPath: 'C:\\', expanded: false }),
-    }
+    const treeNodes = treeOf(
+      treeNode('C:\\', { expanded: true, children: ['C:\\only'] }),
+      treeNode('C:\\only', { parentPath: 'C:\\', expanded: false }),
+    )
 
     expect(flattenVisibleTree(treeNodes, 'C:\\', { fold: foldOf(['C:\\', 'C:\\only']) })).toEqual([
       { kind: 'node', path: 'C:\\', depth: 0 },
@@ -265,11 +204,11 @@ describe('flattenVisibleTree folding', () => {
   })
 
   it('does not fold toward a nested volume root excluded from this volume', () => {
-    const treeNodes: Record<string, TreeNodeState> = {
-      '/': node({ path: '/', children: ['/Volumes'] }),
-      '/Volumes': node({ path: '/Volumes', parentPath: '/', children: ['/Volumes/team'] }),
-      '/Volumes/team': node({ path: '/Volumes/team', parentPath: '/Volumes', expanded: false }),
-    }
+    const treeNodes = treeOf(
+      treeNode('/', { expanded: true, children: ['/Volumes'] }),
+      treeNode('/Volumes', { expanded: true, parentPath: '/', children: ['/Volumes/team'] }),
+      treeNode('/Volumes/team', { parentPath: '/Volumes', expanded: false }),
+    )
     const fold = foldOf(['/', '/Volumes', '/Volumes/team'])
 
     expect(

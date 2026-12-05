@@ -1,23 +1,21 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, vi } from 'vitest'
+import { beforeEach, vi, onTestFinished } from 'vitest'
 import { HeaderRow, columnFlexStyle, paneContentWidth } from '@/components/pane/HeaderRow'
 import { TRASH_PATH } from '@/lib/trash'
-import { ipc } from '@/tests/ipc-mock'
 import { usePanesStore } from '@/stores/panes-store'
 import { defaultColumnWidths, useLayoutStore } from '@/stores/layout-store'
+import { stubStoreAction, resetAppStores } from '@/tests/utils/stores'
 
 beforeEach(() => {
-  ipc.install()
-  usePanesStore.getState().reset()
-  useLayoutStore.getState().reset()
+  resetAppStores()
 })
 
 describe('HeaderRow items sort pending state', () => {
   it('keeps the Items header interactive and exposes pending sort guidance', async () => {
     const user = userEvent.setup()
     const setSort = vi.fn(() => Promise.resolve())
-    usePanesStore.setState({ setSort })
+    onTestFinished(stubStoreAction(usePanesStore, 'setSort', setSort))
     const pane = {
       ...usePanesStore.getState().panes.left,
       sortKey: 'items' as const,
@@ -58,7 +56,7 @@ describe('HeaderRow', () => {
   it('marks the active sort column and triggers setSort', async () => {
     const user = userEvent.setup()
     const setSort = vi.fn(() => Promise.resolve())
-    usePanesStore.setState({ setSort })
+    onTestFinished(stubStoreAction(usePanesStore, 'setSort', setSort))
     const pane = usePanesStore.getState().panes.left
 
     render(<HeaderRow pane={{ ...pane, sortKey: 'size', sortDirection: 'desc' }} />)

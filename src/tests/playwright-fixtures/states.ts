@@ -4,6 +4,11 @@ import type {
   MenuActionStatus,
   VolumeInfo,
 } from '@/lib/types/ipc'
+import {
+  EVERYTHING_INDEX_READY,
+  EVERYTHING_INDEX_UNAVAILABLE,
+  macIndexStatus,
+} from '@/tests/utils/index-status-fixtures'
 
 /**
  * Fixture payloads for the Phase 5 directory state screenshots. Specs select
@@ -15,19 +20,9 @@ export const emptyListDir: ListDirResponse = {
   entries: [],
 }
 
-export const everythingUnavailable: FolderSizeIndexStatus = {
-  backend: 'everything',
-  isAvailable: false,
-  state: 'unavailable',
-  fileNamesAvailable: false,
-}
+export const everythingUnavailable: FolderSizeIndexStatus = EVERYTHING_INDEX_UNAVAILABLE
 
-export const everythingAvailable: FolderSizeIndexStatus = {
-  backend: 'everything',
-  isAvailable: true,
-  state: 'upToDate',
-  fileNamesAvailable: false,
-}
+export const everythingAvailable: FolderSizeIndexStatus = EVERYTHING_INDEX_READY
 
 /** No folder-size backend (macOS without the index). */
 export const noFolderSizeBackend: FolderSizeIndexStatus = {
@@ -39,35 +34,12 @@ export const noFolderSizeBackend: FolderSizeIndexStatus = {
 
 /** macOS index statuses, one per Settings status line. */
 export const macIndexStatuses = {
-  notReady: {
-    backend: 'macIndex',
-    isAvailable: true,
-    state: 'notReady',
-    fileNamesAvailable: false,
-  },
-  indexing: {
-    backend: 'macIndex',
-    isAvailable: true,
-    state: 'indexing',
-    itemsScanned: 1_234_567,
-    fileNamesAvailable: true,
-  },
-  updating: { backend: 'macIndex', isAvailable: true, state: 'updating', fileNamesAvailable: true },
-  upToDate: { backend: 'macIndex', isAvailable: true, state: 'upToDate', fileNamesAvailable: true },
-  pausedLowPower: {
-    backend: 'macIndex',
-    isAvailable: true,
-    state: 'paused',
-    pauseReason: 'lowPowerMode',
-    fileNamesAvailable: true,
-  },
-  pausedThermal: {
-    backend: 'macIndex',
-    isAvailable: true,
-    state: 'paused',
-    pauseReason: 'thermal',
-    fileNamesAvailable: true,
-  },
+  notReady: macIndexStatus({ state: 'notReady', fileNamesAvailable: false }),
+  indexing: macIndexStatus({ state: 'indexing', itemsScanned: 1_234_567 }),
+  updating: macIndexStatus({ state: 'updating' }),
+  upToDate: macIndexStatus(),
+  pausedLowPower: macIndexStatus({ state: 'paused', pauseReason: 'lowPowerMode' }),
+  pausedThermal: macIndexStatus({ state: 'paused', pauseReason: 'thermal' }),
 } satisfies Record<string, FolderSizeIndexStatus>
 
 /**

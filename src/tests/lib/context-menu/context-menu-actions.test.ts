@@ -1,56 +1,40 @@
 import { waitFor } from '@testing-library/react'
-import { beforeEach, vi } from 'vitest'
+import { beforeEach, vi, onTestFinished } from 'vitest'
 import { dispatchContextMenuAction } from '@/lib/context-menu/context-menu-actions'
-import { ipc } from '@/tests/ipc-mock'
+import { ipc, captureFrontendLog, echoSavedConfig } from '@/tests/ipc-mock'
 import { useActionDialogStore } from '@/stores/action-dialog-store'
 import { useErrorToastStore } from '@/stores/error-toast-store'
 import { usePanesStore } from '@/stores/panes-store'
 import { usePropertiesDialogStore } from '@/stores/properties-dialog-store'
 import type { DirectoryEntry } from '@/lib/types/ipc'
+import { fileEntry } from '@/tests/utils/entry-fixtures'
 import { useConfigStore } from '@/stores/config-store'
 import { useTabsStore } from '@/stores/tabs-store'
+import { stubStoreAction, resetAppStores, setPaneState } from '@/tests/utils/stores'
 
 function entry(overrides: Partial<DirectoryEntry> = {}): DirectoryEntry {
-  return {
+  return fileEntry('C:\\root\\Report.txt', {
     id: 'report',
-    name: 'Report.txt',
-    path: 'C:\\root\\Report.txt',
-    isDir: false,
     sizeBytes: 2048,
-    itemCount: null,
     typeLabel: 'TXT file',
     modifiedAt: '2026-06-20T10:15:00Z',
     createdAt: '2026-06-01T10:15:00Z',
     attributes: ['Archive'],
-    isHidden: false,
-    isSystem: false,
     ...overrides,
-  }
+  })
 }
 
 beforeEach(() => {
-  ipc.install()
+  resetAppStores()
   useActionDialogStore.getState().close()
   useErrorToastStore.getState().dismiss()
-  usePanesStore.getState().reset()
   usePropertiesDialogStore.getState().close()
-  useConfigStore.getState().reset()
-  useTabsStore.getState().reset()
-  usePanesStore.setState((state) => ({
-    panes: {
-      ...state.panes,
-      left: {
-        ...state.panes.left,
-        path: 'C:\\root',
-        entries: [entry()],
-      },
-    },
-  }))
+  setPaneState('left', { path: 'C:\\root', entries: [entry()] })
 })
 
 describe('dispatchContextMenuAction', () => {
   it('dispatches tab locking and favourite mutations through their typed stores', async () => {
-    ipc.override('save_config', (payload) => payload.config)
+    echoSavedConfig()
     const tabId = useTabsStore.getState().panes.left.tabs[0].id
     dispatchContextMenuAction('left', { kind: 'set-tab-locked', tabId, locked: true })
     expect(useTabsStore.getState().panes.left.tabs[0].locked).toBe(true)
@@ -65,7 +49,7 @@ describe('dispatchContextMenuAction', () => {
 
   it('dispatches closing tabs beside a tab to the panes store', () => {
     const closeTabsBeside = vi.fn()
-    usePanesStore.setState({ closeTabsBeside })
+    onTestFinished(stubStoreAction(usePanesStore, 'closeTabsBeside', closeTabsBeside))
 
     dispatchContextMenuAction('left', { kind: 'close-tabs-beside', tabId: 'tab', side: 'right' })
 
@@ -74,7 +58,7 @@ describe('dispatchContextMenuAction', () => {
 
   it('navigates the current pane in place for the current-pane destination', () => {
     const navigatePane = vi.fn()
-    usePanesStore.setState({ navigatePane })
+    onTestFinished(stubStoreAction(usePanesStore, 'navigatePane', navigatePane))
 
     dispatchContextMenuAction('left', {
       kind: 'navigate',
@@ -88,7 +72,8 @@ describe('dispatchContextMenuAction', () => {
   it('opens a new tab in the opposite pane for the other-pane destination', () => {
     const openTabFromPath = vi.fn()
     const navigatePane = vi.fn()
-    usePanesStore.setState({ openTabFromPath, navigatePane })
+    onTestFinished(stubStoreAction(usePanesStore, 'openTabFromPath', openTabFromPath))
+    onTestFinished(stubStoreAction(usePanesStore, 'navigatePane', navigatePane))
 
     dispatchContextMenuAction('left', {
       kind: 'navigate',
@@ -102,7 +87,7 @@ describe('dispatchContextMenuAction', () => {
 
   it('opens a new tab in an explicitly targeted pane', () => {
     const openTabFromPath = vi.fn()
-    usePanesStore.setState({ openTabFromPath })
+    onTestFinished(stubStoreAction(usePanesStore, 'openTabFromPath', openTabFromPath))
 
     dispatchContextMenuAction('left', {
       kind: 'open-path-in-explicit-pane',
@@ -115,7 +100,7 @@ describe('dispatchContextMenuAction', () => {
 
   it('routes tab movement through the shared panes lifecycle', () => {
     const moveTab = vi.fn(() => Promise.resolve({ kind: 'none' as const }))
-    usePanesStore.setState({ moveTab })
+    onTestFinished(stubStoreAction(usePanesStore, 'moveTab', moveTab))
 
     dispatchContextMenuAction('left', {
       kind: 'move-tab',
@@ -164,10 +149,9 @@ describe('dispatchContextMenuAction', () => {
   it('logs unsupported Open With without falling back to default open', async () => {
     const openWith = vi.fn(() => ({ handled: false, message: 'unsupported' }))
     const openPath = vi.fn(() => undefined)
-    const frontendLog = vi.fn(() => undefined)
+    const frontendLog = captureFrontendLog()
     ipc.override('open_with', openWith)
     ipc.override('open_path', openPath)
-    ipc.override('log_frontend', frontendLog)
 
     dispatchContextMenuAction('left', {
       kind: 'open-with',
@@ -187,11 +171,7 @@ describe('dispatchContextMenuAction', () => {
 
     dispatchContextMenuAction('left', {
       kind: 'properties',
-      items: [
-        {
-          ...entry(),
-        },
-      ],
+      items: [entry()],
     })
     await waitFor(() => {
       expect(usePropertiesDialogStore.getState().dialog).toMatchObject({
@@ -227,9 +207,8 @@ describe('dispatchContextMenuAction', () => {
   })
 
   it('logs unsupported share and routes native actions through IPC quietly', async () => {
-    const frontendLog = vi.fn(() => undefined)
+    const frontendLog = captureFrontendLog()
     const invokeNative = vi.fn(() => ({ handled: true }))
-    ipc.override('log_frontend', frontendLog)
     ipc.override('invoke_native_menu_action', invokeNative)
 
     dispatchContextMenuAction('left', {

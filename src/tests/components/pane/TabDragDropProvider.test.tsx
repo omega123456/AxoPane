@@ -4,25 +4,32 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useTabsStore } from '@/stores/tabs-store'
 import { TabDragDropProvider } from '@/components/pane/TabDragDropProvider'
-import { renderApp } from '../../utils/render-app'
+import type { PaneId } from '@/types/pane'
+import { withDocumentZoom, type Restore } from '@/tests/utils/dom-stubs'
+import { renderApp } from '@/tests/utils/render-app'
 
-function operation(paneId: 'left' | 'right', id: string) {
+type ProjectedTabs = { left: string[]; right: string[] }
+
+type DragEventSpec = {
+  sourcePaneId: PaneId
+  sourceTabId: string
+  targetPaneId: PaneId | null
+  projected: ProjectedTabs
+  canceled?: boolean
+}
+
+function operation(paneId: PaneId, id: string) {
   return { data: { paneId }, group: paneId, id }
 }
 
-function dragEvent(
-  sourcePaneId: 'left' | 'right',
-  sourceTabId: string,
-  targetPaneId: 'left' | 'right' | null,
-  projected: { left: string[]; right: string[] },
-  canceled = false,
-) {
+function dragEvent(spec: DragEventSpec) {
+  const target = spec.targetPaneId
   return {
-    canceled,
+    canceled: spec.canceled ?? false,
     operation: {
-      projected,
-      source: operation(sourcePaneId, sourceTabId),
-      target: targetPaneId ? operation(targetPaneId, `target-${targetPaneId}`) : null,
+      projected: spec.projected,
+      source: operation(spec.sourcePaneId, spec.sourceTabId),
+      target: target ? operation(target, `target-${target}`) : null,
     },
     preventDefault: vi.fn(),
     suspend: vi.fn(() => ({ resume: vi.fn() })),
@@ -36,12 +43,16 @@ async function addLeftTab() {
   await waitFor(() => expect(useTabsStore.getState().panes.left.tabs).toHaveLength(2))
 }
 
+let restoreZoom: Restore = () => {}
+
 describe('TabDragDropProvider', () => {
   beforeEach(() => {
     dndKitHandlers.current = {}
   })
 
-  afterEach(() => document.documentElement.style.removeProperty('zoom'))
+  afterEach(() => {
+    restoreZoom()
+  })
 
   it('keeps a short primary-pointer gesture as a normal tab click', async () => {
     const user = userEvent.setup()
@@ -57,7 +68,7 @@ describe('TabDragDropProvider', () => {
   it('counter-scales drag feedback while app zoom is active, then restores it', async () => {
     renderApp()
     await addLeftTab()
-    document.documentElement.style.zoom = '0.8'
+    restoreZoom = withDocumentZoom('0.8')
     const sourceTab = useTabsStore.getState().panes.left.tabs[0]
     const source = document.querySelector<HTMLElement>(`[data-tab-label-id="${sourceTab.id}"]`)
     const feedback = source?.parentElement
@@ -66,9 +77,14 @@ describe('TabDragDropProvider', () => {
 
     await act(async () =>
       dndKitHandlers.current.onDragStart(
-        dragEvent('left', sourceTab.id, 'left', {
-          left: useTabsStore.getState().panes.left.tabs.map((tab) => tab.id),
-          right: [],
+        dragEvent({
+          sourcePaneId: 'left',
+          sourceTabId: sourceTab.id,
+          targetPaneId: 'left',
+          projected: {
+            left: useTabsStore.getState().panes.left.tabs.map((tab) => tab.id),
+            right: [],
+          },
         }),
       ),
     )
@@ -88,10 +104,24 @@ describe('TabDragDropProvider', () => {
     }
 
     await act(async () =>
-      dndKitHandlers.current.onDragStart(dragEvent('left', firstTab.id, 'left', projected)),
+      dndKitHandlers.current.onDragStart(
+        dragEvent({
+          sourcePaneId: 'left',
+          sourceTabId: firstTab.id,
+          targetPaneId: 'left',
+          projected: projected,
+        }),
+      ),
     )
     await act(async () =>
-      dndKitHandlers.current.onDragOver(dragEvent('left', firstTab.id, 'left', projected)),
+      dndKitHandlers.current.onDragOver(
+        dragEvent({
+          sourcePaneId: 'left',
+          sourceTabId: firstTab.id,
+          targetPaneId: 'left',
+          projected: projected,
+        }),
+      ),
     )
     expect(useTabsStore.getState().panes.left.tabs.map((tab) => tab.id)).toEqual([
       firstTab.id,
@@ -99,7 +129,14 @@ describe('TabDragDropProvider', () => {
     ])
 
     await act(async () =>
-      dndKitHandlers.current.onDragEnd(dragEvent('left', firstTab.id, 'left', projected)),
+      dndKitHandlers.current.onDragEnd(
+        dragEvent({
+          sourcePaneId: 'left',
+          sourceTabId: firstTab.id,
+          targetPaneId: 'left',
+          projected: projected,
+        }),
+      ),
     )
     await waitFor(() =>
       expect(useTabsStore.getState().panes.left.tabs.map((tab) => tab.id)).toEqual(projected.left),
@@ -117,9 +154,14 @@ describe('TabDragDropProvider', () => {
     })
     const sourceTab = useTabsStore.getState().panes.left.tabs[0]
     const before = structuredClone(useTabsStore.getState().panes)
-    const event = dragEvent('left', sourceTab.id, 'right', {
-      left: [],
-      right: [...before.right.tabs.map((tab) => tab.id), sourceTab.id],
+    const event = dragEvent({
+      sourcePaneId: 'left',
+      sourceTabId: sourceTab.id,
+      targetPaneId: 'right',
+      projected: {
+        left: [],
+        right: [...before.right.tabs.map((tab) => tab.id), sourceTab.id],
+      },
     })
 
     act(() => dndKitHandlers.current.onDragOver(event))
@@ -138,9 +180,14 @@ describe('TabDragDropProvider', () => {
     const sourceTabId = source.dataset.tabLabelId
     expect(sourceTabId).toBeDefined()
     source.focus()
-    const event = dragEvent('left', sourceTabId!, 'right', {
-      left: [],
-      right: [...useTabsStore.getState().panes.right.tabs.map((tab) => tab.id), sourceTabId!],
+    const event = dragEvent({
+      sourcePaneId: 'left',
+      sourceTabId: sourceTabId!,
+      targetPaneId: 'right',
+      projected: {
+        left: [],
+        right: [...useTabsStore.getState().panes.right.tabs.map((tab) => tab.id), sourceTabId!],
+      },
     })
 
     await act(async () => dndKitHandlers.current.onDragStart(event))
@@ -161,18 +208,23 @@ describe('TabDragDropProvider', () => {
 
     await act(async () =>
       dndKitHandlers.current.onDragStart(
-        dragEvent('left', sourceTab.id, 'left', { left: before.map((tab) => tab.id), right: [] }),
+        dragEvent({
+          sourcePaneId: 'left',
+          sourceTabId: sourceTab.id,
+          targetPaneId: 'left',
+          projected: { left: before.map((tab) => tab.id), right: [] },
+        }),
       ),
     )
     await act(async () =>
       dndKitHandlers.current.onDragEnd(
-        dragEvent(
-          'left',
-          sourceTab.id,
-          null,
-          { left: before.map((tab) => tab.id), right: [] },
-          true,
-        ),
+        dragEvent({
+          sourcePaneId: 'left',
+          sourceTabId: sourceTab.id,
+          targetPaneId: null,
+          projected: { left: before.map((tab) => tab.id), right: [] },
+          canceled: true,
+        }),
       ),
     )
     expect(useTabsStore.getState().panes.left.tabs).toEqual(before)
@@ -190,9 +242,21 @@ describe('TabDragDropProvider', () => {
     }
 
     await act(async () =>
-      dndKitHandlers.current.onDragStart(dragEvent('left', sourceTab.id, 'right', projected)),
+      dndKitHandlers.current.onDragStart(
+        dragEvent({
+          sourcePaneId: 'left',
+          sourceTabId: sourceTab.id,
+          targetPaneId: 'right',
+          projected: projected,
+        }),
+      ),
     )
-    const dragOverEvent = dragEvent('left', sourceTab.id, 'right', projected)
+    const dragOverEvent = dragEvent({
+      sourcePaneId: 'left',
+      sourceTabId: sourceTab.id,
+      targetPaneId: 'right',
+      projected: projected,
+    })
     await act(async () => dndKitHandlers.current.onDragOver(dragOverEvent))
     expect(dragOverEvent.preventDefault).not.toHaveBeenCalled()
     const sourceElement = document.querySelector<HTMLElement>(`[data-tab-id="${sourceTab.id}"]`)
@@ -201,7 +265,12 @@ describe('TabDragDropProvider', () => {
     placeholder.dataset.dndPlaceholder = 'hidden'
     rightStrip?.append(sourceElement!, placeholder)
 
-    const event = dragEvent('left', sourceTab.id, 'right', projected)
+    const event = dragEvent({
+      sourcePaneId: 'left',
+      sourceTabId: sourceTab.id,
+      targetPaneId: 'right',
+      projected: projected,
+    })
     await act(async () => dndKitHandlers.current.onDragEnd(event))
     expect(event.suspend).not.toHaveBeenCalled()
     expect(useTabsStore.getState().panes.right.tabs).toHaveLength(2)

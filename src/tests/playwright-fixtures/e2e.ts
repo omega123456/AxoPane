@@ -23,7 +23,14 @@ import {
 import { fileTypesListDir } from './file-types'
 import { itemsSortPendingListDir, itemsSortPendingSession } from './item-counts'
 import { relativeDatesListDir } from './relative-dates'
-import { capacityLevelVolumes, ejectRefused, everythingUnavailable } from './states'
+import { fixtures } from '@/tests/fixtures'
+import { sessionTab } from '@/tests/utils/tab-fixtures'
+import {
+  capacityLevelVolumes,
+  ejectRefused,
+  everythingAvailable,
+  everythingUnavailable,
+} from './states'
 import {
   searchIndexAfterRemovingBuildCache,
   searchIndexExclusions,
@@ -94,68 +101,42 @@ export type PlaywrightScenario = {
   platform?: PlatformOs
 }
 
+type ThemeName = 'light' | 'dark'
+
+type ThemedScenarios = Record<ThemeName, PlaywrightScenario>
+
+type ScenarioExtras = Omit<PlaywrightScenario, 'commands'>
+
+type ThemedScenarioSpec = {
+  base: ScenarioExtras
+  commands: CommandMap
+  config: Partial<AppConfig>
+}
+
+const BREADCRUMB_PANE_SPLIT = 0.18
+const ACCESS_DENIED_MESSAGE = 'Access is denied.'
+
+declare global {
+  interface Window {
+    __PLAYWRIGHT_IPC_SCENARIO__?: PlaywrightScenario
+  }
+}
+
 const rootSession: SessionState = {
   activePane: 'left',
   leftPath: 'C:\\',
   rightPath: 'D:\\projects',
 }
 
-const lightConfig: AppConfig = {
-  theme: 'light',
-  showHiddenFiles: false,
-  dismissedEverythingBanner: false,
-  updateCheckInterval: '1d',
-  logLevel: 'info',
-  dateFormat: 'ymd',
-  showTime: false,
-  showSeconds: false,
-  relativeDates: false,
-  autoFolderSize: true,
-  autoExpandActiveQueueToasts: false,
-  favourites: [],
-  favouriteNames: {},
-  favouritesCollapsed: false,
-  indexExclusions: [],
-  indexFolders: false,
-  indexFiles: false,
-  keybindings: {},
-  columns: [
-    { key: 'name', visible: true },
-    { key: 'size', visible: true },
-    { key: 'items', visible: true },
-    { key: 'type', visible: true },
-    { key: 'modified', visible: true },
-    { key: 'created', visible: false },
-  ],
-  layout: {
-    detailsVisible: false,
-    treeWidthPx: 212,
-    favouritesHeightPx: 112,
-    paneSplit: 0.5,
-    columnWidths: {
-      name: 320,
-      size: 96,
-      items: 72,
-      type: 136,
-      modified: 128,
-      created: 128,
-    },
-    defaultPaneMode: 'dual',
-    defaultViewMode: 'details',
-    restoreSession: true,
-    zoom: '100',
-  },
-}
+const lightConfig: AppConfig = { ...fixtures.load_config, theme: 'light' }
 
-const darkConfig: AppConfig = {
-  ...lightConfig,
-  theme: 'dark',
-}
+const darkConfig: AppConfig = { ...fixtures.load_config, theme: 'dark' }
+
+const THEME_CONFIGS: Record<ThemeName, AppConfig> = { light: lightConfig, dark: darkConfig }
 
 // Only Name + Modified are shown so the colour-coded relative dates are not
 // pushed off-screen by the dual-pane split.
-const relativeDatesLightConfig: AppConfig = {
-  ...lightConfig,
+const RELATIVE_DATES_CONFIG: Partial<AppConfig> = {
   relativeDates: true,
   columns: [
     { key: 'name', visible: true },
@@ -165,11 +146,6 @@ const relativeDatesLightConfig: AppConfig = {
     { key: 'modified', visible: true },
     { key: 'created', visible: false },
   ],
-}
-
-const relativeDatesDarkConfig: AppConfig = {
-  ...relativeDatesLightConfig,
-  theme: 'dark',
 }
 
 const emptyRootListDir: ListDirResponse = {
@@ -192,10 +168,10 @@ const multiTabSession: SessionState = {
   left: {
     activeTabIndex: 0,
     tabs: [
-      { path: 'C:\\Users\\Omega', sortKey: 'name', sortDirection: 'asc', filter: '', locked: true },
-      { path: 'C:\\', sortKey: 'name', sortDirection: 'asc', filter: '', locked: false },
-      { path: 'E:\\', sortKey: 'name', sortDirection: 'asc', filter: '', locked: false },
-      { path: 'Z:\\', sortKey: 'name', sortDirection: 'asc', filter: '', locked: false },
+      sessionTab('C:\\Users\\Omega', { locked: true }),
+      sessionTab('C:\\'),
+      sessionTab('E:\\'),
+      sessionTab('Z:\\'),
     ],
   },
 }
@@ -207,23 +183,14 @@ const tabDragSession: SessionState = {
   left: {
     activeTabIndex: 0,
     tabs: [
-      {
-        path: 'C:\\Users\\Omega',
-        sortKey: 'name',
-        sortDirection: 'asc',
-        filter: '',
-        locked: false,
-      },
-      { path: 'C:\\Archive', sortKey: 'name', sortDirection: 'asc', filter: '', locked: true },
-      { path: 'C:\\Media', sortKey: 'name', sortDirection: 'asc', filter: '', locked: false },
+      sessionTab('C:\\Users\\Omega'),
+      sessionTab('C:\\Archive', { locked: true }),
+      sessionTab('C:\\Media'),
     ],
   },
   right: {
     activeTabIndex: 0,
-    tabs: [
-      { path: 'D:\\projects', sortKey: 'name', sortDirection: 'asc', filter: '', locked: false },
-      { path: 'D:\\review', sortKey: 'name', sortDirection: 'asc', filter: '', locked: false },
-    ],
+    tabs: [sessionTab('D:\\projects'), sessionTab('D:\\review')],
   },
 }
 
@@ -231,9 +198,7 @@ const invalidTabDragSession: SessionState = {
   ...tabDragSession,
   left: {
     activeTabIndex: 0,
-    tabs: [
-      { path: 'C:\\Users\\Omega', sortKey: 'name', sortDirection: 'asc', filter: '', locked: true },
-    ],
+    tabs: [sessionTab('C:\\Users\\Omega', { locked: true })],
   },
 }
 
@@ -270,79 +235,47 @@ const sizeBoundEvents: EventMap = {
   ],
 }
 
-function scenarioByTheme(
-  commands: CommandMap,
-  platform?: PlatformOs,
-): {
-  light: PlaywrightScenario
-  dark: PlaywrightScenario
-} {
+function scenarioForTheme(theme: ThemeName, spec: ThemedScenarioSpec): PlaywrightScenario {
   return {
-    light: {
-      commands: {
-        load_config: lightConfig,
-        ...commands,
-      },
-      platform,
-    },
-    dark: {
-      commands: {
-        load_config: darkConfig,
-        ...commands,
-      },
-      platform,
-    },
+    ...spec.base,
+    commands: { load_config: { ...THEME_CONFIGS[theme], ...spec.config }, ...spec.commands },
   }
 }
 
-function delayedScenarioByTheme(
+function themedScenario(
+  base: ScenarioExtras,
   commands: CommandMap,
-  delaysMs: DelayMap,
-  platform?: PlatformOs,
-): { light: PlaywrightScenario; dark: PlaywrightScenario } {
+  config: Partial<AppConfig> = {},
+): ThemedScenarios {
+  const spec = { base: base, commands: commands, config: config }
+  return { light: scenarioForTheme('light', spec), dark: scenarioForTheme('dark', spec) }
+}
+
+function zoomedScenario(
+  base: ScenarioExtras,
+  commands: CommandMap,
+  layoutByTheme: Record<ThemeName, Partial<AppConfig['layout']>>,
+): ThemedScenarios {
+  const layoutFor = (theme: ThemeName) => ({
+    ...THEME_CONFIGS[theme].layout,
+    ...layoutByTheme[theme],
+  })
   return {
-    light: {
-      commands: {
-        load_config: lightConfig,
-        ...commands,
-      },
-      delaysMs,
-      platform,
-    },
-    dark: {
-      commands: {
-        load_config: darkConfig,
-        ...commands,
-      },
-      delaysMs,
-      platform,
-    },
+    light: scenarioForTheme('light', {
+      base: base,
+      commands: commands,
+      config: { layout: layoutFor('light') },
+    }),
+    dark: scenarioForTheme('dark', {
+      base: base,
+      commands: commands,
+      config: { layout: layoutFor('dark') },
+    }),
   }
 }
 
-function errorScenarioByTheme(
-  commands: CommandMap,
-  commandErrors: ErrorMap,
-  platform?: PlatformOs,
-): { light: PlaywrightScenario; dark: PlaywrightScenario } {
-  return {
-    light: {
-      commands: {
-        load_config: lightConfig,
-        ...commands,
-      },
-      commandErrors,
-      platform,
-    },
-    dark: {
-      commands: {
-        load_config: darkConfig,
-        ...commands,
-      },
-      commandErrors,
-      platform,
-    },
-  }
+function permissionDeniedScenario(base: ScenarioExtras): ThemedScenarios {
+  return themedScenario({ ...base, commandErrors: { list_dir: ACCESS_DENIED_MESSAGE } }, {})
 }
 
 /** Search everywhere states: favourites configured, Everything ready by default. */
@@ -350,30 +283,14 @@ function searchScenario(
   commands: CommandMap,
   platform: PlatformOs,
   extra: Pick<PlaywrightScenario, 'commandErrors' | 'delaysMs'> = {},
-): { light: PlaywrightScenario; dark: PlaywrightScenario } {
+): ThemedScenarios {
   const shared: CommandMap = {
     queue_snapshot: emptyQueueSnapshot,
-    folder_size_index_status: {
-      backend: 'everything',
-      isAvailable: true,
-      state: 'upToDate',
-      fileNamesAvailable: false,
-    },
+    folder_size_index_status: everythingAvailable,
     load_session: { ...rootSession, recentFolders: searchRecentFolders },
     ...commands,
   }
-  return {
-    light: {
-      commands: { load_config: { ...lightConfig, favourites: searchFavourites }, ...shared },
-      platform,
-      ...extra,
-    },
-    dark: {
-      commands: { load_config: { ...darkConfig, favourites: searchFavourites }, ...shared },
-      platform,
-      ...extra,
-    },
-  }
+  return themedScenario({ platform: platform, ...extra }, shared, { favourites: searchFavourites })
 }
 
 const macSearchSession = {
@@ -390,19 +307,12 @@ function macSearchScenario(
 }
 
 /** Settings on a Mac with the folder-size index, per theme. */
-function searchIndexScenario(
-  config: Partial<AppConfig>,
-  commands: CommandMap,
-): { light: PlaywrightScenario; dark: PlaywrightScenario } {
-  const scenario = (base: AppConfig): PlaywrightScenario => ({
-    commands: {
-      load_config: { ...base, ...searchIndexTogglesOn, ...config },
-      queue_snapshot: emptyQueueSnapshot,
-      ...commands,
-    },
-    platform: 'macos',
-  })
-  return { light: scenario(lightConfig), dark: scenario(darkConfig) }
+function searchIndexScenario(config: Partial<AppConfig>, commands: CommandMap): ThemedScenarios {
+  return themedScenario(
+    { platform: 'macos' },
+    { queue_snapshot: emptyQueueSnapshot, ...commands },
+    { ...searchIndexTogglesOn, ...config },
+  )
 }
 
 const overflowFavourites = [
@@ -418,218 +328,108 @@ const overflowFavourites = [
 ]
 
 /** The deep sticky-tree session with the given favourites config, per theme. */
-function favouritesTreeScenario(config: Partial<AppConfig>): {
-  light: PlaywrightScenario
-  dark: PlaywrightScenario
-} {
-  const scenario = (base: AppConfig): PlaywrightScenario => ({
-    commands: {
-      load_config: { ...base, ...config },
+function favouritesTreeScenario(config: Partial<AppConfig>): ThemedScenarios {
+  return themedScenario(
+    { treeChildrenByPath: stickyTreeChildrenByPath },
+    {
       load_session: stickyTreeSession,
       list_dir: stickyTreeListDir,
       queue_snapshot: emptyQueueSnapshot,
     },
-    treeChildrenByPath: stickyTreeChildrenByPath,
-  })
-  return { light: scenario(lightConfig), dark: scenario(darkConfig) }
+    config,
+  )
 }
 
 export const screenshotScenarios = {
   // The full-window baseline: Everything down on Windows (banner plus the
   // calculate-all toolbar button) with a running job in the collapsed queue.
-  fullApp: scenarioByTheme(
+  fullApp: themedScenario(
+    { platform: 'windows' },
     {
       queue_snapshot: expandedQueueSnapshot,
       folder_size_index_status: everythingUnavailable,
     },
-    'windows',
   ),
-  browsing: {
-    light: {
-      commands: {
-        load_config: lightConfig,
-        queue_snapshot: emptyQueueSnapshot,
-      },
+  browsing: themedScenario({}, { queue_snapshot: emptyQueueSnapshot }),
+  iconsNarrow: themedScenario(
+    {},
+    {
+      load_session: iconsSession,
+      list_dir: paneViewListDir,
+      queue_snapshot: emptyQueueSnapshot,
     },
-    dark: {
-      commands: {
-        load_config: darkConfig,
-        queue_snapshot: emptyQueueSnapshot,
-      },
+  ),
+  iconsInteractionStates: themedScenario(
+    {},
+    { load_session: iconsSession, list_dir: paneViewListDir, queue_snapshot: emptyQueueSnapshot },
+    { showHiddenFiles: true },
+  ),
+  thumbnailsFallback: themedScenario(
+    { thumbnailFixture },
+    {
+      load_session: thumbnailsSession,
+      list_dir: paneViewListDir,
+      queue_snapshot: emptyQueueSnapshot,
     },
-  },
-  iconsNarrow: scenarioByTheme({
-    load_session: iconsSession,
-    list_dir: paneViewListDir,
-    queue_snapshot: emptyQueueSnapshot,
-  }),
-  iconsInteractionStates: {
-    light: {
-      commands: {
-        load_config: { ...lightConfig, showHiddenFiles: true },
-        load_session: iconsSession,
-        list_dir: paneViewListDir,
-        queue_snapshot: emptyQueueSnapshot,
-      },
+  ),
+  thumbnailsInteractionStates: themedScenario(
+    {},
+    {
+      load_session: thumbnailsSession,
+      list_dir: paneViewListDir,
+      queue_snapshot: emptyQueueSnapshot,
     },
-    dark: {
-      commands: {
-        load_config: { ...darkConfig, showHiddenFiles: true },
-        load_session: iconsSession,
-        list_dir: paneViewListDir,
-        queue_snapshot: emptyQueueSnapshot,
-      },
+  ),
+  stickyTree: themedScenario(
+    { treeChildrenByPath: stickyTreeChildrenByPath },
+    {
+      load_session: stickyTreeSession,
+      list_dir: stickyTreeListDir,
+      queue_snapshot: emptyQueueSnapshot,
     },
-  },
-  thumbnailsFallback: {
-    light: {
-      commands: {
-        load_config: lightConfig,
-        load_session: thumbnailsSession,
-        list_dir: paneViewListDir,
-        queue_snapshot: emptyQueueSnapshot,
-      },
-      thumbnailFixture,
+  ),
+  folderTree: themedScenario(
+    { treeChildrenByPath: stickyTreeChildrenByPath },
+    {
+      load_session: stickyTreeSession,
+      list_dir: stickyTreeListDir,
+      list_volumes: capacityLevelVolumes,
+      queue_snapshot: emptyQueueSnapshot,
     },
-    dark: {
-      commands: {
-        load_config: darkConfig,
-        load_session: thumbnailsSession,
-        list_dir: paneViewListDir,
-        queue_snapshot: emptyQueueSnapshot,
-      },
-      thumbnailFixture,
+  ),
+  deepTree: themedScenario(
+    { treeChildrenByPath: deepTreeChildrenByPath },
+    {
+      load_session: deepTreeSession,
+      list_dir: deepTreeListDir,
+      queue_snapshot: emptyQueueSnapshot,
     },
-  },
-  thumbnailsInteractionStates: scenarioByTheme({
-    load_session: thumbnailsSession,
-    list_dir: paneViewListDir,
-    queue_snapshot: emptyQueueSnapshot,
-  }),
-  stickyTree: {
-    light: {
-      commands: {
-        load_config: lightConfig,
-        load_session: stickyTreeSession,
-        list_dir: stickyTreeListDir,
-        queue_snapshot: emptyQueueSnapshot,
-      },
-      treeChildrenByPath: stickyTreeChildrenByPath,
+  ),
+  tabs: themedScenario({}, { load_session: multiTabSession, queue_snapshot: emptyQueueSnapshot }),
+  tabDrag: themedScenario(
+    {},
+    {
+      load_session: tabDragSession,
+      queue_snapshot: emptyQueueSnapshot,
     },
-    dark: {
-      commands: {
-        load_config: darkConfig,
-        load_session: stickyTreeSession,
-        list_dir: stickyTreeListDir,
-        queue_snapshot: emptyQueueSnapshot,
-      },
-      treeChildrenByPath: stickyTreeChildrenByPath,
+  ),
+  tabDragZoomed: zoomedScenario(
+    {},
+    { load_session: tabDragSession, queue_snapshot: emptyQueueSnapshot },
+    { light: { zoom: '150' }, dark: { zoom: '80' } },
+  ),
+  invalidTabDrag: themedScenario(
+    {},
+    {
+      load_session: invalidTabDragSession,
+      queue_snapshot: emptyQueueSnapshot,
     },
-  },
-  folderTree: {
-    light: {
-      commands: {
-        load_config: lightConfig,
-        load_session: stickyTreeSession,
-        list_dir: stickyTreeListDir,
-        list_volumes: capacityLevelVolumes,
-        queue_snapshot: emptyQueueSnapshot,
-      },
-      treeChildrenByPath: stickyTreeChildrenByPath,
-    },
-    dark: {
-      commands: {
-        load_config: darkConfig,
-        load_session: stickyTreeSession,
-        list_dir: stickyTreeListDir,
-        list_volumes: capacityLevelVolumes,
-        queue_snapshot: emptyQueueSnapshot,
-      },
-      treeChildrenByPath: stickyTreeChildrenByPath,
-    },
-  },
-  deepTree: {
-    light: {
-      commands: {
-        load_config: lightConfig,
-        load_session: deepTreeSession,
-        list_dir: deepTreeListDir,
-        queue_snapshot: emptyQueueSnapshot,
-      },
-      treeChildrenByPath: deepTreeChildrenByPath,
-    },
-    dark: {
-      commands: {
-        load_config: darkConfig,
-        load_session: deepTreeSession,
-        list_dir: deepTreeListDir,
-        queue_snapshot: emptyQueueSnapshot,
-      },
-      treeChildrenByPath: deepTreeChildrenByPath,
-    },
-  },
-  tabs: {
-    light: {
-      commands: {
-        load_config: lightConfig,
-        load_session: multiTabSession,
-        queue_snapshot: emptyQueueSnapshot,
-      },
-    },
-    dark: {
-      commands: {
-        load_config: darkConfig,
-        load_session: multiTabSession,
-        queue_snapshot: emptyQueueSnapshot,
-      },
-    },
-  },
-  tabDrag: scenarioByTheme({
-    load_session: tabDragSession,
-    queue_snapshot: emptyQueueSnapshot,
-  }),
-  tabDragZoomed: {
-    light: {
-      commands: {
-        load_config: { ...lightConfig, layout: { ...lightConfig.layout, zoom: '150' } },
-        load_session: tabDragSession,
-        queue_snapshot: emptyQueueSnapshot,
-      },
-    },
-    dark: {
-      commands: {
-        load_config: { ...darkConfig, layout: { ...darkConfig.layout, zoom: '80' } },
-        load_session: tabDragSession,
-        queue_snapshot: emptyQueueSnapshot,
-      },
-    },
-  },
-  invalidTabDrag: scenarioByTheme({
-    load_session: invalidTabDragSession,
-    queue_snapshot: emptyQueueSnapshot,
-  }),
-  favourites: {
-    light: {
-      commands: {
-        load_config: {
-          ...lightConfig,
-          favourites: ['C:\\Users\\Omega\\Documents', 'D:\\projects', 'E:\\'],
-        },
-        load_session: multiTabSession,
-        queue_snapshot: emptyQueueSnapshot,
-      },
-    },
-    dark: {
-      commands: {
-        load_config: {
-          ...darkConfig,
-          favourites: ['C:\\Users\\Omega\\Documents', 'D:\\projects', 'E:\\'],
-        },
-        load_session: multiTabSession,
-        queue_snapshot: emptyQueueSnapshot,
-      },
-    },
-  },
+  ),
+  favourites: themedScenario(
+    {},
+    { load_session: multiTabSession, queue_snapshot: emptyQueueSnapshot },
+    { favourites: ['C:\\Users\\Omega\\Documents', 'D:\\projects', 'E:\\'] },
+  ),
   favouritesCollapsed: favouritesTreeScenario({
     favourites: overflowFavourites.slice(0, 3),
     favouritesCollapsed: true,
@@ -638,171 +438,58 @@ export const screenshotScenarios = {
     favourites: overflowFavourites,
     favouriteNames: { 'D:\\projects': 'Code' },
   }),
-  breadcrumbs: {
-    light: {
-      commands: {
-        load_config: {
-          ...lightConfig,
-          layout: {
-            ...lightConfig.layout,
-            paneSplit: 0.18,
-          },
-        },
-        load_session: deepBreadcrumbSession,
-        list_dir: deepBreadcrumbListDir,
-        queue_snapshot: emptyQueueSnapshot,
-      },
-      platform: 'windows',
+  breadcrumbs: themedScenario(
+    { platform: 'windows' },
+    {
+      load_session: deepBreadcrumbSession,
+      list_dir: deepBreadcrumbListDir,
+      queue_snapshot: emptyQueueSnapshot,
     },
-    dark: {
-      commands: {
-        load_config: {
-          ...darkConfig,
-          layout: {
-            ...darkConfig.layout,
-            paneSplit: 0.18,
-          },
-        },
-        load_session: deepBreadcrumbSession,
-        list_dir: deepBreadcrumbListDir,
-        queue_snapshot: emptyQueueSnapshot,
-      },
-      platform: 'windows',
-    },
-  },
-  breadcrumbsZoomed: {
-    light: {
-      commands: {
-        load_config: {
-          ...lightConfig,
-          layout: { ...lightConfig.layout, paneSplit: 0.18, zoom: '125' },
-        },
-        load_session: deepBreadcrumbSession,
-        list_dir: deepBreadcrumbListDir,
-        queue_snapshot: emptyQueueSnapshot,
-      },
-      platform: 'windows',
-    },
-    dark: {
-      commands: {
-        load_config: {
-          ...darkConfig,
-          layout: { ...darkConfig.layout, paneSplit: 0.18, zoom: '80' },
-        },
-        load_session: deepBreadcrumbSession,
-        list_dir: deepBreadcrumbListDir,
-        queue_snapshot: emptyQueueSnapshot,
-      },
-      platform: 'windows',
-    },
-  },
-  fileTypes: {
-    light: {
-      commands: {
-        load_config: lightConfig,
-        list_dir: fileTypesListDir,
-        queue_snapshot: emptyQueueSnapshot,
+    {
+      layout: {
+        ...lightConfig.layout,
+        paneSplit: BREADCRUMB_PANE_SPLIT,
       },
     },
-    dark: {
-      commands: {
-        load_config: darkConfig,
-        list_dir: fileTypesListDir,
-        queue_snapshot: emptyQueueSnapshot,
-      },
+  ),
+  breadcrumbsZoomed: zoomedScenario(
+    { platform: 'windows' },
+    {
+      load_session: deepBreadcrumbSession,
+      list_dir: deepBreadcrumbListDir,
+      queue_snapshot: emptyQueueSnapshot,
     },
-  },
-  relativeDates: {
-    light: {
-      commands: {
-        load_config: relativeDatesLightConfig,
-        list_dir: relativeDatesListDir,
-        queue_snapshot: emptyQueueSnapshot,
-      },
+    {
+      light: { paneSplit: BREADCRUMB_PANE_SPLIT, zoom: '125' },
+      dark: { paneSplit: BREADCRUMB_PANE_SPLIT, zoom: '80' },
     },
-    dark: {
-      commands: {
-        load_config: relativeDatesDarkConfig,
-        list_dir: relativeDatesListDir,
-        queue_snapshot: emptyQueueSnapshot,
-      },
-    },
-  },
-  loading: {
-    light: {
-      commands: {
-        load_config: lightConfig,
-      },
+  ),
+  fileTypes: themedScenario({}, { list_dir: fileTypesListDir, queue_snapshot: emptyQueueSnapshot }),
+  relativeDates: themedScenario(
+    {},
+    { list_dir: relativeDatesListDir, queue_snapshot: emptyQueueSnapshot },
+    RELATIVE_DATES_CONFIG,
+  ),
+  loading: themedScenario(
+    {
       delaysMs: {
         list_dir: 1_500,
       },
     },
-    dark: {
-      commands: {
-        load_config: darkConfig,
-      },
-      delaysMs: {
-        list_dir: 1_500,
-      },
-    },
-  },
-  empty: {
-    light: {
-      commands: {
-        load_config: lightConfig,
-        load_session: rootSession,
-        list_dir: emptyRootListDir,
-      },
-    },
-    dark: {
-      commands: {
-        load_config: darkConfig,
-        load_session: rootSession,
-        list_dir: emptyRootListDir,
-      },
-    },
-  },
-  error: {
-    light: {
-      commands: {
-        load_config: lightConfig,
-      },
+    {},
+  ),
+  empty: themedScenario({}, { load_session: rootSession, list_dir: emptyRootListDir }),
+  error: themedScenario(
+    {
       commandErrors: {
         list_dir: 'Directory refresh failed: device timeout.',
       },
     },
-    dark: {
-      commands: {
-        load_config: darkConfig,
-      },
-      commandErrors: {
-        list_dir: 'Directory refresh failed: device timeout.',
-      },
-    },
-  },
-  permission: {
-    light: {
-      commands: {
-        load_config: lightConfig,
-      },
-      commandErrors: {
-        list_dir: 'Access is denied.',
-      },
-    },
-    dark: {
-      commands: {
-        load_config: darkConfig,
-      },
-      commandErrors: {
-        list_dir: 'Access is denied.',
-      },
-    },
-  },
-  sizes: {
-    light: {
-      commands: {
-        load_config: lightConfig,
-      },
+    {},
+  ),
+  permission: permissionDeniedScenario({}),
+  sizes: themedScenario(
+    {
       events: {
         'size://state': [
           [
@@ -822,240 +509,106 @@ export const screenshotScenarios = {
         ],
       },
     },
-    dark: {
-      commands: {
-        load_config: darkConfig,
-      },
-      events: {
-        'size://state': [
-          [
-            {
-              path: 'C:\\Users\\Omega\\Documents',
-              state: 'calculating',
-              source: 'manual',
-              sizeBytes: null,
-            },
-            {
-              path: 'C:\\Users\\Omega\\Media',
-              state: 'ready',
-              source: 'everything',
-              sizeBytes: 987_654_321,
-            },
-          ],
-        ],
-      },
-    },
-  },
-  sizeBounds: {
-    light: {
-      commands: { load_config: lightConfig, queue_snapshot: emptyQueueSnapshot },
-      events: sizeBoundEvents,
-    },
-    dark: {
-      commands: { load_config: darkConfig, queue_snapshot: emptyQueueSnapshot },
-      events: sizeBoundEvents,
-    },
-  },
-  itemsSortPending: {
-    light: {
-      commands: {
-        load_config: lightConfig,
-        load_session: itemsSortPendingSession,
-        list_dir: itemsSortPendingListDir,
-        queue_snapshot: emptyQueueSnapshot,
-      },
+    {},
+  ),
+  sizeBounds: themedScenario({ events: sizeBoundEvents }, { queue_snapshot: emptyQueueSnapshot }),
+  itemsSortPending: themedScenario(
+    {
       delaysMs: {
         sort_active_items: 5_000,
       },
     },
-    dark: {
-      commands: {
-        load_config: darkConfig,
-        load_session: itemsSortPendingSession,
-        list_dir: itemsSortPendingListDir,
-        queue_snapshot: emptyQueueSnapshot,
-      },
-      delaysMs: {
-        sort_active_items: 5_000,
-      },
+    {
+      load_session: itemsSortPendingSession,
+      list_dir: itemsSortPendingListDir,
+      queue_snapshot: emptyQueueSnapshot,
     },
-  },
+  ),
   // The drag badge only exists while an OS drag session is live, so
   // `start_native_drag` is held open for the duration of the screenshot — the
   // real command resolves only when the drag ends.
-  nativeDrag: {
-    light: {
-      commands: {
-        load_config: lightConfig,
-      },
+  nativeDrag: themedScenario(
+    {
       delaysMs: {
         start_native_drag: 30_000,
       },
     },
-    dark: {
-      commands: {
-        load_config: darkConfig,
-      },
-      delaysMs: {
-        start_native_drag: 30_000,
-      },
-    },
-  },
+    {},
+  ),
   // Same, zoomed: the badge is positioned in viewport pixels but rendered inside
   // the zoomed root, so its offsets have to cancel the zoom factor.
-  nativeDragZoomed: {
-    light: {
-      commands: {
-        load_config: { ...lightConfig, layout: { ...lightConfig.layout, zoom: '150' } },
-      },
-      delaysMs: {
-        start_native_drag: 30_000,
-      },
-    },
-    dark: {
-      commands: {
-        load_config: { ...darkConfig, layout: { ...darkConfig.layout, zoom: '80' } },
-      },
-      delaysMs: {
-        start_native_drag: 30_000,
-      },
-    },
-  },
-  queueCollapsed: {
-    light: {
-      commands: {
-        load_config: lightConfig,
-        queue_snapshot: expandedQueueSnapshot,
-      },
-    },
-    dark: {
-      commands: {
-        load_config: darkConfig,
-        queue_snapshot: expandedQueueSnapshot,
-      },
-    },
-  },
-  queueExpanded: {
-    light: {
-      commands: {
-        load_config: lightConfig,
-        queue_snapshot: expandedQueueSeedSnapshot,
-      },
+  nativeDragZoomed: zoomedScenario(
+    { delaysMs: { start_native_drag: 30_000 } },
+    {},
+    { light: { zoom: '150' }, dark: { zoom: '80' } },
+  ),
+  queueCollapsed: themedScenario({}, { queue_snapshot: expandedQueueSnapshot }),
+  queueExpanded: themedScenario(
+    {
       events: {
         'queue://progress': expandedQueueProgressEvents,
       },
     },
-    dark: {
-      commands: {
-        load_config: darkConfig,
-        queue_snapshot: expandedQueueSeedSnapshot,
-      },
-      events: {
-        'queue://progress': expandedQueueProgressEvents,
-      },
-    },
-  },
-  queueManyPending: {
-    light: {
-      commands: {
-        load_config: lightConfig,
-        queue_snapshot: manyPendingQueueSnapshot,
-      },
-    },
-    dark: {
-      commands: {
-        load_config: darkConfig,
-        queue_snapshot: manyPendingQueueSnapshot,
-      },
-    },
-  },
-  queueDeleting: {
-    light: {
-      commands: {
-        load_config: lightConfig,
-        queue_snapshot: deletingQueueSnapshot,
-      },
+    { queue_snapshot: expandedQueueSeedSnapshot },
+  ),
+  queueManyPending: themedScenario({}, { queue_snapshot: manyPendingQueueSnapshot }),
+  queueDeleting: themedScenario(
+    {
       events: {
         'queue://progress': deletingQueueProgressEvents,
       },
     },
-    dark: {
-      commands: {
-        load_config: darkConfig,
-        queue_snapshot: deletingQueueSnapshot,
-      },
-      events: {
-        'queue://progress': deletingQueueProgressEvents,
-      },
-    },
-  },
-  queueLongPath: {
-    light: {
-      commands: {
-        load_config: lightConfig,
-        queue_snapshot: longPathQueueSnapshot,
-      },
-    },
-    dark: {
-      commands: {
-        load_config: darkConfig,
-        queue_snapshot: longPathQueueSnapshot,
-      },
-    },
-  },
-  conflict: {
-    light: {
-      commands: {
-        load_config: lightConfig,
-        queue_snapshot: conflictQueueSnapshot,
-      },
-    },
-    dark: {
-      commands: {
-        load_config: darkConfig,
-        queue_snapshot: conflictQueueSnapshot,
-      },
-    },
-  },
-  paneContextMenu: scenarioByTheme({
-    queue_snapshot: emptyQueueSnapshot,
-    load_native_menu: contextMenuFixtures.emptyNativeExtras,
-  }),
-  rowContextMenu: scenarioByTheme(
-    {
-      queue_snapshot: emptyQueueSnapshot,
-      load_native_menu: contextMenuFixtures.nativeExtras,
-    },
-    'windows',
+    { queue_snapshot: deletingQueueSnapshot },
   ),
-  rowContextMenuLoading: delayedScenarioByTheme(
-    {
-      queue_snapshot: emptyQueueSnapshot,
-      load_native_menu: contextMenuFixtures.nativeExtras,
-    },
-    {
-      load_native_menu: 1_500,
-    },
-    'windows',
-  ),
-  rowContextMenuFailure: errorScenarioByTheme(
+  queueLongPath: themedScenario({}, { queue_snapshot: longPathQueueSnapshot }),
+  conflict: themedScenario({}, { queue_snapshot: conflictQueueSnapshot }),
+  paneContextMenu: themedScenario(
+    {},
     {
       queue_snapshot: emptyQueueSnapshot,
       load_native_menu: contextMenuFixtures.emptyNativeExtras,
     },
-    {
-      load_native_menu: contextMenuFixtures.nativeFailureMessage,
-    },
-    'windows',
   ),
-  defaultAppDialog: scenarioByTheme(
+  rowContextMenu: themedScenario(
+    { platform: 'windows' },
+    {
+      queue_snapshot: emptyQueueSnapshot,
+      load_native_menu: contextMenuFixtures.nativeExtras,
+    },
+  ),
+  rowContextMenuLoading: themedScenario(
+    {
+      delaysMs: {
+        load_native_menu: 1_500,
+      },
+      platform: 'windows',
+    },
+    {
+      queue_snapshot: emptyQueueSnapshot,
+      load_native_menu: contextMenuFixtures.nativeExtras,
+    },
+  ),
+  rowContextMenuFailure: themedScenario(
+    {
+      commandErrors: {
+        load_native_menu: contextMenuFixtures.nativeFailureMessage,
+      },
+      platform: 'windows',
+    },
+    {
+      queue_snapshot: emptyQueueSnapshot,
+      load_native_menu: contextMenuFixtures.emptyNativeExtras,
+    },
+  ),
+  defaultAppDialog: themedScenario(
+    { platform: 'macos' },
     {
       list_dir: fileTypesListDir,
       queue_snapshot: emptyQueueSnapshot,
     },
-    'macos',
   ),
-  defaultAppDialogError: scenarioByTheme(
+  defaultAppDialogError: themedScenario(
+    { platform: 'macos' },
     {
       list_dir: fileTypesListDir,
       queue_snapshot: emptyQueueSnapshot,
@@ -1064,33 +617,35 @@ export const screenshotScenarios = {
         message: 'default-application-rejected-dynamic-type',
       },
     },
-    'macos',
   ),
-  trash: scenarioByTheme({
-    load_session: trashSession,
-    queue_snapshot: emptyQueueSnapshot,
-  }),
+  trash: themedScenario(
+    {},
+    {
+      load_session: trashSession,
+      queue_snapshot: emptyQueueSnapshot,
+    },
+  ),
   // Eject is macOS-only (Windows uses the native shell "Eject"), so pin the
   // removable-drive tree menu to macOS to capture the eject entry deterministically.
-  ejectMenu: scenarioByTheme(
+  ejectMenu: themedScenario(
+    { platform: 'macos' },
     {
       queue_snapshot: emptyQueueSnapshot,
     },
-    'macos',
   ),
-  ejectRefused: scenarioByTheme(
+  ejectRefused: themedScenario(
+    { platform: 'macos' },
     {
       queue_snapshot: emptyQueueSnapshot,
       eject_volume: ejectRefused,
     },
-    'macos',
   ),
-  everythingBanner: scenarioByTheme(
+  everythingBanner: themedScenario(
+    { platform: 'windows' },
     {
       queue_snapshot: emptyQueueSnapshot,
       folder_size_index_status: everythingUnavailable,
     },
-    'windows',
   ),
   searchRecents: searchScenario({}, 'windows'),
   searchNameResults: searchScenario({ search_query: searchNameResults }, 'windows'),
@@ -1155,6 +710,6 @@ export const screenshotScenarios = {
   searchLoadingMore: searchScenario({ search_query: searchMoreResults }, 'windows', {
     delaysMs: { search_page: 30_000 },
   }),
-  permissionWindows: errorScenarioByTheme({}, { list_dir: 'Access is denied.' }, 'windows'),
-  permissionMacos: errorScenarioByTheme({}, { list_dir: 'Access is denied.' }, 'macos'),
-} satisfies Record<string, { light: PlaywrightScenario; dark: PlaywrightScenario }>
+  permissionWindows: permissionDeniedScenario({ platform: 'windows' }),
+  permissionMacos: permissionDeniedScenario({ platform: 'macos' }),
+} satisfies Record<string, ThemedScenarios>

@@ -1,7 +1,7 @@
 import { renderHook } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { useDragResize } from '@/components/shell/use-drag-resize'
-import { ipc } from '@/tests/ipc-mock'
+import { echoSavedConfig } from '@/tests/ipc-mock'
 
 describe('useDragResize', () => {
   it('resizes relative to the value captured when the drag started', () => {
@@ -28,8 +28,7 @@ describe('useDragResize', () => {
   })
 
   it('persists the app config on commit', async () => {
-    const saved = vi.fn()
-    ipc.override('save_config', saved)
+    const saved = echoSavedConfig()
     const { result } = renderHook(() => useDragResize({ value: 1, stepSize: 1, setValue: vi.fn() }))
 
     result.current.onCommit()

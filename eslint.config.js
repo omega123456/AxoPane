@@ -82,11 +82,23 @@ const STORE_TEST_FILES = ['src/tests/stores/**/*.ts']
 
 const HARNESS_AND_STORE_TEST_FILES = [...HARNESS_AND_ROOT_TEST_FILES, ...STORE_TEST_FILES]
 
+const COMPONENT_LIB_AND_E2E_TEST_FILES = [
+  'src/tests/components/**/*.{ts,tsx}',
+  'src/tests/lib/**/*.{ts,tsx}',
+  'src/tests/playwright-fixtures/**/*.ts',
+  'e2e/**/*.ts',
+]
+
+const HELPER_ADOPTED_TEST_FILES = [
+  ...HARNESS_AND_STORE_TEST_FILES,
+  ...COMPONENT_LIB_AND_E2E_TEST_FILES,
+]
+
 export const TEST_CONFORMANCE_RULE_SCOPES = [
-  { files: HARNESS_AND_STORE_TEST_FILES, rules: NAMED_CONDITIONS_RULE },
+  { files: HELPER_ADOPTED_TEST_FILES, rules: NAMED_CONDITIONS_RULE },
   { files: [], rules: ID_LENGTH_RULE },
   { files: [], rules: COMPLEXITY_RULE },
-  { files: HARNESS_AND_STORE_TEST_FILES, rules: MAX_PARAMS_RULE },
+  { files: HELPER_ADOPTED_TEST_FILES, rules: MAX_PARAMS_RULE },
   { files: [], rules: MAX_DEPTH_RULE },
   { files: [], rules: TEST_FUNCTION_LENGTH_RULE },
   { files: [], rules: FILE_LENGTH_RULE },

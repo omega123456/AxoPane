@@ -1,24 +1,17 @@
 import type { DirectoryEntry, ListDirResponse, SessionState } from '@/lib/types/ipc'
+import { directoryEntry } from '@/tests/utils/entry-fixtures'
+import { windowsChildPath } from '@/tests/utils/fixture-constants'
 
-const baseEntry = {
-  sizeBytes: null,
-  itemCount: 4,
-  typeLabel: 'Folder',
-  modifiedAt: '2026-06-24T10:15:00Z',
-  createdAt: '2026-06-12T10:15:00Z',
-  attributes: [],
-  isHidden: false,
-  isSystem: false,
-} satisfies Partial<DirectoryEntry>
+const BREADCRUMB_FOLDER_PATH = 'C:\\Atlas\\Bravo\\Charlie\\Delta\\Echo\\Foxtrot'
+const FOLDER_ITEM_COUNT = 4
 
 function folder(name: string): DirectoryEntry {
-  return {
-    ...baseEntry,
+  return directoryEntry(windowsChildPath(BREADCRUMB_FOLDER_PATH, name), {
     id: name,
-    name,
-    path: `C:\\Atlas\\Bravo\\Charlie\\Delta\\Echo\\Foxtrot\\${name}`,
-    isDir: true,
-  }
+    itemCount: FOLDER_ITEM_COUNT,
+    modifiedAt: '2026-06-24T10:15:00Z',
+    createdAt: '2026-06-12T10:15:00Z',
+  })
 }
 
 export const deepBreadcrumbSession: SessionState = {

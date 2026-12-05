@@ -2,48 +2,25 @@ import { act, fireEvent, render, screen } from '@testing-library/react'
 import { Profiler } from 'react'
 import { afterEach, vi } from 'vitest'
 import { EntryCard } from '@/components/pane/EntryCard'
-import type { FileRowActions } from '@/components/pane/FileRow'
 import type { DirectoryEntry } from '@/lib/types/ipc'
 import { thumbnailFingerprintKey, useThumbnailStore } from '@/stores/thumbnail-store'
+import { fileRowActions } from '@/tests/utils/file-row-actions'
+import { fileEntry } from '@/tests/utils/entry-fixtures'
 
-const entry: DirectoryEntry = {
+const entry: DirectoryEntry = fileEntry('C:\\photos\\image.png', {
   id: 'photo',
   name: 'A very long photograph filename.png',
-  path: 'C:\\photos\\image.png',
-  isDir: false,
   sizeBytes: 2,
-  itemCount: null,
   typeLabel: 'PNG file',
-  modifiedAt: null,
-  createdAt: null,
   attributes: ['symlink'],
   isHidden: true,
-  isSystem: false,
-}
-const actions = (): FileRowActions => ({
-  onPointerDown: vi.fn(),
-  onActivate: vi.fn(),
-  onClick: vi.fn(),
-  onContextMenu: vi.fn(),
-  onMiddleClick: vi.fn(),
-  onDragStart: vi.fn(),
-  onDragEnd: vi.fn(),
-  onDragEnter: vi.fn(),
-  onDragOver: vi.fn(),
-  onDragLeave: vi.fn(),
-  onDrop: vi.fn(),
-  onRenameChange: vi.fn(),
-  onRenameSubmit: vi.fn(),
-  onRenameCancel: vi.fn(),
-  onRenameBlur: vi.fn(),
 })
-
 describe('EntryCard', () => {
   afterEach(() => {
     act(() => useThumbnailStore.getState().reset())
   })
   it('renders an accessible horizontal Icons tile and forwards entry actions', () => {
-    const cardActions = actions()
+    const cardActions = fileRowActions()
     render(
       <EntryCard
         entry={entry}
@@ -85,7 +62,7 @@ describe('EntryCard', () => {
         isSelected={false}
         rowIndex={1}
         columnIndex={1}
-        actions={actions()}
+        actions={fileRowActions()}
         thumbnail={{ state: 'ready', dataUrl: 'data:image/png;base64,AA==' }}
       />,
     )
@@ -102,7 +79,7 @@ describe('EntryCard', () => {
         isSelected={false}
         rowIndex={1}
         columnIndex={1}
-        actions={actions()}
+        actions={fileRowActions()}
         thumbnail={{ state: 'loading' }}
       />,
     )
@@ -116,7 +93,7 @@ describe('EntryCard', () => {
         isSelected={false}
         rowIndex={1}
         columnIndex={1}
-        actions={actions()}
+        actions={fileRowActions()}
         thumbnail={{ state: 'failed' }}
       />,
     )
@@ -144,7 +121,7 @@ describe('EntryCard', () => {
             isSelected={false}
             rowIndex={1}
             columnIndex={1}
-            actions={actions()}
+            actions={fileRowActions()}
           />
         </Profiler>
         <Profiler id="second" onRender={secondRender}>
@@ -156,7 +133,7 @@ describe('EntryCard', () => {
             isSelected={false}
             rowIndex={1}
             columnIndex={2}
-            actions={actions()}
+            actions={fileRowActions()}
           />
         </Profiler>
       </>,
@@ -201,7 +178,7 @@ describe('EntryCard', () => {
         isSelected={false}
         rowIndex={1}
         columnIndex={1}
-        actions={actions()}
+        actions={fileRowActions()}
       />,
     )
 
@@ -218,7 +195,7 @@ describe('EntryCard', () => {
         isSelected
         rowIndex={1}
         columnIndex={1}
-        actions={actions()}
+        actions={fileRowActions()}
       />,
     )
 
@@ -237,7 +214,7 @@ describe('EntryCard', () => {
         isSelected={false}
         rowIndex={1}
         columnIndex={1}
-        actions={actions()}
+        actions={fileRowActions()}
       />,
     )
     const card = screen.getByRole('gridcell', { name: entry.name })
@@ -248,7 +225,7 @@ describe('EntryCard', () => {
   })
 
   it('presents inline rename with submit, cancel, and error feedback', () => {
-    const cardActions = actions()
+    const cardActions = fileRowActions()
     render(
       <EntryCard
         entry={entry}

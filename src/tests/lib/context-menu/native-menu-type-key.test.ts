@@ -4,26 +4,7 @@ import {
   extensionOf,
   nativeMenuTypeKeyForEntry,
 } from '@/lib/context-menu/native-menu-type-key'
-import type { DirectoryEntry } from '@/lib/types/ipc'
-
-function entryAt(path: string, isDir = false): DirectoryEntry {
-  const name = path.split(/[/\\]/).filter(Boolean).at(-1) ?? path
-  return {
-    id: path,
-    name,
-    path,
-    isDir,
-    iconDataUrl: null,
-    sizeBytes: isDir ? null : 100,
-    itemCount: isDir ? 0 : null,
-    typeLabel: isDir ? 'Folder' : 'File',
-    modifiedAt: null,
-    createdAt: null,
-    attributes: [],
-    isHidden: false,
-    isSystem: false,
-  }
-}
+import { directoryEntry, fileEntry } from '@/tests/utils/entry-fixtures'
 
 describe('extensionOf', () => {
   it('extracts the lowercased extension of the final path component', () => {
@@ -59,25 +40,27 @@ describe('extensionOf', () => {
 
 describe('nativeMenuTypeKeyForEntry', () => {
   it('derives file::<ext> for a file entry', () => {
-    expect(nativeMenuTypeKeyForEntry(entryAt('C:\\root\\Report.pdf'))).toBe('file::pdf')
+    expect(nativeMenuTypeKeyForEntry(fileEntry('C:\\root\\Report.pdf'))).toBe('file::pdf')
   })
 
   it('derives file::<empty> for an extensionless file', () => {
-    expect(nativeMenuTypeKeyForEntry(entryAt('C:\\root\\README'))).toBe('file::')
+    expect(nativeMenuTypeKeyForEntry(fileEntry('C:\\root\\README'))).toBe('file::')
   })
 
   it('derives folder::<ext> for a folder with a dotted name', () => {
-    expect(nativeMenuTypeKeyForEntry(entryAt('C:\\root\\My.Project', true))).toBe('folder::project')
+    expect(nativeMenuTypeKeyForEntry(directoryEntry('C:\\root\\My.Project'))).toBe(
+      'folder::project',
+    )
   })
 
   it('derives folder:: for a plain folder name', () => {
-    expect(nativeMenuTypeKeyForEntry(entryAt('C:\\root\\Documents', true))).toBe('folder::')
+    expect(nativeMenuTypeKeyForEntry(directoryEntry('C:\\root\\Documents'))).toBe('folder::')
   })
 })
 
 describe('buildWarmRequestForEntry', () => {
   it('builds a full LoadNativeMenuRequest for a file, mirroring the interactive single-file request', () => {
-    const entry = entryAt('C:\\root\\Report.pdf')
+    const entry = fileEntry('C:\\root\\Report.pdf')
     const request = buildWarmRequestForEntry(entry, 'C:\\root', 'warm:file::pdf')
 
     expect(request).toEqual({
@@ -90,7 +73,7 @@ describe('buildWarmRequestForEntry', () => {
   })
 
   it('builds a full LoadNativeMenuRequest for a folder, mirroring the interactive single-folder request', () => {
-    const entry = entryAt('C:\\root\\Documents', true)
+    const entry = directoryEntry('C:\\root\\Documents')
     const request = buildWarmRequestForEntry(entry, 'C:\\root', 'warm:folder::')
 
     expect(request).toEqual({

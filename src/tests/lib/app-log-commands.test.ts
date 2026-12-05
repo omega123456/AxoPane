@@ -87,7 +87,7 @@ describe('leveled logger', () => {
     const errorSink = vi.spyOn(console, 'error').mockImplementation(() => {})
     // Return a rejected promise (as real Tauri would) rather than throwing
     // synchronously, so the rejection flows into the logger's `.catch`.
-    ipc.override('log_frontend', () => Promise.reject(new Error('ipc down')) as never)
+    ipc.reject('log_frontend', new Error('ipc down'))
 
     log.error('boom', { code: 7 })
 

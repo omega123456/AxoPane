@@ -22,13 +22,19 @@ import {
 // A fixed UTC reference; every absolute expectation below is the UTC rendering.
 const SAMPLE = '2026-06-30T14:05:09Z'
 
+type ClockDisplay = { showTime: boolean; showSeconds: boolean }
+
+const DATE_ONLY: ClockDisplay = { showTime: false, showSeconds: false }
+const WITH_TIME: ClockDisplay = { showTime: true, showSeconds: false }
+const WITH_SECONDS: ClockDisplay = { showTime: true, showSeconds: true }
+const SECONDS_WITHOUT_TIME: ClockDisplay = { showTime: false, showSeconds: true }
+
 function abs(
   value: string | null | undefined,
   format: Parameters<typeof formatEntryDate>[1]['format'],
-  showTime = false,
-  showSeconds = false,
+  clock: ClockDisplay = DATE_ONLY,
 ) {
-  return formatEntryDate(value, { format, showTime, showSeconds, relative: false })
+  return formatEntryDate(value, { format: format, ...clock, relative: false })
 }
 
 describe('date-format', () => {
@@ -66,14 +72,14 @@ describe('date-format', () => {
   })
 
   it('appends HH:MM only when showTime is set, and seconds only with showSeconds', () => {
-    expect(abs(SAMPLE, 'ymd', false).text).toBe('2026-06-30')
-    expect(abs(SAMPLE, 'ymd', true).text).toBe('2026-06-30 14:05')
-    expect(abs(SAMPLE, 'dmy', true).text).toBe('30/06/2026 14:05')
-    expect(abs(SAMPLE, 'med', true).text).toBe('Jun 30th 2026 14:05')
-    expect(abs(SAMPLE, 'ymd', true, true).text).toBe('2026-06-30 14:05:09')
-    expect(abs(SAMPLE, 'dmy', true, true).text).toBe('30/06/2026 14:05:09')
+    expect(abs(SAMPLE, 'ymd', DATE_ONLY).text).toBe('2026-06-30')
+    expect(abs(SAMPLE, 'ymd', WITH_TIME).text).toBe('2026-06-30 14:05')
+    expect(abs(SAMPLE, 'dmy', WITH_TIME).text).toBe('30/06/2026 14:05')
+    expect(abs(SAMPLE, 'med', WITH_TIME).text).toBe('Jun 30th 2026 14:05')
+    expect(abs(SAMPLE, 'ymd', WITH_SECONDS).text).toBe('2026-06-30 14:05:09')
+    expect(abs(SAMPLE, 'dmy', WITH_SECONDS).text).toBe('30/06/2026 14:05:09')
     // Seconds are ignored when the time itself is hidden.
-    expect(abs(SAMPLE, 'ymd', false, true).text).toBe('2026-06-30')
+    expect(abs(SAMPLE, 'ymd', SECONDS_WITHOUT_TIME).text).toBe('2026-06-30')
   })
 
   it('applies the correct ordinal suffix for named formats', () => {
@@ -90,7 +96,7 @@ describe('date-format', () => {
   })
 
   it('zero-pads numeric components', () => {
-    expect(abs('2026-01-02T03:04:05Z', 'ymd', true, true).text).toBe('2026-01-02 03:04:05')
+    expect(abs('2026-01-02T03:04:05Z', 'ymd', WITH_SECONDS).text).toBe('2026-01-02 03:04:05')
   })
 
   it('uses the default tone for absolute values', () => {
@@ -228,8 +234,8 @@ describe('date-format', () => {
 
   describe('absolute-format cache', () => {
     it('returns the identical (referentially equal) result for a repeated value|pattern pair', () => {
-      const first = abs(SAMPLE, 'ymd', true, true)
-      const second = abs(SAMPLE, 'ymd', true, true)
+      const first = abs(SAMPLE, 'ymd', WITH_SECONDS)
+      const second = abs(SAMPLE, 'ymd', WITH_SECONDS)
 
       expect(second).toBe(first)
       expect(second).toEqual({ text: '2026-06-30 14:05:09', tone: 'default' })
@@ -248,8 +254,8 @@ describe('date-format', () => {
     })
 
     it('keys the cache on the showTime/showSeconds-derived pattern, not just the format id', () => {
-      const dateOnly = abs(SAMPLE, 'ymd', false)
-      const withTime = abs(SAMPLE, 'ymd', true)
+      const dateOnly = abs(SAMPLE, 'ymd', DATE_ONLY)
+      const withTime = abs(SAMPLE, 'ymd', WITH_TIME)
 
       expect(dateOnly).not.toBe(withTime)
       expect(dateOnly.text).toBe('2026-06-30')

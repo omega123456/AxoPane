@@ -1,19 +1,16 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { needsAdminRestart } from '@/lib/elevation'
+import { createPlatformStub } from '@/tests/utils/dom-stubs'
 
-const originalPlatform = navigator.platform
-
-function setPlatform(value: string) {
-  Object.defineProperty(navigator, 'platform', { value, configurable: true })
-}
+const platform = createPlatformStub()
 
 afterEach(() => {
-  setPlatform(originalPlatform)
+  platform.restore()
 })
 
 describe('needsAdminRestart', () => {
   it('matches the Windows permission error codes', () => {
-    setPlatform('Win32')
+    platform.set('Win32')
 
     expect(needsAdminRestart('Access is denied. (os error 5)')).toBe(true)
     expect(needsAdminRestart('Failed to create folder: Zugriff verweigert. (os error 5)')).toBe(
@@ -24,7 +21,7 @@ describe('needsAdminRestart', () => {
   })
 
   it('ignores failures that more permissions cannot fix', () => {
-    setPlatform('Win32')
+    platform.set('Win32')
 
     expect(needsAdminRestart('The system cannot find the file specified. (os error 2)')).toBe(false)
     expect(needsAdminRestart('Failed to copy: disk full (os error 112)')).toBe(false)
@@ -33,7 +30,7 @@ describe('needsAdminRestart', () => {
   })
 
   it('never offers an elevated restart on macOS', () => {
-    setPlatform('MacIntel')
+    platform.set('MacIntel')
 
     expect(needsAdminRestart('Permission denied (os error 5)')).toBe(false)
   })

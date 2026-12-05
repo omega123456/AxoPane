@@ -1,45 +1,15 @@
 import type { DragEvent, MouseEvent } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { entryInteractionProps } from '@/components/pane/entry-interaction'
-import type { FileRowActions } from '@/components/pane/FileRow'
 import type { DirectoryEntry } from '@/lib/types/ipc'
 import { MIDDLE_MOUSE_BUTTON, PRIMARY_MOUSE_BUTTON } from '@/lib/mouse-buttons'
+import { fileRowActions } from '@/tests/utils/file-row-actions'
+import { directoryEntry } from '@/tests/utils/entry-fixtures'
 
-const FOLDER: DirectoryEntry = {
+const FOLDER: DirectoryEntry = directoryEntry('/root/Folder', {
   id: 'folder-id',
-  name: 'Folder',
-  path: '/root/Folder',
-  isDir: true,
   iconDataUrl: null,
-  sizeBytes: null,
-  itemCount: null,
-  typeLabel: 'Folder',
-  modifiedAt: null,
-  createdAt: null,
-  attributes: [],
-  isHidden: false,
-  isSystem: false,
-}
-
-function stubActions(): FileRowActions {
-  return {
-    onPointerDown: vi.fn(),
-    onActivate: vi.fn(),
-    onClick: vi.fn(),
-    onContextMenu: vi.fn(),
-    onMiddleClick: vi.fn(),
-    onDragStart: vi.fn(),
-    onDragEnd: vi.fn(),
-    onDragEnter: vi.fn(),
-    onDragOver: vi.fn(),
-    onDragLeave: vi.fn(),
-    onDrop: vi.fn(),
-    onRenameChange: vi.fn(),
-    onRenameSubmit: vi.fn(),
-    onRenameCancel: vi.fn(),
-    onRenameBlur: vi.fn(),
-  }
-}
+})
 
 function mouseEvent(button: number) {
   return {
@@ -52,7 +22,7 @@ function mouseEvent(button: number) {
 
 describe('entryInteractionProps', () => {
   it('binds the entry id into every drag and pointer handler', () => {
-    const actions = stubActions()
+    const actions = fileRowActions()
     const props = entryInteractionProps(FOLDER, actions)
     const dragEvent = {} as DragEvent<HTMLDivElement>
     const clickEvent = mouseEvent(PRIMARY_MOUSE_BUTTON)
@@ -79,7 +49,7 @@ describe('entryInteractionProps', () => {
   })
 
   it('opens a folder on middle click and ignores other buttons', () => {
-    const actions = stubActions()
+    const actions = fileRowActions()
     const props = entryInteractionProps(FOLDER, actions)
     const primaryClick = mouseEvent(PRIMARY_MOUSE_BUTTON)
     const middleClick = mouseEvent(MIDDLE_MOUSE_BUTTON)

@@ -1,20 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { dedupeNativeMenuItems } from '@/lib/context-menu/menu-dedupe'
-import type { NativeMenuItem } from '@/lib/types/ipc'
+import { nativeMenuItem, type NativeMenuItemSpec } from '@/tests/utils/native-menu-fixtures'
 
-function item(overrides: Partial<NativeMenuItem>): NativeMenuItem {
-  return {
-    id: 'native-item',
-    label: 'Native item',
-    enabled: true,
-    danger: false,
-    canonicalActionKind: null,
-    normalizedVerb: null,
-    invokeToken: 'native:token',
-    icon: null,
-    children: [],
-    ...overrides,
-  }
+const LEAF_INVOKE_TOKEN = 'native:token'
+
+function item(spec: NativeMenuItemSpec) {
+  return nativeMenuItem({ invokeToken: LEAF_INVOKE_TOKEN, ...spec })
 }
 
 describe('dedupeNativeMenuItems', () => {

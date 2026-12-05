@@ -7,17 +7,15 @@ import {
 } from '@/lib/index-exclusions-commands'
 import { ipc } from '@/tests/ipc-mock'
 import { useConfigStore } from '@/stores/config-store'
+import { resetAppStores } from '@/tests/utils/stores'
 
 const BUILD_CACHE = '/Users/alex/Projects/app/build-cache'
 
-function rejectUnsupported() {
-  return Promise.reject(new Error('unsupported'))
-}
+const UNSUPPORTED = new Error('unsupported')
 
 describe('index-exclusions-commands', () => {
   beforeEach(() => {
-    ipc.install()
-    useConfigStore.getState().reset()
+    resetAppStores()
   })
 
   it('adds exclusions, stores the list Rust returns and hands back the outcomes', async () => {
@@ -58,10 +56,10 @@ describe('index-exclusions-commands', () => {
 
   it('degrades to no change when the commands are unsupported', async () => {
     useConfigStore.setState({ indexExclusions: [BUILD_CACHE] })
-    ipc.override('add_index_exclusion', rejectUnsupported)
-    ipc.override('remove_index_exclusion', rejectUnsupported)
-    ipc.override('pick_index_exclusions', rejectUnsupported)
-    ipc.override('retry_folder_size_index', rejectUnsupported)
+    ipc.reject('add_index_exclusion', UNSUPPORTED)
+    ipc.reject('remove_index_exclusion', UNSUPPORTED)
+    ipc.reject('pick_index_exclusions', UNSUPPORTED)
+    ipc.reject('retry_folder_size_index', UNSUPPORTED)
 
     await expect(excludeFolders([BUILD_CACHE])).resolves.toEqual([])
     await expect(includeFolder(BUILD_CACHE)).resolves.toBe(false)

@@ -1,10 +1,16 @@
 import { chromium, type FullConfig } from '@playwright/test'
 
+const WARMUP_TIMEOUT_MS = 10_000
+
+function isUsableBaseUrl(baseURL: unknown): baseURL is string {
+  return typeof baseURL === 'string' && baseURL.length > 0
+}
+
 export default async function globalSetup(config: FullConfig) {
   const project = config.projects[0]
   const baseURL = project?.use?.baseURL
 
-  if (typeof baseURL !== 'string' || baseURL.length === 0) {
+  if (!isUsableBaseUrl(baseURL)) {
     return
   }
 
@@ -12,8 +18,8 @@ export default async function globalSetup(config: FullConfig) {
   try {
     const page = await browser.newPage()
     try {
-      await page.goto(baseURL, { waitUntil: 'domcontentloaded', timeout: 10_000 })
-      await page.getByRole('region', { name: 'Left pane' }).waitFor({ timeout: 10_000 })
+      await page.goto(baseURL, { waitUntil: 'domcontentloaded', timeout: WARMUP_TIMEOUT_MS })
+      await page.getByRole('region', { name: 'Left pane' }).waitFor({ timeout: WARMUP_TIMEOUT_MS })
     } catch {
       // Best-effort warmup only. Playwright's webServer readiness and the specs
       // themselves provide the real pass/fail signal.

@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { LogViewer } from '@/components/dialogs/LogViewer'
 import { ipc } from '@/tests/ipc-mock'
 import type { LogEntry } from '@/lib/types/ipc'
@@ -16,14 +16,6 @@ function entry(id: number, level: string, message: string): LogEntry {
 }
 
 describe('LogViewer', () => {
-  beforeEach(() => {
-    ipc.install()
-  })
-
-  afterEach(() => {
-    ipc.reset()
-  })
-
   it('renders entries newest-first from the current day file', async () => {
     ipc.override('read_logs', [entry(0, 'info', 'oldest line'), entry(1, 'error', 'newest line')])
 

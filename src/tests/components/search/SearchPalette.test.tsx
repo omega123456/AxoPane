@@ -8,10 +8,13 @@ import { useConfigStore } from '@/stores/config-store'
 import { usePanesStore } from '@/stores/panes-store'
 import { useRecentFoldersStore } from '@/stores/recent-folders-store'
 import { useSearchPaletteStore } from '@/stores/search-palette-store'
+import type { Restore } from '@/tests/utils/dom-stubs'
+import { EVERYTHING_INDEX_READY, macIndexStatus } from '@/tests/utils/index-status-fixtures'
+import { resetAppStores, stubStoreAction } from '@/tests/utils/stores'
 
 type PanesState = ReturnType<typeof usePanesStore.getState>
 
-const original = usePanesStore.getState()
+let restorePaneActions: Restore[] = []
 let navigatePane: ReturnType<typeof vi.fn<PanesState['navigatePane']>>
 let openTabFromPath: ReturnType<typeof vi.fn<PanesState['openTabFromPath']>>
 
@@ -40,23 +43,6 @@ function page(
     items,
     capabilities: { backend: 'everything', foldersOnly: false },
     ...extra,
-  }
-}
-
-const everythingStatus: FolderSizeIndexStatus = {
-  backend: 'everything',
-  isAvailable: true,
-  state: 'upToDate',
-  fileNamesAvailable: false,
-}
-
-function macStatus(overrides: Partial<FolderSizeIndexStatus> = {}): FolderSizeIndexStatus {
-  return {
-    backend: 'macIndex',
-    isAvailable: true,
-    state: 'upToDate',
-    fileNamesAvailable: true,
-    ...overrides,
   }
 }
 
@@ -99,22 +85,24 @@ async function search(user: ReturnType<typeof userEvent.setup>, query: string) {
 beforeEach(() => {
   navigatePane = vi.fn<PanesState['navigatePane']>(() => Promise.resolve())
   openTabFromPath = vi.fn<PanesState['openTabFromPath']>(() => Promise.resolve())
-  usePanesStore.getState().reset()
-  usePanesStore.setState({ navigatePane, openTabFromPath, activePaneId: 'left' })
-  useConfigStore.getState().reset()
+  resetAppStores()
+  restorePaneActions = [
+    stubStoreAction(usePanesStore, 'navigatePane', navigatePane),
+    stubStoreAction(usePanesStore, 'openTabFromPath', openTabFromPath),
+  ]
+  usePanesStore.setState({ activePaneId: 'left' })
   useRecentFoldersStore.getState().hydrate([])
   useSearchPaletteStore.getState().reset()
-  setIndexStatus(everythingStatus)
+  setIndexStatus(EVERYTHING_INDEX_READY)
 })
 
 afterEach(() => {
   act(() => {
     useSearchPaletteStore.getState().reset()
-    usePanesStore.setState({
-      navigatePane: original.navigatePane,
-      openTabFromPath: original.openTabFromPath,
-    })
   })
+  for (const restore of restorePaneActions) {
+    restore()
+  }
 })
 
 describe('SearchPalette', () => {
@@ -273,7 +261,7 @@ describe('SearchPalette', () => {
     expect(input()).toHaveFocus()
 
     act(() => useSearchPaletteStore.getState().reset())
-    setIndexStatus(macStatus({ fileNamesAvailable: false }))
+    setIndexStatus(macIndexStatus({ fileNamesAvailable: false }))
     await openPalette()
     expect(screen.getByRole('button', { name: 'Files' })).toBeDisabled()
     expect(
@@ -284,7 +272,7 @@ describe('SearchPalette', () => {
   })
 
   it('offers files on macOS as soon as file names exist, before any query', async () => {
-    setIndexStatus(macStatus({ state: 'indexing', itemsScanned: 42 }))
+    setIndexStatus(macIndexStatus({ state: 'indexing', itemsScanned: 42 }))
     await renderPalette()
     expect(screen.getByRole('button', { name: 'Files' })).toBeEnabled()
     expect(input()).toHaveAttribute(
@@ -300,7 +288,7 @@ describe('SearchPalette', () => {
 
   it('explains an unavailable backend', async () => {
     const user = userEvent.setup()
-    ipc.override('search_query', () => Promise.reject({ kind: 'notReady' }))
+    ipc.reject('search_query', { kind: 'notReady' })
     await renderPalette()
     await search(user, 'inv')
     expect(screen.getByText('Everything isn’t running')).toBeInTheDocument()
@@ -310,9 +298,7 @@ describe('SearchPalette', () => {
     )
     expect(input()).toHaveAttribute('aria-expanded', 'false')
 
-    ipc.override('search_query', () =>
-      Promise.reject({ kind: 'failed', message: 'IPC queue full' }),
-    )
+    ipc.reject('search_query', { kind: 'failed', message: 'IPC queue full' })
     await search(user, 'invo')
     expect(screen.getByText('Search failed')).toBeInTheDocument()
     expect(screen.getByText('IPC queue full')).toBeInTheDocument()
@@ -320,13 +306,15 @@ describe('SearchPalette', () => {
 
   it('explains the macOS index states', async () => {
     const user = userEvent.setup()
-    setIndexStatus(macStatus({ isAvailable: false, state: 'notReady', fileNamesAvailable: false }))
-    ipc.override('search_query', () => Promise.reject({ kind: 'notReady' }))
+    setIndexStatus(
+      macIndexStatus({ isAvailable: false, state: 'notReady', fileNamesAvailable: false }),
+    )
+    ipc.reject('search_query', { kind: 'notReady' })
     await renderPalette()
     await search(user, 'proj')
     expect(screen.getByText('The search index is starting')).toBeInTheDocument()
     expect(screen.getByText('Search works as soon as the index has loaded.')).toBeInTheDocument()
-    ipc.override('search_query', () => Promise.reject({ kind: 'unavailable' }))
+    ipc.reject('search_query', { kind: 'unavailable' })
     await search(user, 'proje')
     expect(screen.getByText('Search is unavailable')).toBeInTheDocument()
     expect(
@@ -336,8 +324,8 @@ describe('SearchPalette', () => {
 
   it('points to the settings when the macOS index is off', async () => {
     const user = userEvent.setup()
-    setIndexStatus(macStatus({ isAvailable: false, state: 'off', fileNamesAvailable: false }))
-    ipc.override('search_query', () => Promise.reject({ kind: 'unavailable' }))
+    setIndexStatus(macIndexStatus({ isAvailable: false, state: 'off', fileNamesAvailable: false }))
+    ipc.reject('search_query', { kind: 'unavailable' })
     await renderPalette()
     await search(user, 'proj')
     expect(screen.getByText('The search index is off')).toBeInTheDocument()
@@ -371,7 +359,7 @@ describe('SearchPalette', () => {
 
   it('says when nothing matched yet while macOS is indexing', async () => {
     const user = userEvent.setup()
-    setIndexStatus(macStatus({ state: 'indexing' }))
+    setIndexStatus(macIndexStatus({ state: 'indexing' }))
     ipc.override('search_query', page([], 0, macPage))
     await renderPalette()
     await search(user, 'taxes 2019')
@@ -382,13 +370,13 @@ describe('SearchPalette', () => {
       ),
     ).toBeInTheDocument()
 
-    setIndexStatus(macStatus())
+    setIndexStatus(macIndexStatus())
     expect(screen.getByText('No results for “taxes 2019”')).toBeInTheDocument()
   })
 
   it('reports macOS indexing, pauses and updates in the footer', async () => {
     const user = userEvent.setup()
-    setIndexStatus(macStatus({ state: 'indexing', itemsScanned: 1_204_388 }))
+    setIndexStatus(macIndexStatus({ state: 'indexing', itemsScanned: 1_204_388 }))
     ipc.override(
       'search_query',
       page(
@@ -399,29 +387,29 @@ describe('SearchPalette', () => {
     )
     await renderPalette()
     expect(screen.getByText('Indexing files… 1.2M items')).toBeInTheDocument()
-    setIndexStatus(macStatus({ state: 'indexing' }))
+    setIndexStatus(macIndexStatus({ state: 'indexing' }))
     expect(screen.getByText('Indexing files…')).toBeInTheDocument()
-    setIndexStatus(macStatus({ state: 'paused', pauseReason: 'thermal' }))
+    setIndexStatus(macIndexStatus({ state: 'paused', pauseReason: 'thermal' }))
     expect(screen.getByText('Paused to keep your Mac cool')).toBeInTheDocument()
     expect(
       screen.getByText('Results may be incomplete until indexing resumes.'),
     ).toBeInTheDocument()
-    setIndexStatus(macStatus({ state: 'updating' }))
+    setIndexStatus(macIndexStatus({ state: 'updating' }))
     await search(user, 'proj')
     expect(screen.getByText('Updating index… · 2 results')).toBeInTheDocument()
-    setIndexStatus(macStatus())
+    setIndexStatus(macIndexStatus())
     expect(screen.getByText('Files and folders on this Mac · 2 results')).toBeInTheDocument()
   })
 
   it('announces once when file names become ready', async () => {
-    setIndexStatus(macStatus({ state: 'indexing', itemsScanned: 10 }))
+    setIndexStatus(macIndexStatus({ state: 'indexing', itemsScanned: 10 }))
     await renderPalette()
     expect(screen.queryByText('File names are ready.')).toBeNull()
-    setIndexStatus(macStatus({ state: 'indexing', itemsScanned: 20 }))
+    setIndexStatus(macIndexStatus({ state: 'indexing', itemsScanned: 20 }))
     expect(screen.queryByText('File names are ready.')).toBeNull()
-    setIndexStatus(macStatus())
+    setIndexStatus(macIndexStatus())
     expect(screen.getByText('File names are ready.')).toHaveAttribute('aria-live', 'polite')
-    setIndexStatus(macStatus({ state: 'updating' }))
+    setIndexStatus(macIndexStatus({ state: 'updating' }))
     expect(screen.getByText('File names are ready.')).toBeInTheDocument()
   })
 

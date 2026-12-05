@@ -1,15 +1,11 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { describe, expect, it, vi } from 'vitest'
-import { ipc } from '../../ipc-mock'
-import { fixtures } from '../../fixtures'
+import { describe, expect, it } from 'vitest'
 import { WorkspaceLayout } from '@/components/shell/WorkspaceLayout'
 import type { PaneMode } from '@/lib/types/ipc'
-import { useConfigStore } from '@/stores/config-store'
 import { useLayoutStore } from '@/stores/layout-store'
-import { usePanesStore } from '@/stores/panes-store'
-import { useSelectionStore } from '@/stores/selection-store'
-import { useTabsStore } from '@/stores/tabs-store'
+import { spyOnCommand } from '@/tests/ipc-mock'
+import { resetAppStores } from '@/tests/utils/stores'
 
 function mockRect(element: Element, left: number, width: number) {
   element.getBoundingClientRect = () =>
@@ -27,11 +23,7 @@ function mockRect(element: Element, left: number, width: number) {
 }
 
 function renderLayout(mode: PaneMode = 'dual') {
-  useConfigStore.getState().reset()
-  useLayoutStore.getState().reset()
-  usePanesStore.getState().reset()
-  useTabsStore.getState().reset()
-  useSelectionStore.getState().reset()
+  resetAppStores()
   useLayoutStore.setState({ defaultPaneMode: mode })
 
   const queryClient = new QueryClient({
@@ -47,8 +39,7 @@ function renderLayout(mode: PaneMode = 'dual') {
 
 describe('WorkspaceLayout', () => {
   it('resizes the folder tree by the drag distance and persists the result', async () => {
-    const saveConfig = vi.fn(() => fixtures.save_config)
-    ipc.override('save_config', saveConfig)
+    const saveConfig = spyOnCommand('save_config')
     renderLayout()
 
     const handle = screen.getByRole('separator', { name: 'Resize folder tree' })

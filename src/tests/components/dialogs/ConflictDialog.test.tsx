@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ConflictDialog } from '@/components/dialogs/ConflictDialog'
 import type { ConflictInfo } from '@/lib/types/ipc'
+import { overrideProperty, type Restore } from '@/tests/utils/dom-stubs'
 
 const conflict: ConflictInfo = {
   operationId: 'op-1',
@@ -11,18 +12,22 @@ const conflict: ConflictInfo = {
   name: 'photo.png',
 }
 
-const originalUserAgent = navigator.userAgent
+const WINDOWS_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'
 
-function setUserAgent(value: string) {
-  Object.defineProperty(navigator, 'userAgent', { value, configurable: true })
+let restoreUserAgent: Restore = () => {}
+
+function setUserAgent(userAgent: string) {
+  restoreUserAgent()
+  restoreUserAgent = overrideProperty(navigator, 'userAgent', userAgent)
 }
 
 beforeEach(() => {
-  setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64)')
+  setUserAgent(WINDOWS_USER_AGENT)
 })
 
 afterEach(() => {
-  setUserAgent(originalUserAgent)
+  restoreUserAgent()
+  restoreUserAgent = () => {}
 })
 
 describe('ConflictDialog', () => {

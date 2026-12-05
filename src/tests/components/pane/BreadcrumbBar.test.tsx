@@ -1,32 +1,22 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeEach, vi } from 'vitest'
+import { afterEach, beforeEach, vi, onTestFinished } from 'vitest'
 import { BreadcrumbBar, splitPath } from '@/components/pane/BreadcrumbBar'
 import { usePanesStore } from '@/stores/panes-store'
 import type { PaneState } from '@/types/pane'
+import { createPane } from '@/stores/panes/pane-state'
+import { stubStoreAction, resetAppStores } from '@/tests/utils/stores'
 
 function pane(path: string): PaneState {
-  return {
-    id: 'left',
-    title: 'Left pane',
-    path,
-    entries: [],
-    focusedEntryId: null,
-    sortKey: 'name',
-    sortDirection: 'asc',
-    filterDraft: '',
-    filterApplied: '',
-    typing: false,
-    loading: false,
-    itemsSortStatus: 'idle',
-    error: null,
-    listRequestId: 0,
-    scrollPositions: {},
-  }
+  return createPane('left', 'Left pane', path)
+}
+
+function isPathInput(element: Element) {
+  return element.getAttribute('aria-label') === 'Left pane path'
 }
 
 beforeEach(() => {
-  usePanesStore.getState().reset()
+  resetAppStores()
 })
 
 afterEach(() => {
@@ -88,7 +78,7 @@ describe('BreadcrumbBar navigation', () => {
   it('navigates the pane to the clicked segment path', async () => {
     const user = userEvent.setup()
     const navigatePane = vi.fn(() => Promise.resolve())
-    usePanesStore.setState({ navigatePane })
+    onTestFinished(stubStoreAction(usePanesStore, 'navigatePane', navigatePane))
 
     render(<BreadcrumbBar pane={pane('C:\\Users\\Omega')} />)
     await user.click(screen.getByRole('button', { name: 'Users' }))
@@ -99,7 +89,7 @@ describe('BreadcrumbBar navigation', () => {
   it('navigates UNC breadcrumbs using real network paths', async () => {
     const user = userEvent.setup()
     const navigatePane = vi.fn(() => Promise.resolve())
-    usePanesStore.setState({ navigatePane })
+    onTestFinished(stubStoreAction(usePanesStore, 'navigatePane', navigatePane))
 
     render(<BreadcrumbBar pane={pane('\\\\?\\UNC\\raspberry.pi\\share\\TV')} />)
     await user.click(screen.getByRole('button', { name: '\\\\raspberry.pi\\share' }))
@@ -112,7 +102,7 @@ describe('BreadcrumbBar navigation', () => {
   it('turns the breadcrumbs into a full-path editor from the trailing empty area', async () => {
     const user = userEvent.setup()
     const navigatePane = vi.fn(() => Promise.resolve())
-    usePanesStore.setState({ navigatePane })
+    onTestFinished(stubStoreAction(usePanesStore, 'navigatePane', navigatePane))
 
     render(<BreadcrumbBar pane={pane('C:\\Users\\Omega')} />)
     await user.dblClick(screen.getByRole('navigation', { name: 'Left pane path' }))
@@ -147,7 +137,7 @@ describe('BreadcrumbBar navigation', () => {
     } as CanvasRenderingContext2D)
     vi.spyOn(window, 'getComputedStyle').mockImplementation((element: Element) => {
       const style = originalGetComputedStyle(element)
-      if (element.getAttribute('aria-label') === 'Left pane path') {
+      if (isPathInput(element)) {
         Object.defineProperty(style, 'font', {
           configurable: true,
           value: '12px ui-monospace',

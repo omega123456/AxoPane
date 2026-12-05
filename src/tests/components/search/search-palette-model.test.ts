@@ -8,7 +8,7 @@ import {
   withTrailingSeparator,
   type SearchFooterInput,
 } from '@/components/search/search-palette-model'
-import type { FolderSizeIndexStatus } from '@/lib/types/ipc'
+import { macIndexStatus } from '@/tests/utils/index-status-fixtures'
 
 const NO_RESULTS_FOOTER: SearchFooterInput = {
   backend: 'everything',
@@ -21,16 +21,6 @@ const NO_RESULTS_FOOTER: SearchFooterInput = {
 }
 
 const ONE_RESULT = { searching: true, loaded: 1, total: 1 }
-
-function macStatus(overrides: Partial<FolderSizeIndexStatus> = {}): FolderSizeIndexStatus {
-  return {
-    backend: 'macIndex',
-    isAvailable: true,
-    state: 'upToDate',
-    fileNamesAvailable: true,
-    ...overrides,
-  }
-}
 
 const MAC_PAGE = { backend: 'macIndex', foldersOnly: false } as const
 
@@ -57,9 +47,9 @@ describe('search palette model', () => {
     expect(footerText({ ...macFooter, phase: 'fallback' })).toBe('Folders on this Mac · 1 result')
     const indexing = { ...macFooter, phase: 'indexing' as const }
     expect(footerText(indexing)).toBe('Indexing files…')
-    const counted = macStatus({ state: 'indexing', itemsScanned: 1_204_388 })
+    const counted = macIndexStatus({ state: 'indexing', itemsScanned: 1_204_388 })
     expect(footerText({ ...indexing, status: counted })).toBe('Indexing files… 1.2M items')
-    const paused = macStatus({ state: 'paused', pauseReason: 'thermal' })
+    const paused = macIndexStatus({ state: 'paused', pauseReason: 'thermal' })
     expect(footerText({ ...macFooter, phase: 'paused', status: paused })).toBe(
       'Paused to keep your Mac cool',
     )
@@ -72,26 +62,26 @@ describe('search palette model', () => {
       foldersOnly: false,
       phase: 'complete',
     })
-    expect(searchBackendInfo(null, macStatus())).toEqual({
+    expect(searchBackendInfo(null, macIndexStatus())).toEqual({
       backend: 'macIndex',
       foldersOnly: false,
       phase: 'complete',
     })
-    expect(searchBackendInfo(null, macStatus({ state: 'updating' })).phase).toBe('updating')
-    expect(searchBackendInfo(null, macStatus({ state: 'paused' })).phase).toBe('paused')
-    const firstScan = macStatus({ state: 'indexing', fileNamesAvailable: false })
+    expect(searchBackendInfo(null, macIndexStatus({ state: 'updating' })).phase).toBe('updating')
+    expect(searchBackendInfo(null, macIndexStatus({ state: 'paused' })).phase).toBe('paused')
+    const firstScan = macIndexStatus({ state: 'indexing', fileNamesAvailable: false })
     expect(searchBackendInfo(null, firstScan)).toEqual({
       backend: 'macIndex',
       foldersOnly: true,
       phase: 'indexing',
     })
-    const namesUnreadable = macStatus({ state: 'updating', fileNamesAvailable: false })
+    const namesUnreadable = macIndexStatus({ state: 'updating', fileNamesAvailable: false })
     expect(searchBackendInfo(null, namesUnreadable).phase).toBe('fallback')
   })
 
   it('prefers the live index status over the last page capabilities', () => {
     const fallbackPage = { ...MAC_PAGE, foldersOnly: true }
-    expect(searchBackendInfo(fallbackPage, macStatus()).foldersOnly).toBe(false)
+    expect(searchBackendInfo(fallbackPage, macIndexStatus()).foldersOnly).toBe(false)
     expect(searchBackendInfo(fallbackPage, null)).toEqual({
       backend: 'macIndex',
       foldersOnly: true,
@@ -116,15 +106,15 @@ describe('search palette model', () => {
   })
 
   it('announces file names once when indexing finishes', () => {
-    const indexing = macStatus({ state: 'indexing' })
-    const done = macStatus()
+    const indexing = macIndexStatus({ state: 'indexing' })
+    const done = macIndexStatus()
     expect(indexAnnouncementAfter(indexing, done, '')).toBe(FILE_NAMES_READY_ANNOUNCEMENT)
     expect(indexAnnouncementAfter(indexing, indexing, '')).toBe('')
     expect(indexAnnouncementAfter(done, indexing, FILE_NAMES_READY_ANNOUNCEMENT)).toBe('')
     expect(indexAnnouncementAfter(done, done, FILE_NAMES_READY_ANNOUNCEMENT)).toBe(
       FILE_NAMES_READY_ANNOUNCEMENT,
     )
-    const withoutNames = macStatus({ fileNamesAvailable: false })
+    const withoutNames = macIndexStatus({ fileNamesAvailable: false })
     expect(indexAnnouncementAfter(indexing, withoutNames, '')).toBe('')
     expect(indexAnnouncementAfter(null, null, '')).toBe('')
   })

@@ -9,31 +9,8 @@ import {
   TREE_ROW_HEIGHT_PX,
 } from '@/lib/tree-flat'
 import { TRASH_PATH } from '@/lib/trash'
-import type { VolumeInfo } from '@/lib/types/ipc'
-import type { TreeNodeState } from '@/stores/panes-store'
-
-function volume(overrides: Partial<VolumeInfo> & Pick<VolumeInfo, 'mountRoot'>): VolumeInfo {
-  return {
-    label: 'Vol',
-    totalBytes: 1,
-    freeBytes: 1,
-    isNetwork: false,
-    isRemovable: false,
-    ...overrides,
-  }
-}
-
-function node(overrides: Partial<TreeNodeState> & Pick<TreeNodeState, 'path'>): TreeNodeState {
-  return {
-    id: overrides.path,
-    name: overrides.path,
-    parentPath: null,
-    children: [],
-    expanded: false,
-    loaded: true,
-    ...overrides,
-  }
-}
+import { treeNode, treeOf } from '@/tests/utils/tree-fixtures'
+import { volumeInfo } from '@/tests/utils/volume-fixtures'
 
 function rowShapes(rows: TreeFlatRow[]) {
   return rows.map((row) => {
@@ -61,16 +38,16 @@ function rowShapes(rows: TreeFlatRow[]) {
 describe('buildTreeFlatModel', () => {
   it('emits a heading per non-empty category, each volume subtree, and trash after the fixed group', () => {
     const volumes = [
-      volume({ mountRoot: 'C:\\', isRemovable: false }),
-      volume({ mountRoot: 'E:\\', isRemovable: true }),
-      volume({ mountRoot: 'Z:\\', isNetwork: true }),
+      volumeInfo({ mountRoot: 'C:\\', isRemovable: false }),
+      volumeInfo({ mountRoot: 'E:\\', isRemovable: true }),
+      volumeInfo({ mountRoot: 'Z:\\', isNetwork: true }),
     ]
-    const treeNodes: Record<string, TreeNodeState> = {
-      'C:\\': node({ path: 'C:\\', children: ['C:\\aa'], expanded: true }),
-      'C:\\aa': node({ path: 'C:\\aa', parentPath: 'C:\\' }),
-      'E:\\': node({ path: 'E:\\' }),
-      'Z:\\': node({ path: 'Z:\\' }),
-    }
+    const treeNodes = treeOf(
+      treeNode('C:\\', { children: ['C:\\aa'], expanded: true }),
+      treeNode('C:\\aa', { parentPath: 'C:\\' }),
+      treeNode('E:\\'),
+      treeNode('Z:\\'),
+    )
 
     const { rows } = buildTreeFlatModel(treeNodes, volumes)
 
@@ -87,17 +64,12 @@ describe('buildTreeFlatModel', () => {
   })
 
   it('excludes descendants of collapsed nodes', () => {
-    const volumes = [volume({ mountRoot: 'C:\\' })]
-    const treeNodes: Record<string, TreeNodeState> = {
-      'C:\\': node({ path: 'C:\\', children: ['C:\\aa'], expanded: false }),
-      'C:\\aa': node({
-        path: 'C:\\aa',
-        parentPath: 'C:\\',
-        children: ['C:\\aa\\bb'],
-        expanded: true,
-      }),
-      'C:\\aa\\bb': node({ path: 'C:\\aa\\bb', parentPath: 'C:\\aa' }),
-    }
+    const volumes = [volumeInfo({ mountRoot: 'C:\\' })]
+    const treeNodes = treeOf(
+      treeNode('C:\\', { children: ['C:\\aa'], expanded: false }),
+      treeNode('C:\\aa', { parentPath: 'C:\\', children: ['C:\\aa\\bb'], expanded: true }),
+      treeNode('C:\\aa\\bb', { parentPath: 'C:\\aa' }),
+    )
 
     const { rows } = buildTreeFlatModel(treeNodes, volumes)
 
@@ -107,7 +79,7 @@ describe('buildTreeFlatModel', () => {
   })
 
   it('contributes no rows for a volume whose root node is not yet loaded', () => {
-    const volumes = [volume({ mountRoot: 'C:\\' })]
+    const volumes = [volumeInfo({ mountRoot: 'C:\\' })]
 
     const { rows } = buildTreeFlatModel({}, volumes)
 
@@ -116,20 +88,19 @@ describe('buildTreeFlatModel', () => {
 
   it('renders a macOS mount only as its own volume root, not under /Volumes', () => {
     const volumes = [
-      volume({ mountRoot: '/', label: 'Macintosh HD' }),
-      volume({ mountRoot: '/Volumes/Untitled', label: 'Untitled', isRemovable: true }),
+      volumeInfo({ mountRoot: '/', label: 'Macintosh HD' }),
+      volumeInfo({ mountRoot: '/Volumes/Untitled', label: 'Untitled', isRemovable: true }),
     ]
-    const treeNodes: Record<string, TreeNodeState> = {
-      '/': node({ path: '/', children: ['/Volumes'], expanded: true }),
-      '/Volumes': node({
-        path: '/Volumes',
+    const treeNodes = treeOf(
+      treeNode('/', { children: ['/Volumes'], expanded: true }),
+      treeNode('/Volumes', {
         parentPath: '/',
         children: ['/Volumes/AxoPane', '/Volumes/Untitled'],
         expanded: true,
       }),
-      '/Volumes/AxoPane': node({ path: '/Volumes/AxoPane', parentPath: '/Volumes' }),
-      '/Volumes/Untitled': node({ path: '/Volumes/Untitled', parentPath: null }),
-    }
+      treeNode('/Volumes/AxoPane', { parentPath: '/Volumes' }),
+      treeNode('/Volumes/Untitled', { parentPath: null }),
+    )
 
     const { rows } = buildTreeFlatModel(treeNodes, volumes)
     const untitledRows = rows.filter(
@@ -151,28 +122,19 @@ describe('buildTreeFlatModel', () => {
 
   it('keeps a network mount subtree out of the local /Volumes branch', () => {
     const volumes = [
-      volume({ mountRoot: '/', label: 'Macintosh HD' }),
-      volume({ mountRoot: '/Volumes/team', label: 'Team Share', isNetwork: true }),
+      volumeInfo({ mountRoot: '/', label: 'Macintosh HD' }),
+      volumeInfo({ mountRoot: '/Volumes/team', label: 'Team Share', isNetwork: true }),
     ]
-    const treeNodes: Record<string, TreeNodeState> = {
-      '/': node({ path: '/', children: ['/Volumes'], expanded: true }),
-      '/Volumes': node({
-        path: '/Volumes',
-        parentPath: '/',
-        children: ['/Volumes/team'],
-        expanded: true,
-      }),
-      '/Volumes/team': node({
-        path: '/Volumes/team',
+    const treeNodes = treeOf(
+      treeNode('/', { children: ['/Volumes'], expanded: true }),
+      treeNode('/Volumes', { parentPath: '/', children: ['/Volumes/team'], expanded: true }),
+      treeNode('/Volumes/team', {
         parentPath: null,
         children: ['/Volumes/team/Project'],
         expanded: true,
       }),
-      '/Volumes/team/Project': node({
-        path: '/Volumes/team/Project',
-        parentPath: '/Volumes/team',
-      }),
-    }
+      treeNode('/Volumes/team/Project', { parentPath: '/Volumes/team' }),
+    )
 
     const { rows } = buildTreeFlatModel(treeNodes, volumes)
 
@@ -188,11 +150,11 @@ describe('buildTreeFlatModel', () => {
   })
 
   it('computes cumulative offsets by row kind, ending with the total height', () => {
-    const volumes = [volume({ mountRoot: 'C:\\' })]
-    const treeNodes: Record<string, TreeNodeState> = {
-      'C:\\': node({ path: 'C:\\', children: ['C:\\aa'], expanded: true }),
-      'C:\\aa': node({ path: 'C:\\aa', parentPath: 'C:\\' }),
-    }
+    const volumes = [volumeInfo({ mountRoot: 'C:\\' })]
+    const treeNodes = treeOf(
+      treeNode('C:\\', { children: ['C:\\aa'], expanded: true }),
+      treeNode('C:\\aa', { parentPath: 'C:\\' }),
+    )
 
     const { rows, offsets } = buildTreeFlatModel(treeNodes, volumes)
 
@@ -209,11 +171,11 @@ describe('buildTreeFlatModel', () => {
   })
 
   it('maps every node path and the trash sentinel to its flat index', () => {
-    const volumes = [volume({ mountRoot: 'C:\\' })]
-    const treeNodes: Record<string, TreeNodeState> = {
-      'C:\\': node({ path: 'C:\\', children: ['C:\\aa'], expanded: true }),
-      'C:\\aa': node({ path: 'C:\\aa', parentPath: 'C:\\' }),
-    }
+    const volumes = [volumeInfo({ mountRoot: 'C:\\' })]
+    const treeNodes = treeOf(
+      treeNode('C:\\', { children: ['C:\\aa'], expanded: true }),
+      treeNode('C:\\aa', { parentPath: 'C:\\' }),
+    )
 
     const { indexByPath } = buildTreeFlatModel(treeNodes, volumes)
 
@@ -245,18 +207,23 @@ describe('buildTreeFlatModel', () => {
   })
 
   it('gives capacity-bar drives their taller row', () => {
-    const drive = volume({ mountRoot: 'C:\\', totalBytes: 100, freeBytes: 40 })
+    const drive = volumeInfo({ mountRoot: 'C:\\', totalBytes: 100, freeBytes: 40 })
     expect(
       treeRowHeight({ kind: 'node', path: 'C:\\', depth: 0, volume: drive, renderKey: 'n' }),
     ).toBe(TREE_DRIVE_ROW_HEIGHT_PX)
-    const network = volume({ mountRoot: 'Z:\\', totalBytes: 100, freeBytes: 40, isNetwork: true })
+    const network = volumeInfo({
+      mountRoot: 'Z:\\',
+      totalBytes: 100,
+      freeBytes: 40,
+      isNetwork: true,
+    })
     expect(
       treeRowHeight({ kind: 'node', path: 'Z:\\', depth: 0, volume: network, renderKey: 'z' }),
     ).toBe(TREE_ROW_HEIGHT_PX)
   })
 
   it('labels fixed volumes Locations on macOS and Drives on Windows', () => {
-    const volumes = [volume({ mountRoot: 'C:\\' })]
+    const volumes = [volumeInfo({ mountRoot: 'C:\\' })]
 
     expect(rowShapes(buildTreeFlatModel({}, volumes, { platform: 'macos' }).rows)[0]).toEqual({
       kind: 'header',
@@ -269,13 +236,13 @@ describe('buildTreeFlatModel', () => {
   })
 
   it('folds the active path and keeps fold rows out of the path index', () => {
-    const volumes = [volume({ mountRoot: 'C:\\' })]
-    const treeNodes: Record<string, TreeNodeState> = {
-      'C:\\': node({ path: 'C:\\', children: ['C:\\aa', 'C:\\bb', 'C:\\cc'], expanded: true }),
-      'C:\\aa': node({ path: 'C:\\aa', parentPath: 'C:\\' }),
-      'C:\\bb': node({ path: 'C:\\bb', parentPath: 'C:\\' }),
-      'C:\\cc': node({ path: 'C:\\cc', parentPath: 'C:\\' }),
-    }
+    const volumes = [volumeInfo({ mountRoot: 'C:\\' })]
+    const treeNodes = treeOf(
+      treeNode('C:\\', { children: ['C:\\aa', 'C:\\bb', 'C:\\cc'], expanded: true }),
+      treeNode('C:\\aa', { parentPath: 'C:\\' }),
+      treeNode('C:\\bb', { parentPath: 'C:\\' }),
+      treeNode('C:\\cc', { parentPath: 'C:\\' }),
+    )
     const fold = {
       chain: ['C:\\', 'C:\\bb'],
       revealedSiblings: new Set<string>(),
@@ -297,7 +264,7 @@ describe('buildTreeFlatModel', () => {
   })
 
   it('keys a folded run of levels by its volume', () => {
-    const volumes = [volume({ mountRoot: 'C:\\' })]
+    const volumes = [volumeInfo({ mountRoot: 'C:\\' })]
     const chain = [
       'C:\\',
       'C:\\1',
@@ -308,16 +275,14 @@ describe('buildTreeFlatModel', () => {
       'C:\\1\\2\\3\\4\\5\\6',
       'C:\\1\\2\\3\\4\\5\\6\\7',
     ]
-    const treeNodes: Record<string, TreeNodeState> = Object.fromEntries(
-      chain.map((path, index) => [
-        path,
-        node({
-          path,
+    const treeNodes = treeOf(
+      ...chain.map((path, index) =>
+        treeNode(path, {
           parentPath: chain[index - 1] ?? null,
           children: chain[index + 1] ? [chain[index + 1]] : [],
           expanded: index < chain.length - 1,
         }),
-      ]),
+      ),
     )
     const fold = { chain, revealedSiblings: new Set<string>(), showHiddenLevels: false }
 

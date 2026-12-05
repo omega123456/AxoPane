@@ -1,29 +1,28 @@
 import type { DirectoryEntry, ListDirResponse } from '@/lib/types/ipc'
+import { fileEntry } from '@/tests/utils/entry-fixtures'
+import { OMEGA_HOME, windowsChildPath } from '@/tests/utils/fixture-constants'
 
 // The relative-dates screenshot pins the clock to this instant (see the spec),
 // so each entry's `modifiedAt` lands in a known recency tier and renders a
 // deterministic, colour-coded phrase.
 export const RELATIVE_DATES_NOW = '2026-06-30T15:00:00Z'
 
-const base = {
-  sizeBytes: 4096,
-  itemCount: null,
-  createdAt: '2026-06-01T09:00:00Z',
-  attributes: [],
-  isHidden: false,
-  isSystem: false,
-} satisfies Partial<DirectoryEntry>
+const FILE_SIZE_BYTES = 4096
 
-function file(name: string, typeLabel: string, modifiedAt: string): DirectoryEntry {
-  return {
-    ...base,
-    id: name,
-    name,
-    path: `C:\\Users\\Omega\\${name}`,
-    isDir: false,
-    typeLabel,
-    modifiedAt,
-  }
+type DatedFileSpec = {
+  name: string
+  typeLabel: string
+  modifiedAt: string
+}
+
+function file(spec: DatedFileSpec): DirectoryEntry {
+  return fileEntry(windowsChildPath(OMEGA_HOME, spec.name), {
+    id: spec.name,
+    sizeBytes: FILE_SIZE_BYTES,
+    typeLabel: spec.typeLabel,
+    modifiedAt: spec.modifiedAt,
+    createdAt: '2026-06-01T09:00:00Z',
+  })
 }
 
 /**
@@ -38,10 +37,14 @@ function file(name: string, typeLabel: string, modifiedAt: string): DirectoryEnt
 export const relativeDatesListDir: ListDirResponse = {
   path: 'C:\\Users\\Omega',
   entries: [
-    file('archive.pdf', 'PDF file', '2026-06-10T10:15:00Z'), // beyond cutoff → absolute
-    file('backup.zip', 'ZIP archive', '2026-06-29T13:00:00Z'), // 1 day ago
-    file('build.log', 'LOG file', '2026-06-30T12:00:00Z'), // 3 hours ago
-    file('draft.txt', 'TXT file', '2026-06-30T14:45:00Z'), // 15 minutes ago
-    file('friday-notes.md', 'Markdown file', '2026-06-26T14:00:00Z'), // on Friday
+    file({ name: 'archive.pdf', typeLabel: 'PDF file', modifiedAt: '2026-06-10T10:15:00Z' }), // beyond cutoff → absolute
+    file({ name: 'backup.zip', typeLabel: 'ZIP archive', modifiedAt: '2026-06-29T13:00:00Z' }), // 1 day ago
+    file({ name: 'build.log', typeLabel: 'LOG file', modifiedAt: '2026-06-30T12:00:00Z' }), // 3 hours ago
+    file({ name: 'draft.txt', typeLabel: 'TXT file', modifiedAt: '2026-06-30T14:45:00Z' }), // 15 minutes ago
+    file({
+      name: 'friday-notes.md',
+      typeLabel: 'Markdown file',
+      modifiedAt: '2026-06-26T14:00:00Z',
+    }), // on Friday
   ],
 }

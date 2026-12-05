@@ -1,51 +1,44 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, vi } from 'vitest'
-import { ipc } from '@/tests/ipc-mock'
+import { beforeEach, onTestFinished, vi } from 'vitest'
+import { echoSavedSession, ipc } from '@/tests/ipc-mock'
 import { ActionDialog } from '@/components/dialogs/ActionDialog'
 import { useActionDialogStore } from '@/stores/action-dialog-store'
-import { usePanesStore } from '@/stores/panes-store'
-import type { DirectoryEntry, ListDirRequest, ListDirResponse } from '@/lib/types/ipc'
+import type { ListDirRequest, ListDirResponse } from '@/lib/types/ipc'
+import { stubNavigatorPlatform } from '@/tests/utils/dom-stubs'
+import { directoryEntry, fileEntry } from '@/tests/utils/entry-fixtures'
+import { TEST_ROOT, windowsChildPath } from '@/tests/utils/fixture-constants'
+import { resetAppStores, setPaneState } from '@/tests/utils/stores'
 
-function dir(name: string, isDir = true): DirectoryEntry {
-  return {
-    id: `C:\\root\\${name}`,
-    name,
-    path: `C:\\root\\${name}`,
-    isDir,
-    sizeBytes: isDir ? null : 10,
-    itemCount: isDir ? 0 : null,
-    typeLabel: isDir ? 'Folder' : 'File',
-    modifiedAt: null,
-    createdAt: null,
-    attributes: [],
-    isHidden: false,
-    isSystem: false,
-  }
+const FILE_SIZE_BYTES = 10
+const EMPTY_FOLDER_ITEM_COUNT = 0
+
+function folder(name: string) {
+  return directoryEntry(windowsChildPath(TEST_ROOT, name), { itemCount: EMPTY_FOLDER_ITEM_COUNT })
+}
+
+function file(name: string) {
+  return fileEntry(windowsChildPath(TEST_ROOT, name), { sizeBytes: FILE_SIZE_BYTES })
 }
 
 beforeEach(() => {
-  ipc.install()
-  usePanesStore.getState().reset()
+  resetAppStores()
   useActionDialogStore.getState().close()
   ipc.override(
     'list_dir',
     (payload: ListDirRequest): ListDirResponse => ({
       path: payload.path,
-      entries: [dir('Reports')],
+      entries: [folder('Reports')],
     }),
   )
-  ipc.override('set_tab_watch', () => undefined)
-  ipc.override('save_session', (payload) => payload.session)
-  usePanesStore.setState((state) => ({
-    panes: { ...state.panes, left: { ...state.panes.left, path: 'C:\\root' } },
-  }))
+  echoSavedSession()
+  setPaneState('left', { path: 'C:\\root' })
 })
 
 describe('ActionDialog', () => {
   it('creates a folder and closes on success', async () => {
     const user = userEvent.setup()
-    const create = vi.fn((payload: { parent: string; name: string }) => dir(payload.name))
+    const create = vi.fn((payload: { parent: string; name: string }) => folder(payload.name))
     ipc.override('create_folder', create)
 
     useActionDialogStore.getState().open({ kind: 'newFolder', paneId: 'left' })
@@ -76,7 +69,7 @@ describe('ActionDialog', () => {
 
   it('creates a file on Enter and dismisses prompts on Escape', async () => {
     const user = userEvent.setup()
-    const create = vi.fn((payload: { parent: string; name: string }) => dir(payload.name, false))
+    const create = vi.fn((payload: { parent: string; name: string }) => file(payload.name))
     ipc.override('create_file', create)
 
     useActionDialogStore.getState().open({ kind: 'newFile', paneId: 'left' })
@@ -124,27 +117,22 @@ describe('ActionDialog', () => {
   })
 
   it('names the Trash and lists sizes in the delete dialog on macOS', () => {
-    const originalPlatform = navigator.platform
-    Object.defineProperty(navigator, 'platform', { value: 'MacIntel', configurable: true })
-    try {
-      useActionDialogStore.getState().open({
-        kind: 'delete',
-        paneId: 'left',
-        targets: [
-          { id: 'a', name: 'a.zip', path: '/a.zip', sizeBytes: 2048 },
-          { id: 'b', name: 'b.mp4', path: '/b.mp4', sizeBytes: 1024 },
-        ],
-      })
-      render(<ActionDialog />)
+    onTestFinished(stubNavigatorPlatform('MacIntel'))
+    useActionDialogStore.getState().open({
+      kind: 'delete',
+      paneId: 'left',
+      targets: [
+        { id: 'a', name: 'a.zip', path: '/a.zip', sizeBytes: 2048 },
+        { id: 'b', name: 'b.mp4', path: '/b.mp4', sizeBytes: 1024 },
+      ],
+    })
+    render(<ActionDialog />)
 
-      expect(
-        screen.getByText(/These items skip the Trash\. You can't undo this\./),
-      ).toBeInTheDocument()
-      expect(screen.getByText('a.zip · 2.0 KB')).toBeInTheDocument()
-      expect(screen.getByText('b.mp4 · 1.0 KB')).toBeInTheDocument()
-    } finally {
-      Object.defineProperty(navigator, 'platform', { value: originalPlatform, configurable: true })
-    }
+    expect(
+      screen.getByText(/These items skip the Trash\. You can't undo this\./),
+    ).toBeInTheDocument()
+    expect(screen.getByText('a.zip · 2.0 KB')).toBeInTheDocument()
+    expect(screen.getByText('b.mp4 · 1.0 KB')).toBeInTheDocument()
   })
 
   it('renders singular delete copy, handles Escape, and shows delete errors', async () => {
@@ -182,12 +170,7 @@ describe('ActionDialog', () => {
     const user = userEvent.setup()
     const requestFolderSizes = vi.fn(() => undefined)
     ipc.override('request_folder_sizes', requestFolderSizes)
-    usePanesStore.setState((state) => ({
-      panes: {
-        ...state.panes,
-        left: { ...state.panes.left, entries: [dir('Reports'), dir('notes.txt', false)] },
-      },
-    }))
+    setPaneState('left', { entries: [folder('Reports'), file('notes.txt')] })
 
     useActionDialogStore.getState().open({ kind: 'calculateAllSizes', paneId: 'left' })
     render(<ActionDialog />)
@@ -204,12 +187,7 @@ describe('ActionDialog', () => {
     ipc.override('request_folder_sizes', () => {
       throw new Error('scan was denied')
     })
-    usePanesStore.setState((state) => ({
-      panes: {
-        ...state.panes,
-        left: { ...state.panes.left, entries: [dir('Reports')] },
-      },
-    }))
+    setPaneState('left', { entries: [folder('Reports')] })
 
     useActionDialogStore.getState().open({ kind: 'calculateAllSizes', paneId: 'left' })
     render(<ActionDialog />)
@@ -491,7 +469,7 @@ describe('ActionDialog', () => {
 
   it('dismisses on cancel without calling the backend', async () => {
     const user = userEvent.setup()
-    const create = vi.fn(() => dir('x'))
+    const create = vi.fn(() => folder('x'))
     ipc.override('create_file', create)
 
     useActionDialogStore.getState().open({ kind: 'newFile', paneId: 'left' })

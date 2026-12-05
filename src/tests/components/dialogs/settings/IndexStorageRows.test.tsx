@@ -1,12 +1,15 @@
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { SettingsModal } from '@/components/dialogs/SettingsModal'
 import type { FolderSizeIndexStatus, FolderSizeIndexStorage } from '@/lib/types/ipc'
-import { ipc } from '@/tests/ipc-mock'
+import { ipc, echoSavedConfig } from '@/tests/ipc-mock'
 import { useConfigStore } from '@/stores/config-store'
 import { usePanesStore } from '@/stores/panes-store'
 import { useSettingsStore } from '@/stores/settings-store'
+import { macIndexStatus } from '@/tests/utils/index-status-fixtures'
+import { resetAppStores, stubStoreAction } from '@/tests/utils/stores'
+import { APP_VERSION_LABEL } from '@/tests/utils/fixture-constants'
 
 const CACHE_FOLDER = '/Users/alex/Library/Caches/com.axopane.app'
 const BUILD_CACHE = '/Users/alex/Projects/app/build-cache'
@@ -24,10 +27,8 @@ const spillingIndex: FolderSizeIndexStorage = {
   folderCount: 1200,
 }
 
-const originalOpenTabFromPath = usePanesStore.getState().openTabFromPath
-
 function indexStatus(state: FolderSizeIndexStatus['state']): FolderSizeIndexStatus {
-  return { backend: 'macIndex', isAvailable: true, state, fileNamesAvailable: true }
+  return macIndexStatus({ state: state })
 }
 
 function setIndexState(state: FolderSizeIndexStatus['state']) {
@@ -37,7 +38,7 @@ function setIndexState(state: FolderSizeIndexStatus['state']) {
 async function openSearchIndex() {
   useSettingsStore.getState().open('searchIndex')
   render(<SettingsModal />)
-  await screen.findByText('AxoPane 0.1.0')
+  await screen.findByText(APP_VERSION_LABEL)
 }
 
 function rebuildButton() {
@@ -46,17 +47,11 @@ function rebuildButton() {
 
 describe('IndexStorageRows', () => {
   beforeEach(() => {
-    ipc.install()
-    ipc.override('save_config', (payload) => payload.config)
+    resetAppStores()
+    echoSavedConfig()
     ipc.override('folder_size_index_storage', savedIndex)
     useSettingsStore.getState().close()
-    useConfigStore.getState().reset()
-    usePanesStore.getState().reset()
     setIndexState('upToDate')
-  })
-
-  afterEach(() => {
-    usePanesStore.setState({ openTabFromPath: originalOpenTabFromPath })
   })
 
   it('shows where the index is saved, its size and every indexed item', async () => {
@@ -90,7 +85,8 @@ describe('IndexStorageRows', () => {
   it('closes settings and opens the index folder in a new tab of the active pane', async () => {
     const user = userEvent.setup()
     const openTab = vi.fn(() => Promise.resolve())
-    usePanesStore.setState({ openTabFromPath: openTab, activePaneId: 'right' })
+    onTestFinished(stubStoreAction(usePanesStore, 'openTabFromPath', openTab))
+    usePanesStore.setState({ activePaneId: 'right' })
     await openSearchIndex()
 
     await user.click(await screen.findByRole('button', { name: 'Open in new tab' }))
@@ -126,7 +122,7 @@ describe('IndexStorageRows', () => {
   })
 
   it('keeps the rebuild row but hides the files row when the storage is unavailable', async () => {
-    ipc.override('folder_size_index_storage', () => Promise.reject(new Error('unsupported')))
+    ipc.reject('folder_size_index_storage', new Error('unsupported'))
     await openSearchIndex()
 
     expect(rebuildButton()).toBeEnabled()

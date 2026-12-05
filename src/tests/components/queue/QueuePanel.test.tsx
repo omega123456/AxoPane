@@ -5,29 +5,8 @@ import { ipc } from '@/tests/ipc-mock'
 import { QueuePanel } from '@/components/queue/QueuePanel'
 import type { OpProgress } from '@/lib/types/ipc'
 import { useQueueStore } from '@/stores/queue-store'
-
-function progress(overrides: Partial<OpProgress>): OpProgress {
-  return {
-    operationId: 'op-1',
-    kind: 'copy',
-    status: 'active',
-    sourceDir: 'C:\\src',
-    itemNames: ['a.txt'],
-    destinationDir: 'D:\\dst',
-    totalItems: 4,
-    completedItems: 1,
-    totalBytes: 1000,
-    copiedBytes: 250,
-    progressPercent: 25,
-    bytesPerSecond: 100,
-    etaSeconds: 12,
-    currentFileName: 'a.txt',
-    currentFileCopiedBytes: 50,
-    currentFileTotalBytes: 100,
-    errorMessage: null,
-    ...overrides,
-  }
-}
+import { resetAppStores } from '@/tests/utils/stores'
+import { opProgress } from '@/tests/utils/queue-fixtures'
 
 function seed(operations: OpProgress[]) {
   act(() => {
@@ -46,13 +25,13 @@ function row(title: string) {
 }
 
 beforeEach(() => {
-  useQueueStore.getState().reset()
+  resetAppStores()
 })
 
 describe('QueuePanel', () => {
   it('heads the card with the job count and collapses from the chevron', async () => {
     const user = userEvent.setup()
-    seed([progress({}), progress({ operationId: 'op-2', status: 'pending' })])
+    seed([opProgress(), opProgress({ operationId: 'op-2', status: 'pending' })])
     render(<QueuePanel />)
 
     expect(screen.getByRole('region', { name: 'Job queue' })).toHaveTextContent('2 jobs')
@@ -66,8 +45,8 @@ describe('QueuePanel', () => {
     const cancel = vi.fn(() => undefined)
     ipc.override('cancel_op', cancel)
     seed([
-      progress({}),
-      progress({
+      opProgress(),
+      opProgress({
         operationId: 'op-2',
         status: 'pending',
         kind: 'move',
@@ -91,9 +70,9 @@ describe('QueuePanel', () => {
     const reorder = vi.fn(() => undefined)
     ipc.override('reorder_ops', reorder)
     seed([
-      progress({}),
-      progress({ operationId: 'op-2', status: 'pending', totalItems: 2 }),
-      progress({ operationId: 'op-3', status: 'pending', totalItems: 3 }),
+      opProgress(),
+      opProgress({ operationId: 'op-2', status: 'pending', totalItems: 2 }),
+      opProgress({ operationId: 'op-3', status: 'pending', totalItems: 3 }),
     ])
     render(<QueuePanel />)
 
@@ -118,11 +97,11 @@ describe('QueuePanel', () => {
     ipc.override('resume_op', resume)
     ipc.override('retry_op', retry)
     seed([
-      progress({ operationId: 'op-conflict', status: 'conflict', totalItems: 9 }),
-      progress({ operationId: 'op-active', totalItems: 5 }),
-      progress({ operationId: 'op-paused', status: 'paused', totalItems: 6 }),
-      progress({ operationId: 'op-failed', status: 'failed', totalItems: 7 }),
-      progress({ operationId: 'op-done', status: 'completed', totalItems: 8 }),
+      opProgress({ operationId: 'op-conflict', status: 'conflict', totalItems: 9 }),
+      opProgress({ operationId: 'op-active', totalItems: 5 }),
+      opProgress({ operationId: 'op-paused', status: 'paused', totalItems: 6 }),
+      opProgress({ operationId: 'op-failed', status: 'failed', totalItems: 7 }),
+      opProgress({ operationId: 'op-done', status: 'completed', totalItems: 8 }),
     ])
     render(<QueuePanel />)
 
@@ -144,8 +123,8 @@ describe('QueuePanel', () => {
   it('resolves a secondary conflict by keeping the panel open', async () => {
     const user = userEvent.setup()
     seed([
-      progress({ operationId: 'op-active', totalItems: 5 }),
-      progress({ operationId: 'op-conflict', status: 'conflict', totalItems: 9 }),
+      opProgress({ operationId: 'op-active', totalItems: 5 }),
+      opProgress({ operationId: 'op-conflict', status: 'conflict', totalItems: 9 }),
     ])
     act(() => useQueueStore.setState({ expanded: false }))
     render(<QueuePanel />)

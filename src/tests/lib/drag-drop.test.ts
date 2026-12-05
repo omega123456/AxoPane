@@ -1,4 +1,4 @@
-import { beforeEach, vi } from 'vitest'
+import { vi } from 'vitest'
 import { waitFor } from '@testing-library/react'
 import { ipc } from '@/tests/ipc-mock'
 import {
@@ -23,10 +23,6 @@ function payload(overrides: Partial<FileTransferDragPayload> = {}): FileTransfer
     ...overrides,
   }
 }
-
-beforeEach(() => {
-  ipc.install()
-})
 
 describe('isSameOrDescendant', () => {
   it('treats an identical path as a match regardless of trailing separators or case', () => {

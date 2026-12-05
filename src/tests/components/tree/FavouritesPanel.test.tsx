@@ -1,13 +1,13 @@
 import { act, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, vi } from 'vitest'
-import { ipc } from '@/tests/ipc-mock'
+import { beforeEach } from 'vitest'
+import { echoSavedConfig } from '@/tests/ipc-mock'
 import { FavouritesPanel } from '@/components/tree/FavouritesPanel'
 import { useConfigStore } from '@/stores/config-store'
 import { useContextMenuStore } from '@/stores/context-menu-store'
 import { useDragStore } from '@/stores/drag-store'
 import { useLayoutStore } from '@/stores/layout-store'
-import { usePanesStore } from '@/stores/panes-store'
+import { resetAppStores, setPaneState } from '@/tests/utils/stores'
 
 const FAVOURITES = [
   'C:\\Users\\Omega\\Documents',
@@ -18,18 +18,14 @@ const FAVOURITES = [
 ]
 
 beforeEach(() => {
-  ipc.install()
-  usePanesStore.getState().reset()
+  resetAppStores()
   useDragStore.getState().end()
-  useConfigStore.getState().reset()
-  useLayoutStore.getState().reset()
 })
 
 describe('FavouritesPanel', () => {
   it('collapses to its heading with a count and saves the collapsed state', async () => {
     const user = userEvent.setup()
-    const saveConfig = vi.fn((payload) => payload.config)
-    ipc.override('save_config', saveConfig)
+    const saveConfig = echoSavedConfig()
     useConfigStore.setState({ favourites: FAVOURITES })
     render(<FavouritesPanel />)
 
@@ -62,8 +58,7 @@ describe('FavouritesPanel', () => {
   })
 
   it('resizes the list from its shown height and persists the result', async () => {
-    const saveConfig = vi.fn((payload) => payload.config)
-    ipc.override('save_config', saveConfig)
+    const saveConfig = echoSavedConfig()
     useConfigStore.setState({ favourites: FAVOURITES.slice(0, 2) })
     act(() => useLayoutStore.getState().setFavouritesHeightPx(300))
     render(<FavouritesPanel />)
@@ -103,9 +98,7 @@ describe('FavouritesPanel', () => {
 
   it('marks the favourite for the active pane folder', () => {
     useConfigStore.setState({ favourites: FAVOURITES })
-    usePanesStore.setState((state) => ({
-      panes: { ...state.panes, left: { ...state.panes.left, path: 'D:\\projects' } },
-    }))
+    setPaneState('left', { path: 'D:\\projects' })
     render(<FavouritesPanel />)
 
     const row = screen.getByRole('button', { name: 'projects' }).closest('[data-favourite-row]')
@@ -168,8 +161,7 @@ describe('FavouritesPanel', () => {
 
   it('renames a favourite inline and commits on Enter', async () => {
     const user = userEvent.setup()
-    const saveConfig = vi.fn((payload) => payload.config)
-    ipc.override('save_config', saveConfig)
+    const saveConfig = echoSavedConfig()
     useConfigStore.setState({ favourites: FAVOURITES, renamingFavourite: 'D:\\projects' })
     render(<FavouritesPanel />)
 
@@ -189,8 +181,7 @@ describe('FavouritesPanel', () => {
 
   it('cancels an inline rename on Escape without saving', async () => {
     const user = userEvent.setup()
-    const saveConfig = vi.fn((payload) => payload.config)
-    ipc.override('save_config', saveConfig)
+    const saveConfig = echoSavedConfig()
     useConfigStore.setState({ favourites: FAVOURITES, renamingFavourite: 'D:\\projects' })
     render(<FavouritesPanel />)
 

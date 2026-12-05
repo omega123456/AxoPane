@@ -13,21 +13,18 @@ import {
   normalizeShortcut,
   resolveCommandForEvent,
 } from '@/lib/keymap'
+import { createPlatformStub } from '@/tests/utils/dom-stubs'
 
-const originalPlatform = navigator.platform
-
-function setPlatform(value: string) {
-  Object.defineProperty(navigator, 'platform', { value, configurable: true })
-}
+const platform = createPlatformStub()
 
 describe('keymap', () => {
   afterEach(() => {
-    setPlatform(originalPlatform)
+    platform.restore()
     vi.resetModules()
   })
 
   it('normalizes and formats shortcuts from a shared source of truth', () => {
-    setPlatform('MacIntel')
+    platform.set('MacIntel')
     expect(normalizeShortcut('command+,')).toBe('Ctrl+,')
     expect(normalizeShortcut('meta+,')).toBe('Meta+,')
     expect(formatShortcutLabel('Ctrl+R', 'windows')).toBe('Ctrl+R')
@@ -53,7 +50,7 @@ describe('keymap', () => {
   })
 
   it('treats Command as the primary modifier on macOS', () => {
-    setPlatform('MacIntel')
+    platform.set('MacIntel')
     const event = new KeyboardEvent('keydown', { key: 'a', metaKey: true })
 
     expect(captureShortcut(event)).toBe('Ctrl+A')
@@ -94,7 +91,7 @@ describe('keymap', () => {
   })
 
   it('binds Search everywhere to F4, plus Cmd+Shift+F on macOS', async () => {
-    setPlatform('MacIntel')
+    platform.set('MacIntel')
     vi.resetModules()
     const macKeymap = await import('@/lib/keymap')
     expect(macKeymap.defaultKeymap.searchEverywhere).toEqual(['F4', 'Ctrl+Shift+F'])
@@ -106,7 +103,7 @@ describe('keymap', () => {
       ),
     ).toBe('searchEverywhere')
 
-    setPlatform('Win32')
+    platform.set('Win32')
     vi.resetModules()
     const windowsKeymap = await import('@/lib/keymap')
     expect(windowsKeymap.defaultKeymap.searchEverywhere).toEqual(['F4'])
@@ -120,7 +117,7 @@ describe('keymap', () => {
   })
 
   it('uses platform-aware delete defaults and resolves permanent delete shortcuts', async () => {
-    setPlatform('MacIntel')
+    platform.set('MacIntel')
     vi.resetModules()
     const macKeymap = await import('@/lib/keymap')
     expect(macKeymap.defaultKeymap.delete).toEqual(['F8', 'Delete'])
@@ -132,7 +129,7 @@ describe('keymap', () => {
       ),
     ).toBe('deletePermanent')
 
-    setPlatform('Win32')
+    platform.set('Win32')
     vi.resetModules()
     const windowsKeymap = await import('@/lib/keymap')
     expect(windowsKeymap.defaultKeymap.delete).toEqual(['Delete'])
@@ -146,24 +143,24 @@ describe('keymap', () => {
   })
 
   it('normalizes modifier and key aliases through the lookup tables', () => {
-    setPlatform('Win32')
+    platform.set('Win32')
     expect(normalizeShortcut('control+option+shift+esc')).toBe('Ctrl+Alt+Shift+Escape')
     expect(normalizeShortcut('cmd+arrowleft')).toBe('Meta+ArrowLeft')
     expect(normalizeShortcut('ctrl+pagedown')).toBe('Ctrl+Pagedown')
     expect(normalizeShortcut('shift+x')).toBe('Shift+X')
     expect(normalizeShortcut(' + ')).toBe('')
-    setPlatform('MacIntel')
+    platform.set('MacIntel')
     expect(normalizeShortcut('command+arrowup')).toBe('Ctrl+ArrowUp')
   })
 
   it('maps platform modifier keys when capturing a shortcut', () => {
-    setPlatform('MacIntel')
+    platform.set('MacIntel')
     expect(captureShortcut(new KeyboardEvent('keydown', { key: 'Control' }))).toBeNull()
     expect(captureShortcut(new KeyboardEvent('keydown', { key: 'Esc' }))).toBe('Escape')
     expect(captureShortcut(new KeyboardEvent('keydown', { key: ' ', metaKey: true }))).toBe(
       'Ctrl+Space',
     )
-    setPlatform('Win32')
+    platform.set('Win32')
     expect(captureShortcut(new KeyboardEvent('keydown', { key: 'OS' }))).toBeNull()
     expect(captureShortcut(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }))).toBe(
       'Ctrl+K',
@@ -176,11 +173,11 @@ describe('keymap', () => {
   })
 
   it('names the running platform', () => {
-    setPlatform('MacIntel')
+    platform.set('MacIntel')
     expect(isMacPlatform()).toBe(true)
     expect(isWindowsPlatform()).toBe(false)
 
-    setPlatform('Win32')
+    platform.set('Win32')
     expect(isMacPlatform()).toBe(false)
     expect(isWindowsPlatform()).toBe(true)
   })

@@ -1,13 +1,24 @@
 import { expect, test } from '@playwright/test'
 import {
+  boxCenter,
   cutShortcut,
   dialogPanel,
+  expandJobQueue,
   gotoScenario,
+  leftPaneRegion,
+  NARROW_DUAL_PANE_VIEWPORT,
+  openDeletePermanentlyDialog,
+  openNewFolderDialog,
+  openPropertiesDialog,
   openRowContextMenu,
   openSettingsSection,
   pressAndDragInWholePixelSteps,
-  rightClickPane,
+  requireBox,
+  rightPaneRegion,
+  settingsDialog,
+  startNativeDragOntoRow,
   unionClip,
+  withOverrides,
 } from './helpers'
 import { formatCount } from '../src/lib/format'
 import { playwrightFixtures, screenshotScenarios } from '../src/tests/playwright-fixtures'
@@ -15,12 +26,12 @@ import { playwrightFixtures, screenshotScenarios } from '../src/tests/playwright
 for (const mode of ['light', 'dark'] as const) {
   test(`full app ${mode}`, async ({ page }) => {
     await gotoScenario(page, screenshotScenarios.fullApp[mode])
-    const leftPane = page.getByRole('region', { name: 'Left pane' })
+    const leftPane = leftPaneRegion(page)
     await leftPane
       .getByRole('row', { name: /Documents/ })
       .first()
       .click()
-    await page.getByRole('region', { name: 'Right pane' }).click()
+    await rightPaneRegion(page).click()
     await expect(page.getByTestId('active-pane-rule')).toHaveCount(1)
     await expect(page.getByRole('status', { name: 'Everything unavailable' })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Expand job queue' })).toBeVisible()
@@ -61,7 +72,7 @@ for (const mode of ['light', 'dark'] as const) {
   test(`icons view ${mode}`, async ({ page }) => {
     await page.setViewportSize({ width: 720, height: 700 })
     await gotoScenario(page, screenshotScenarios.iconsInteractionStates[mode])
-    const leftPane = page.getByRole('region', { name: 'Left pane' })
+    const leftPane = leftPaneRegion(page)
     const grid = page.getByRole('grid', { name: /Icons for/ })
     await expect(grid).toHaveAttribute('aria-colcount', '1')
     const longName = grid.getByRole('gridcell', { name: /A very long photograph filename/ })
@@ -76,7 +87,7 @@ for (const mode of ['light', 'dark'] as const) {
 
   test(`thumbnails view ${mode}`, async ({ page }) => {
     await gotoScenario(page, screenshotScenarios.thumbnailsFallback[mode])
-    const leftPane = page.getByRole('region', { name: 'Left pane' })
+    const leftPane = leftPaneRegion(page)
     const grid = page.getByRole('grid', { name: /Large thumbnails for/ })
     await expect(grid.getByRole('img').first()).toBeVisible()
     await expect(grid.getByRole('gridcell', { name: 'Unsupported artwork.psd' })).toBeVisible()
@@ -94,10 +105,7 @@ for (const mode of ['light', 'dark'] as const) {
     await expect(page.getByRole('row', { name: /Documents/ }).first()).toBeVisible()
 
     const scroller = page.getByTestId('file-pane-scroll-left')
-    const box = await scroller.boundingBox()
-    if (!box) {
-      throw new Error('missing scroll container bounding box')
-    }
+    const box = await requireBox(scroller)
 
     // Start below the (short) fixture list, in genuinely empty background, and
     // drag up over the rows — starting a mousedown on a row selects just that
@@ -106,9 +114,7 @@ for (const mode of ['light', 'dark'] as const) {
     await page.mouse.down()
     await page.mouse.move(box.x + 240, box.y + 10, { steps: 10 })
     await expect(page.getByTestId('marquee-selection')).toBeVisible()
-    await expect(page.getByRole('region', { name: 'Left pane' })).toHaveScreenshot(
-      `marquee-selection-${mode}.png`,
-    )
+    await expect(leftPaneRegion(page)).toHaveScreenshot(`marquee-selection-${mode}.png`)
     await page.mouse.up()
   })
 
@@ -161,9 +167,8 @@ for (const mode of ['light', 'dark'] as const) {
     const handle = page.getByRole('separator', { name: 'Resize favourites' })
     // A zero-height divider never counts as visible to hover(); point at it
     // directly, where its grab zone overhangs the line.
-    const box = await handle.boundingBox()
-    if (!box) throw new Error('favourites resize handle has no box')
-    await page.mouse.move(box.x + box.width / 2, box.y)
+    const box = await requireBox(handle)
+    await page.mouse.move(boxCenter(box).x, box.y)
     await expect(page.locator('aside').first()).toHaveScreenshot(`favourites-${mode}.png`)
   })
 
@@ -213,9 +218,9 @@ for (const mode of ['light', 'dark'] as const) {
   })
 
   test(`breadcrumbs ${mode}`, async ({ page }) => {
-    await page.setViewportSize({ width: 720, height: 520 })
+    await page.setViewportSize(NARROW_DUAL_PANE_VIEWPORT)
     await gotoScenario(page, screenshotScenarios.breadcrumbs[mode])
-    const rightPane = page.getByRole('region', { name: 'Right pane' })
+    const rightPane = rightPaneRegion(page)
     await expect(rightPane.getByTestId('breadcrumb-collapse-marker')).toBeVisible()
     await expect(rightPane.getByRole('button', { name: 'Foxtrot' })).toBeVisible()
     await expect(rightPane).toHaveScreenshot(`breadcrumb-overflow-${mode}.png`)
@@ -223,7 +228,7 @@ for (const mode of ['light', 'dark'] as const) {
 
   test(`details view ${mode}`, async ({ page }) => {
     await gotoScenario(page, screenshotScenarios.fileTypes[mode])
-    const leftPane = page.getByRole('region', { name: 'Left pane' })
+    const leftPane = leftPaneRegion(page)
     await expect(leftPane.getByRole('row', { name: /installer\.exe/ }).first()).toBeVisible()
     await leftPane
       .getByRole('row', { name: /notes\.txt/ })
@@ -242,9 +247,7 @@ for (const mode of ['light', 'dark'] as const) {
     await expect(page.getByText('15 minutes ago').first()).toBeVisible()
     await expect(page.getByText('1 day ago').first()).toBeVisible()
     await expect(page.getByText('on Friday').first()).toBeVisible()
-    await expect(page.getByRole('region', { name: 'Left pane' })).toHaveScreenshot(
-      `relative-dates-${mode}.png`,
-    )
+    await expect(leftPaneRegion(page)).toHaveScreenshot(`relative-dates-${mode}.png`)
   })
 
   test(`folder sizes ${mode}`, async ({ page }) => {
@@ -260,15 +263,13 @@ for (const mode of ['light', 'dark'] as const) {
     )
     const statusBar = page.locator('footer').first()
     await expect(statusBar.getByText('Updating folder sizes')).toBeAttached()
-    await expect(page.getByRole('region', { name: 'Left pane' })).toHaveScreenshot(
-      `folder-size-bounds-${mode}.png`,
-    )
+    await expect(leftPaneRegion(page)).toHaveScreenshot(`folder-size-bounds-${mode}.png`)
     await expect(statusBar).toHaveScreenshot(`status-bar-size-spinner-${mode}.png`)
   })
 
   test(`permission denied ${mode}`, async ({ page }) => {
     await gotoScenario(page, screenshotScenarios.permissionWindows[mode])
-    const leftPane = page.getByRole('region', { name: 'Left pane' })
+    const leftPane = leftPaneRegion(page)
     await expect(leftPane.getByText("You don't have access")).toBeVisible()
     await expect(leftPane.getByRole('button', { name: 'Open as administrator' })).toBeVisible()
     await expect(leftPane).toHaveScreenshot(`permission-denied-state-${mode}.png`)
@@ -276,7 +277,7 @@ for (const mode of ['light', 'dark'] as const) {
 
   test(`queue expanded ${mode}`, async ({ page }) => {
     await gotoScenario(page, screenshotScenarios.queueExpanded[mode])
-    await page.getByRole('button', { name: 'Expand job queue' }).click()
+    await expandJobQueue(page)
     await expect(page.getByRole('region', { name: 'Job queue' })).toBeVisible()
     await expect(
       page.getByRole('progressbar', {
@@ -317,31 +318,26 @@ for (const mode of ['light', 'dark'] as const) {
     await gotoScenario(page, screenshotScenarios.browsing[mode])
     await openSettingsSection(page, 'keybindings')
     await expect(page.getByLabel('Search keybindings')).toBeVisible()
-    await expect(page.getByRole('dialog', { name: 'Settings' })).toHaveScreenshot(
-      `settings-keybindings-${mode}.png`,
-    )
+    await expect(settingsDialog(page)).toHaveScreenshot(`settings-keybindings-${mode}.png`)
   })
 
   test(`settings columns ${mode}`, async ({ page }) => {
     await gotoScenario(page, screenshotScenarios.browsing[mode])
     await openSettingsSection(page, 'columns')
     await expect(page.getByRole('switch', { name: 'Created column' })).toBeVisible()
-    await expect(page.getByRole('dialog', { name: 'Settings' })).toHaveScreenshot(
-      `settings-columns-${mode}.png`,
-    )
+    await expect(settingsDialog(page)).toHaveScreenshot(`settings-columns-${mode}.png`)
   })
 
   test(`settings layout ${mode}`, async ({ page }) => {
     // Pinned to Windows with Everything available so the auto folder size
     // toggle renders deterministically regardless of the host OS.
-    await gotoScenario(page, {
-      ...screenshotScenarios.browsing[mode],
-      platform: 'windows',
-      commands: {
-        ...screenshotScenarios.browsing[mode].commands,
-        folder_size_index_status: playwrightFixtures.states.everythingAvailable,
-      },
-    })
+    await gotoScenario(
+      page,
+      withOverrides(screenshotScenarios.browsing[mode], {
+        platform: 'windows',
+        commands: { folder_size_index_status: playwrightFixtures.states.everythingAvailable },
+      }),
+    )
     await openSettingsSection(page, 'layout')
     await expect(page.getByRole('radiogroup', { name: 'Default view for new tabs' })).toBeVisible()
     const autoFolderSize = page.getByRole('switch', {
@@ -349,9 +345,7 @@ for (const mode of ['light', 'dark'] as const) {
     })
     await autoFolderSize.scrollIntoViewIfNeeded()
     await expect(autoFolderSize).toBeInViewport()
-    await expect(page.getByRole('dialog', { name: 'Settings' })).toHaveScreenshot(
-      `settings-layout-${mode}.png`,
-    )
+    await expect(settingsDialog(page)).toHaveScreenshot(`settings-layout-${mode}.png`)
   })
 
   test(`settings search index ${mode}`, async ({ page }) => {
@@ -363,9 +357,7 @@ for (const mode of ['light', 'dark'] as const) {
     await expect(
       page.locator('li[data-tone]').filter({ hasText: /Already inside node_modules/ }),
     ).toBeVisible()
-    await expect(page.getByRole('dialog', { name: 'Settings' })).toHaveScreenshot(
-      `settings-search-index-${mode}.png`,
-    )
+    await expect(settingsDialog(page)).toHaveScreenshot(`settings-search-index-${mode}.png`)
   })
 
   test(`settings dates ${mode}`, async ({ page }) => {
@@ -376,18 +368,14 @@ for (const mode of ['light', 'dark'] as const) {
     await expander.click()
     await expect(expander).toHaveAttribute('aria-expanded', 'true')
     await expect(page.getByRole('button', { name: 'Reset', exact: true })).toBeVisible()
-    await expect(page.getByRole('dialog', { name: 'Settings' })).toHaveScreenshot(
-      `settings-dates-${mode}.png`,
-    )
+    await expect(settingsDialog(page)).toHaveScreenshot(`settings-dates-${mode}.png`)
   })
 
   test(`settings updates ${mode}`, async ({ page }) => {
     await gotoScenario(page, screenshotScenarios.browsing[mode])
     await openSettingsSection(page, 'updates')
     await expect(page.getByLabel('Update check frequency')).toBeVisible()
-    await expect(page.getByRole('dialog', { name: 'Settings' })).toHaveScreenshot(
-      `settings-updates-${mode}.png`,
-    )
+    await expect(settingsDialog(page)).toHaveScreenshot(`settings-updates-${mode}.png`)
   })
 
   test(`settings logs ${mode}`, async ({ page }) => {
@@ -397,9 +385,7 @@ for (const mode of ['light', 'dark'] as const) {
     await expect(
       page.getByText('copy failed: permission denied (E:\\backup\\report.pdf)'),
     ).toBeVisible()
-    await expect(page.getByRole('dialog', { name: 'Settings' })).toHaveScreenshot(
-      `settings-logs-${mode}.png`,
-    )
+    await expect(settingsDialog(page)).toHaveScreenshot(`settings-logs-${mode}.png`)
   })
 
   test(`search everywhere ${mode}`, async ({ page }) => {
@@ -419,17 +405,14 @@ for (const mode of ['light', 'dark'] as const) {
     await submenuParent.hover()
     const submenu = page.getByRole('menu', { name: '7-Zip' })
     await expect(submenu).toBeVisible()
-    const [menuBox, submenuParentBox, submenuBox] = await Promise.all([
-      menu.boundingBox(),
-      submenuParent.boundingBox(),
-      submenu.boundingBox(),
+    const [submenuParentBox, submenuBox] = await Promise.all([
+      requireBox(submenuParent),
+      requireBox(submenu),
     ])
-    expect(menuBox).not.toBeNull()
-    expect(submenuParentBox).not.toBeNull()
-    expect(submenuBox).not.toBeNull()
-    expect(submenuBox!.x).toBeGreaterThanOrEqual(8)
-    expect(submenuBox!.x + submenuBox!.width).toBeLessThanOrEqual(page.viewportSize()!.width - 8)
-    expect(Math.abs(submenuBox!.y - submenuParentBox!.y)).toBeLessThanOrEqual(12)
+    const viewportWidth = page.viewportSize()?.width ?? Number.POSITIVE_INFINITY
+    expect(submenuBox.x).toBeGreaterThanOrEqual(8)
+    expect(submenuBox.x + submenuBox.width).toBeLessThanOrEqual(viewportWidth - 8)
+    expect(Math.abs(submenuBox.y - submenuParentBox.y)).toBeLessThanOrEqual(12)
     await expect(page).toHaveScreenshot(`row-context-menu-${mode}.png`, {
       clip: await unionClip(page, [menu, submenu]),
     })
@@ -437,9 +420,7 @@ for (const mode of ['light', 'dark'] as const) {
 
   test(`new folder dialog ${mode}`, async ({ page }) => {
     await gotoScenario(page, screenshotScenarios.browsing[mode])
-    await rightClickPane(page, 'Left pane')
-    await page.getByRole('menuitem', { name: 'New folder' }).click()
-    const dialog = page.getByRole('dialog', { name: 'New folder' })
+    const dialog = await openNewFolderDialog(page)
     await expect(dialog).toBeVisible()
     await expect(dialogPanel(dialog)).toHaveScreenshot(`new-folder-dialog-${mode}.png`)
   })
@@ -447,20 +428,18 @@ for (const mode of ['light', 'dark'] as const) {
   test(`administrator permissions dialog ${mode}`, async ({ page }) => {
     // Windows-only prompt: pin the platform so the run stays deterministic on
     // a macOS host, where an access-denied error has a different answer.
-    await gotoScenario(page, {
-      ...screenshotScenarios.browsing[mode],
-      platform: 'windows',
-      commandErrors: {
-        create_folder: 'Failed to create folder: Access is denied. (os error 5)',
-      },
-    })
-    await rightClickPane(page, 'Left pane')
-    await page.getByRole('menuitem', { name: 'New folder' }).click()
+    await gotoScenario(
+      page,
+      withOverrides(screenshotScenarios.browsing[mode], {
+        platform: 'windows',
+        commandErrors: {
+          create_folder: 'Failed to create folder: Access is denied. (os error 5)',
+        },
+      }),
+    )
+    const newFolderDialog = await openNewFolderDialog(page)
     await page.getByLabel('Folder name').fill('Reports')
-    await page
-      .getByRole('dialog', { name: 'New folder' })
-      .getByRole('button', { name: 'Create', exact: true })
-      .click()
+    await newFolderDialog.getByRole('button', { name: 'Create', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: 'Administrator permissions needed' })
     await expect(dialog).toBeVisible()
     await expect(dialogPanel(dialog)).toHaveScreenshot(
@@ -470,9 +449,7 @@ for (const mode of ['light', 'dark'] as const) {
 
   test(`confirmation dialog ${mode}`, async ({ page }) => {
     await gotoScenario(page, screenshotScenarios.browsing[mode])
-    const menu = await openRowContextMenu(page, 'Documents')
-    await menu.getByRole('menuitem', { name: 'Delete permanently' }).click()
-    const dialog = page.getByRole('dialog', { name: 'Confirm delete' })
+    const dialog = await openDeletePermanentlyDialog(page, 'Documents')
     await expect(dialog).toBeVisible()
     await expect(dialogPanel(dialog)).toHaveScreenshot(`delete-confirmation-dialog-${mode}.png`)
   })
@@ -483,9 +460,7 @@ for (const mode of ['light', 'dark'] as const) {
     // "Set Default Application…" button render deterministically here even
     // when this suite runs on Windows CI.
     await gotoScenario(page, screenshotScenarios.defaultAppDialog[mode])
-    const menu = await openRowContextMenu(page, 'report.pdf')
-    await menu.getByRole('menuitem', { name: 'Properties' }).click()
-    const dialog = page.getByRole('dialog', { name: 'Properties' })
+    const dialog = await openPropertiesDialog(page, 'report.pdf')
     await expect(dialog.getByText('Default App', { exact: true })).toBeVisible()
     await expect(dialog.getByText('Fixture Preview')).toBeVisible()
     await expect(dialog.getByRole('button', { name: 'Set Default Application…' })).toBeVisible()
@@ -494,8 +469,7 @@ for (const mode of ['light', 'dark'] as const) {
 
   test(`set default application dialog ${mode}`, async ({ page }) => {
     await gotoScenario(page, screenshotScenarios.defaultAppDialogError[mode])
-    const menu = await openRowContextMenu(page, 'report.pdf')
-    await menu.getByRole('menuitem', { name: 'Properties' }).click()
+    await openPropertiesDialog(page, 'report.pdf')
     await page.getByRole('button', { name: 'Set Default Application…' }).click()
     const dialog = page.getByRole('dialog', { name: 'Set Default Application' })
     await dialog.getByRole('option', { name: 'Fixture Preview' }).click()
@@ -507,41 +481,13 @@ for (const mode of ['light', 'dark'] as const) {
   test(`native drag badge ${mode}`, async ({ page }) => {
     await gotoScenario(page, screenshotScenarios.nativeDrag[mode])
 
-    const pane = page.getByLabel('Left pane')
-    const source = pane.getByRole('row', { name: /Report\.txt/ }).first()
-    const folder = pane.getByRole('row', { name: /Documents/ }).first()
-    await expect(folder).toBeVisible()
-
-    // Start the gesture from the DOM: this arms the bridge and calls
-    // `start_native_drag`, which the scenario holds open for the screenshot.
-    await source.dispatchEvent('dragstart')
-
-    // Then place the OS cursor over the folder, as Rust's stream would. The
-    // payload is physical pixels relative to the window frame, with the frame
-    // sized to the viewport so there is no chrome to subtract.
-    const box = (await folder.boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 }
-    await page.evaluate(
-      ([x, y]) => {
-        const ratio = window.devicePixelRatio || 1
-        window.__PLAYWRIGHT_IPC_EMIT__?.('drag://position', {
-          cursorX: x * ratio,
-          cursorY: y * ratio,
-          frameWidth: window.innerWidth * ratio,
-          frameHeight: window.innerHeight * ratio,
-          ctrlKey: false,
-          shiftKey: false,
-          altKey: false,
-          metaKey: false,
-        })
-      },
-      [box.x + box.width / 2, box.y + box.height / 2],
-    )
+    // `start_native_drag` is held open by the scenario, and the pointer is
+    // placed in viewport pixels as Rust's position stream would report it.
+    await startNativeDragOntoRow(page, { source: /Report\.txt/, target: /Documents/ })
 
     // Same volume and no modifier, so this is a move — deliberately not asserting
     // a modifier-driven copy, whose key differs per platform.
     await expect(page.getByText('Move', { exact: true })).toBeVisible()
-    await expect(page.getByRole('region', { name: 'Left pane' })).toHaveScreenshot(
-      `native-drag-badge-${mode}.png`,
-    )
+    await expect(leftPaneRegion(page)).toHaveScreenshot(`native-drag-badge-${mode}.png`)
   })
 }

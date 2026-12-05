@@ -5,8 +5,8 @@ import {
   downloadAndInstallAppUpdate,
   getAppVersion,
   summarizeUpdate,
-  type AppUpdate,
 } from '@/lib/updater'
+import { appUpdate } from '@/tests/utils/update-fixtures'
 
 const MAC_USER_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)'
 const WINDOWS_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'
@@ -19,17 +19,6 @@ function useTauriRuntime(userAgent: string) {
   return restart
 }
 
-function fakeUpdate(overrides: Partial<AppUpdate> = {}): AppUpdate {
-  return {
-    currentVersion: '0.1.0',
-    version: '0.2.0',
-    body: 'Fixes',
-    date: '2026-06-24',
-    downloadAndInstall: vi.fn(() => Promise.resolve()),
-    ...overrides,
-  }
-}
-
 describe('updater', () => {
   afterEach(() => {
     vi.restoreAllMocks()
@@ -37,7 +26,7 @@ describe('updater', () => {
 
   it('relaunches after installing on a non-Windows Tauri runtime', async () => {
     const restart = useTauriRuntime(MAC_USER_AGENT)
-    const update = fakeUpdate()
+    const update = appUpdate()
 
     expect(await downloadAndInstallAppUpdate(update)).toBe(true)
 
@@ -48,13 +37,13 @@ describe('updater', () => {
   it('does not relaunch after installing on a Windows Tauri runtime', async () => {
     const restart = useTauriRuntime(WINDOWS_USER_AGENT)
 
-    expect(await downloadAndInstallAppUpdate(fakeUpdate())).toBe(true)
+    expect(await downloadAndInstallAppUpdate(appUpdate())).toBe(true)
 
     expect(restart).not.toHaveBeenCalled()
   })
 
   it('summarizes an update handle', () => {
-    expect(summarizeUpdate(fakeUpdate())).toEqual({
+    expect(summarizeUpdate(appUpdate())).toEqual({
       currentVersion: '0.1.0',
       version: '0.2.0',
       notes: 'Fixes',
@@ -68,7 +57,7 @@ describe('updater', () => {
   })
 
   it('applies a provided update handle', async () => {
-    const update = fakeUpdate()
+    const update = appUpdate()
     expect(await downloadAndInstallAppUpdate(update)).toBe(true)
     expect(update.downloadAndInstall).toHaveBeenCalledOnce()
   })

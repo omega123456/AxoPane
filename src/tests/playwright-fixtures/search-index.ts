@@ -5,6 +5,7 @@ import type {
   IndexExclusionsResponse,
   PickIndexExclusionsResponse,
 } from '@/lib/types/ipc'
+import { macIndexStatus } from '@/tests/utils/index-status-fixtures'
 
 const BUILD_CACHE = '/Users/alex/Projects/app/build-cache'
 const NODE_MODULES = '/Users/alex/Projects/web/node_modules'
@@ -15,33 +16,21 @@ export const searchIndexExclusions = [BUILD_CACHE, NODE_MODULES]
 /** The path typed into the add field for the validation-message screenshot. */
 export const searchIndexTypedInsideExisting = `${NODE_MODULES}/react`
 
-export const searchIndexUpToDate: FolderSizeIndexStatus = {
-  backend: 'macIndex',
-  isAvailable: true,
-  state: 'upToDate',
-  fileNamesAvailable: true,
-}
+export const searchIndexUpToDate: FolderSizeIndexStatus = macIndexStatus()
 
-export const searchIndexUpdating: FolderSizeIndexStatus = {
-  backend: 'macIndex',
-  isAvailable: true,
-  state: 'updating',
-  fileNamesAvailable: true,
-}
+export const searchIndexUpdating: FolderSizeIndexStatus = macIndexStatus({ state: 'updating' })
 
-export const searchIndexUnavailable: FolderSizeIndexStatus = {
-  backend: 'macIndex',
+export const searchIndexUnavailable: FolderSizeIndexStatus = macIndexStatus({
   isAvailable: false,
   state: 'unavailable',
   fileNamesAvailable: false,
-}
+})
 
-export const searchIndexOff: FolderSizeIndexStatus = {
-  backend: 'macIndex',
+export const searchIndexOff: FolderSizeIndexStatus = macIndexStatus({
   isAvailable: false,
   state: 'off',
   fileNamesAvailable: false,
-}
+})
 
 /** Both index toggles on, as the running-index scenarios need. */
 export const searchIndexTogglesOn = { indexFolders: true, indexFiles: true }
