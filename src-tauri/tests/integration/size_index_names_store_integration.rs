@@ -1,5 +1,4 @@
-use std::fs::{self, OpenOptions};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use axopane_lib::size::index::names::file::{NAMES_FILE, SPILL_SUFFIX};
@@ -12,21 +11,18 @@ use axopane_lib::size::index::names::{
 use axopane_lib::size::index::segment::{
     MappedSegment, NodeFlags, SegmentBuilder, SegmentEntry, SegmentTarget,
 };
-use tempfile::{TempDir, tempdir};
 
-use crate::common::segment::paths_in;
+use crate::common::fs_fixtures::TempTree;
+use crate::common::segment::{SEGMENT_HEADER_BYTES, corrupt_byte_at, packed, paths_in};
 
 const SMALL_BLOCK_TARGET: usize = 64;
 const LARGE_BLOCK_TARGET: usize = 64 * 1024;
-const NAMES_HEADER_BYTES: u64 = 48;
+const CACHE_DIRECTORY: &str = "cache";
+const FLIPPED_BIT: u8 = 0x01;
 const TOKEN: u64 = 3;
 const ROOT_SLOT: u32 = 0;
 const FOLDER_COUNT: u32 = 4;
 const NAMES_PER_FOLDER: u64 = 3;
-
-fn packed(names: &[&str]) -> PackedNames {
-    PackedNames::from_names(names.iter().map(|name| name.as_bytes()))
-}
 
 fn strings(names: &PackedNames) -> Vec<String> {
     names
@@ -46,23 +42,26 @@ fn names_for(slot: u32) -> PackedNames {
 }
 
 struct Fixture {
-    dir: TempDir,
-    path: PathBuf,
+    cache: TempTree,
 }
 
 impl Fixture {
     fn new() -> Self {
-        let dir = tempdir().expect("temp dir");
-        let path = dir.path().join("cache").join(NAMES_FILE);
-        Self { dir, path }
+        Self {
+            cache: TempTree::with_root(CACHE_DIRECTORY),
+        }
+    }
+
+    fn names_path(&self) -> PathBuf {
+        self.cache.join(NAMES_FILE)
     }
 
     fn store(&self) -> FileNameStore {
-        FileNameStore::new(self.path.clone())
+        FileNameStore::new(self.names_path())
     }
 
     fn segment_directory(&self) -> PathBuf {
-        self.dir.path().join("segments")
+        self.cache.directory().join("segments")
     }
 
     fn segment_names_file(&self) -> PathBuf {
@@ -133,7 +132,7 @@ fn large_block_store(fixture: &Fixture, folder_count: u32) -> FileNameStore {
 
 fn corrupt_segment_store(fixture: &Fixture) -> FileNameStore {
     write_segment(&fixture.segment_directory(), FOLDER_COUNT);
-    corrupt_byte_at(&fixture.segment_names_file(), NAMES_HEADER_BYTES);
+    corrupt_byte_at(&fixture.segment_names_file(), SEGMENT_HEADER_BYTES);
     let mut store = fixture.store();
     store.restore(saved_names(&fixture.segment_directory()));
     store
@@ -157,23 +156,10 @@ fn every_block_folder(store: &FileNameStore) -> Vec<u32> {
         .collect()
 }
 
-fn corrupt_byte_at(path: &Path, offset: u64) {
-    let mut file = OpenOptions::new().write(true).open(path).expect("open");
-    file.seek(SeekFrom::Start(offset)).expect("seek");
-    file.write_all(&[0xEE, 0xEE, 0xEE, 0xEE]).expect("corrupt");
-}
-
-fn flip_byte_at(path: &Path, offset: u64) {
-    let mut file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(path)
-        .expect("open");
-    file.seek(SeekFrom::Start(offset)).expect("seek");
-    let mut byte = [0_u8];
-    file.read_exact(&mut byte).expect("read");
-    file.seek(SeekFrom::Start(offset)).expect("seek back");
-    file.write_all(&[byte[0] ^ 0x01]).expect("flip");
+fn flip_byte_at(path: &Path, offset: usize) {
+    let mut bytes = fs::read(path).expect("read");
+    bytes[offset] ^= FLIPPED_BIT;
+    fs::write(path, bytes).expect("flip");
 }
 
 fn rewritten(store: &FileNameStore, slot: u32, cursor: &mut NamesCursor) -> Vec<String> {
@@ -220,7 +206,7 @@ fn sorting_packed_names_orders_them_bytewise_and_keeps_every_name() {
 fn a_fresh_store_has_no_names_until_a_segment_or_overlay_exists() {
     let fixture = Fixture::new();
     let store = fixture.store();
-    assert_eq!(store.path(), fixture.path);
+    assert_eq!(store.path(), fixture.names_path());
     assert!(!store.is_available());
     assert!(!store.has_saved_names());
     assert_eq!(store.block_count(), 0);
@@ -394,7 +380,7 @@ fn one_flipped_byte_is_refused_at_first_touch_and_fails_the_store() {
     let fixture = Fixture::new();
     write_segment(&fixture.segment_directory(), FOLDER_COUNT);
     let names_file = fixture.segment_names_file();
-    let byte_inside_first_block = NAMES_HEADER_BYTES + 20;
+    let byte_inside_first_block = SEGMENT_HEADER_BYTES + 20;
     flip_byte_at(&names_file, byte_inside_first_block);
     let mut store = fixture.store();
     store.restore(saved_names(&fixture.segment_directory()));
@@ -424,7 +410,7 @@ fn an_attached_segment_serves_the_names_of_its_own_id_range() {
     let fixture = Fixture::new();
     let mut store = segment_store(&fixture, FOLDER_COUNT);
     store.mark_saved();
-    let graft_directory = fixture.dir.path().join("graft");
+    let graft_directory = fixture.cache.directory().join("graft");
     write_segment(&graft_directory, FOLDER_COUNT);
     let graft = MappedSegment::open(&paths_in(&graft_directory)).expect("opens");
     let graft_ids = FOLDER_COUNT..FOLDER_COUNT + graft.node_count();
@@ -477,13 +463,13 @@ fn tombstoning_a_folder_without_saved_names_only_drops_its_overlay_entry() {
 fn legacy_files_from_older_formats_are_removed() {
     let fixture = Fixture::new();
     let store = fixture.store();
-    let directory = fixture.path.parent().expect("dir");
+    let directory = fixture.cache.root();
     fs::create_dir_all(directory).expect("dir");
     let legacy_spill = directory.join(format!("{NAMES_FILE}{SPILL_SUFFIX}"));
-    fs::write(&fixture.path, b"old names").expect("legacy names");
+    fs::write(fixture.names_path(), b"old names").expect("legacy names");
     fs::write(&legacy_spill, b"left over by a crash").expect("legacy spill");
     store.remove_legacy_files().expect("removed");
-    assert!(!fixture.path.exists());
+    assert!(!fixture.names_path().exists());
     assert!(!legacy_spill.exists());
     store.remove_legacy_files().expect("nothing to remove");
 }

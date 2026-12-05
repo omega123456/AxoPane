@@ -6,8 +6,9 @@ use axopane_lib::size::index::persist::{self, SegmentRef};
 use axopane_lib::size::index::segment::SegmentPaths;
 use axopane_lib::size::{FolderSizeIndexStorage, IndexState};
 
-use crate::ipc_state_manager_integration::as_state;
-use crate::size_index_service_integration::{Harness, WAIT_TIMEOUT, wait_until};
+use crate::common::ipc_harness::as_state;
+use crate::common::size_index::Harness;
+use crate::common::wait::{WAIT_TIMEOUT, wait_until};
 
 const INDEXED_FOLDERS: u64 = 6;
 const INDEXED_FILES: u64 = 5;
@@ -19,18 +20,12 @@ fn storage(index: &Harness) -> FolderSizeIndexStorage {
         .expect("index attached")
 }
 
-fn cache_directory(index: &Harness) -> String {
-    let directory = index.snapshot.parent().expect("cache directory");
-    directory.to_string_lossy().into_owned()
-}
-
 fn file_bytes(path: &Path) -> u64 {
     fs::metadata(path).map_or(0, |metadata| metadata.len())
 }
 
 fn segment_bytes(index: &Harness, segment: &SegmentRef) -> u64 {
-    let directory = index.snapshot.parent().expect("cache directory");
-    let paths = SegmentPaths::numbered(directory, segment.sequence);
+    let paths = SegmentPaths::numbered(&index.cache_directory(), segment.sequence);
     file_bytes(&paths.tree) + file_bytes(&paths.names)
 }
 
@@ -68,7 +63,10 @@ fn storage_reports_the_cache_folder_its_bytes_and_every_indexed_item() {
 
     let reported = storage(&index);
 
-    assert_eq!(reported.directory, cache_directory(&index));
+    assert_eq!(
+        reported.directory,
+        index.cache_directory().to_string_lossy()
+    );
     assert!(bytes_of_saved_index(&index) > 0);
     assert_eq!(reported.size_bytes, bytes_of_saved_index(&index));
     assert_eq!(reported.folder_count, Some(INDEXED_FOLDERS));
@@ -106,7 +104,10 @@ fn storage_without_a_running_stream_reports_the_folder_but_no_counts() {
 
     let reported = storage(&index);
 
-    assert_eq!(reported.directory, cache_directory(&index));
+    assert_eq!(
+        reported.directory,
+        index.cache_directory().to_string_lossy()
+    );
     assert_eq!(reported.size_bytes, 0);
     assert_eq!(reported.folder_count, None);
     assert_eq!(reported.file_count, None);
@@ -119,7 +120,7 @@ fn rebuild_walks_the_whole_disk_again_and_finds_changes_no_event_reported() {
     index.wait_state(IndexState::UpToDate);
     add_file_without_an_event(&index);
     index.statuses.lock().unwrap().clear();
-    index.opened.lock().unwrap().clear();
+    index.forget_opened_folders();
 
     rebuild(&index);
 

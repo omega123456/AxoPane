@@ -3,40 +3,27 @@ use std::time::{Duration, SystemTime};
 
 use axopane_lib::search::Candidate;
 use axopane_lib::search::path_style::PathStyle;
-use axopane_lib::search::query::{ParsedQuery, parse};
+use axopane_lib::search::query::ParsedQuery;
 use axopane_lib::search::rank::{Scored, compare, score};
 use axopane_lib::search::results::rank_candidates;
 
-const WIN: PathStyle = PathStyle::Windows;
-const POSIX: PathStyle = PathStyle::Posix;
+use crate::common::search::{
+    POSIX, WIN, file_candidate, folder_candidate, parse_posix, parse_windows,
+};
 
 fn folder(path: &str) -> Candidate {
-    Candidate {
-        path: path.to_owned(),
-        is_dir: true,
-        modified: None,
-    }
+    folder_candidate(path)
 }
 
 fn file(path: &str) -> Candidate {
-    Candidate {
-        path: path.to_owned(),
-        is_dir: false,
-        modified: None,
-    }
+    file_candidate(path)
 }
 
 fn parsed(raw: &str, style: PathStyle) -> ParsedQuery {
-    parse(
-        raw,
-        style,
-        Some(if style == WIN {
-            r"C:\Users\alex"
-        } else {
-            "/Users/alex"
-        }),
-    )
-    .expect("query")
+    if style == WIN {
+        return parse_windows(raw);
+    }
+    parse_posix(raw)
 }
 
 fn ranked(raw: &str, style: PathStyle, candidates: Vec<Candidate>) -> Vec<String> {

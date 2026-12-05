@@ -12,18 +12,50 @@ use axopane_lib::watch::coordinator::{
     CompactedBatch, ControlMessage, MAX_PENDING_MUTATIONS_PER_WATCH, MutationKind, RawMutation,
     WatchCoordinator, WatchId,
 };
-use crossbeam_channel::bounded;
+use crossbeam_channel::{Receiver, bounded};
 
 use crate::common::wait::wait_until;
 
 const PROMPT: Duration = Duration::from_millis(800);
+const BATCH_CAPACITY: usize = 4;
+const FOCUS_VOLUME: &str = "focus-volume";
 
-#[test]
-fn continuous_mutations_compact_to_one_bounded_dirty_resnapshot() {
-    let (batches_sender, batches_receiver) = bounded(4);
+type Published = Arc<Mutex<Vec<u64>>>;
+
+struct RecordingCoordinator {
+    coordinator: WatchCoordinator,
+    batches: Receiver<CompactedBatch>,
+}
+
+fn spawn_recording_coordinator() -> RecordingCoordinator {
+    let (batches_sender, batches) = bounded(BATCH_CAPACITY);
     let coordinator = WatchCoordinator::spawn(Arc::new(move |batch| {
         batches_sender.send(batch).expect("test receives batch");
     }));
+    RecordingCoordinator {
+        coordinator,
+        batches,
+    }
+}
+
+fn focus_resource(resources: &Arc<ResourceCoordinator>, resource_key: &str) -> ReconcileResource {
+    ReconcileResource {
+        coordinator: Arc::clone(resources),
+        resource_key: resource_key.to_string(),
+    }
+}
+
+fn publish_into(published: &Published) -> impl Fn(u64) + Send + 'static {
+    let published = Arc::clone(published);
+    move |generation| published.lock().expect("published lock").push(generation)
+}
+
+#[test]
+fn continuous_mutations_compact_to_one_bounded_dirty_resnapshot() {
+    let RecordingCoordinator {
+        coordinator,
+        batches: batches_receiver,
+    } = spawn_recording_coordinator();
     let raw = coordinator.raw_sender();
     let watch_id = WatchId(7);
 
@@ -49,10 +81,10 @@ fn continuous_mutations_compact_to_one_bounded_dirty_resnapshot() {
 
 #[test]
 fn priority_control_is_not_starved_by_raw_mutation_saturation() {
-    let (batches_sender, batches_receiver) = bounded(4);
-    let coordinator = WatchCoordinator::spawn(Arc::new(move |batch| {
-        batches_sender.send(batch).expect("test receives batch");
-    }));
+    let RecordingCoordinator {
+        coordinator,
+        batches: batches_receiver,
+    } = spawn_recording_coordinator();
     let raw = coordinator.raw_sender();
     let watch_id = WatchId(8);
 
@@ -83,26 +115,14 @@ fn focus_requests_return_immediately_and_only_latest_generation_publishes() {
         })
         .collect::<Vec<_>>();
     let reconcile = Arc::new(ReconcileCoordinator::default());
-    let published = Arc::new(Mutex::new(Vec::new()));
+    let published = Published::default();
     let first = reconcile.request_reconcile(
-        ReconcileResource {
-            coordinator: Arc::clone(&resources),
-            resource_key: "focus-volume".to_string(),
-        },
-        {
-            let published = Arc::clone(&published);
-            move |generation| published.lock().expect("published lock").push(generation)
-        },
+        focus_resource(&resources, FOCUS_VOLUME),
+        publish_into(&published),
     );
     let second = reconcile.request_reconcile(
-        ReconcileResource {
-            coordinator: Arc::clone(&resources),
-            resource_key: "focus-volume".to_string(),
-        },
-        {
-            let published = Arc::clone(&published);
-            move |generation| published.lock().expect("published lock").push(generation)
-        },
+        focus_resource(&resources, FOCUS_VOLUME),
+        publish_into(&published),
     );
     assert!(second > first);
     assert!(published.lock().expect("published lock").is_empty());
@@ -147,15 +167,9 @@ fn distinct_focus_targets_each_run_when_requested_by_the_same_focus_event() {
 
     for target in ["volume-registry", "watch-service"] {
         let published_sender = published_sender.clone();
-        reconcile.request_reconcile(
-            ReconcileResource {
-                coordinator: Arc::clone(&resources),
-                resource_key: target.to_string(),
-            },
-            move |_| {
-                published_sender.send(target).expect("test receives target");
-            },
-        );
+        reconcile.request_reconcile(focus_resource(&resources, target), move |_| {
+            published_sender.send(target).expect("test receives target");
+        });
     }
 
     let mut published = vec![

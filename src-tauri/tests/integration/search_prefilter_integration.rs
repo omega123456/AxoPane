@@ -7,12 +7,14 @@ use axopane_lib::search::query::{ParsedQuery, Segment};
 use axopane_lib::search::rank::Scored;
 use axopane_lib::search::results::{BROWSE_PARENT_CAP, CandidatePool, rank_candidates};
 use axopane_lib::search::tree_scan::TreeSearchRun;
-use axopane_lib::search::{Candidate, Control, SearchOptions, SearchScope};
+use axopane_lib::search::{Candidate, SearchOptions, SearchScope};
 use axopane_lib::size::index::names::signature::{SignedName, signature_of};
 use axopane_lib::size::index::tree::DirectoryListing;
 
-use crate::search_file_scan_integration::{Fixture, Folder, SMALL_BLOCK_TARGET, folder, packed};
-use crate::search_tree_scan_integration::{Source, never, parsed, run};
+use crate::common::search::{
+    Fixture, Folder, SMALL_BLOCK_TARGET, Source, folder, never_control, parse_posix, run,
+};
+use crate::common::segment::packed;
 
 const HIDDEN_PREFIX: char = '.';
 const KELVIN_SIGN_NAME: &str = "\u{212A}elvin.txt";
@@ -167,7 +169,7 @@ impl Equivalence {
         let QueryCase { raw, options } = case;
         let actual = run(self.source(), raw, options).candidates;
         let reference = Reference { index, options };
-        let expected = reference.candidates(&parsed(raw));
+        let expected = reference.candidates(&parse_posix(raw));
         assert_eq!(sorted(&actual), sorted(&expected), "{raw:?} {options:?}");
         assert_eq!(
             ranked(actual, raw),
@@ -187,7 +189,7 @@ impl Equivalence {
         });
         for case in cases {
             let QueryCase { raw, options } = case;
-            let query = parsed(raw);
+            let query = parse_posix(raw);
             let segment = query.name_seg.as_ref().expect("name segment");
             let reference = Reference {
                 index: &index,
@@ -202,10 +204,7 @@ impl Equivalence {
     }
 
     fn file_tiers(&self, segment: &Segment, options: &SearchOptions) -> Vec<(String, u8)> {
-        let control = Control {
-            cancelled: &never,
-            expired: &never,
-        };
+        let control = never_control();
         let run = TreeSearchRun {
             source: self.source(),
             options,
@@ -464,7 +463,7 @@ fn sorted(candidates: &[Candidate]) -> Vec<(String, bool)> {
 }
 
 fn ranked(candidates: Vec<Candidate>, raw: &str) -> Vec<Scored> {
-    rank_candidates(candidates, &parsed(raw), PathStyle::Posix)
+    rank_candidates(candidates, &parse_posix(raw), PathStyle::Posix)
 }
 
 #[test]
@@ -582,7 +581,7 @@ fn browse_and_anchor_listings_match_the_reference() {
 
 #[test]
 fn signatures_reject_names_missing_a_required_character_class() {
-    let query = parsed("*.rs");
+    let query = parse_posix("*.rs");
     let segment = query.name_seg.as_ref().expect("name segment");
     let prefilter = segment.prefilter();
     assert!(prefilter.admits_signature(signature_of(b"main.rs")));
@@ -599,7 +598,7 @@ fn signatures_reject_names_missing_a_required_character_class() {
 
 #[test]
 fn non_ascii_names_always_pass_and_non_ascii_queries_reject_ascii_names() {
-    let accented = parsed("résumé");
+    let accented = parse_posix("résumé");
     let accented = accented
         .name_seg
         .as_ref()
@@ -612,7 +611,7 @@ fn non_ascii_names_always_pass_and_non_ascii_queries_reject_ascii_names() {
         "invalid UTF-8 reaches the matcher"
     );
 
-    let kelvin = parsed("kelvin");
+    let kelvin = parse_posix("kelvin");
     let kelvin = kelvin.name_seg.as_ref().expect("name segment").prefilter();
     assert!(kelvin.admits_name(SignedName::of(KELVIN_SIGN_NAME.as_bytes())));
     assert!(!kelvin.admits_name(SignedName::of(b"elvin.txt")));

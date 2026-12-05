@@ -1,7 +1,6 @@
-use axopane_lib::search::path_style::{PathParts, PathStyle};
+use axopane_lib::search::path_style::PathParts;
 
-const WIN: PathStyle = PathStyle::Windows;
-const POSIX: PathStyle = PathStyle::Posix;
+use crate::common::search::{POSIX, WIN};
 
 fn parts(root: &str, components: &[&'static str]) -> PathParts<'static> {
     PathParts {

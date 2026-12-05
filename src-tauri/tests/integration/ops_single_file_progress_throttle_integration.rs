@@ -14,11 +14,14 @@ mod tests {
     use super::super::*;
     use std::collections::HashSet;
     use std::path::{Path, PathBuf};
-    use std::sync::Condvar;
+    use std::sync::Arc;
     use std::sync::atomic::AtomicBool;
-    use std::sync::{Arc, Mutex};
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
     use tempfile::tempdir;
+
+    use crate::common::ops::{ControllableClock, controllable_clock, real_clock};
+
+    crate::common::ops::worker_harness!();
 
     fn item(path: &Path, size_bytes: u64) -> OpItem {
         OpItem {
@@ -46,73 +49,8 @@ mod tests {
             cancel: Arc::new(AtomicBool::new(false)),
             pause: Arc::new(AtomicBool::new(false)),
             skip: Arc::new(AtomicBool::new(false)),
-            runtime: OpRuntime {
-                completed_items: 0,
-                copied_bytes: 0,
-                bytes_per_second: 0,
-                eta_seconds: None,
-                sample_count: 0,
-                rate_sample: None,
-                current_file: CurrentFileProgress {
-                    name: None,
-                    copied: 0,
-                    total: 0,
-                },
-                error_message: None,
-                completed_at: None,
-                conflict: None,
-                conflict_resolution: None,
-                apply_to_all: None,
-                rename_to: None,
-            },
+            runtime: OpRuntime::default(),
         }
-    }
-
-    /// A manually steppable clock: the test sets the current instant directly
-    /// (rather than relying on real elapsed wall-clock time), so throttle
-    /// spacing assertions are fully deterministic and fast.
-    fn controllable_clock() -> (Arc<Mutex<Instant>>, InstantNow) {
-        let now = Arc::new(Mutex::new(Instant::now()));
-        let now_for_closure = now.clone();
-        let closure: InstantNow = Arc::new(move || *now_for_closure.lock().expect("clock lock"));
-        (now, closure)
-    }
-
-    type OpCtx = (
-        Arc<Mutex<OpState>>,
-        Arc<Condvar>,
-        Arc<Mutex<Vec<OpProgress>>>,
-        WorkerContext<'static>,
-    );
-
-    fn make_context_with_clock(state: OpState, instant_now: InstantNow) -> OpCtx {
-        let shared_operation = Arc::new(Mutex::new(state));
-        let resolver = Arc::new(Condvar::new());
-        let progress_log = Arc::new(Mutex::new(Vec::<OpProgress>::new()));
-        let progress_for_emitter = progress_log.clone();
-        let progress: Option<Arc<dyn Fn(OpProgress) + Send + Sync>> =
-            Some(Arc::new(move |progress| {
-                progress_for_emitter
-                    .lock()
-                    .expect("progress log lock")
-                    .push(progress);
-            }));
-
-        let shared_operation_ref = Box::leak(Box::new(shared_operation.clone()));
-        let resolver_ref = Box::leak(Box::new(resolver.clone()));
-        let progress_ref = Box::leak(Box::new(progress));
-        let instant_now_ref = Box::leak(Box::new(instant_now));
-
-        let context = WorkerContext {
-            shared_operation: shared_operation_ref,
-            resolver: resolver_ref,
-            progress: progress_ref,
-            start: Instant::now() - Duration::from_secs(1),
-            rate_window: Duration::ZERO,
-            instant_now: instant_now_ref,
-        };
-
-        (shared_operation, resolver, progress_log, context)
     }
 
     /// `OpProgress.item_names` carries a bounded preview of the top-level
@@ -121,26 +59,10 @@ mod tests {
     #[test]
     fn op_progress_lists_item_names_within_the_preview_limit() {
         let items = vec![
-            OpItem {
-                source_path: "/tmp/a.txt".to_string(),
-                name: "a.txt".to_string(),
-                size_bytes: 1,
-            },
-            OpItem {
-                source_path: "/tmp/b.txt".to_string(),
-                name: "b.txt".to_string(),
-                size_bytes: 1,
-            },
-            OpItem {
-                source_path: "/tmp/c.txt".to_string(),
-                name: "c.txt".to_string(),
-                size_bytes: 1,
-            },
-            OpItem {
-                source_path: "/tmp/d.txt".to_string(),
-                name: "d.txt".to_string(),
-                size_bytes: 1,
-            },
+            item(Path::new("/tmp/a.txt"), 1),
+            item(Path::new("/tmp/b.txt"), 1),
+            item(Path::new("/tmp/c.txt"), 1),
+            item(Path::new("/tmp/d.txt"), 1),
         ];
         let state = operation_state_with_items(OpStatus::Active, items);
         let progress = state.progress();
@@ -185,12 +107,17 @@ mod tests {
     /// `copy_path_with_total_discovery`'s non-directory branch).
     #[test]
     fn single_file_transfer_throttle_spaces_emissions_by_the_interval() {
-        let (clock, instant_now) = controllable_clock();
+        let ControllableClock {
+            now: clock,
+            clock: instant_now,
+        } = controllable_clock();
         let base = *clock.lock().expect("clock lock");
-        let (_shared_operation, _resolver, progress_log, context) = make_context_with_clock(
+        let harness = WorkerHarness::recording(
             operation_state_with_items(OpStatus::Active, vec![item(Path::new("/tmp/big.bin"), 30)]),
             instant_now,
         );
+        let progress_log = &harness.progress_log;
+        let context = harness.context();
 
         let mut throttle = TransferThrottle::new(base, PROGRESS_EMIT_INTERVAL);
 
@@ -276,10 +203,12 @@ mod tests {
 
         let archive_path = fixture.path().join("payload.zip");
         let source_item = item(&source_dir, 0);
-        let (_shared_operation, _resolver, progress_log, context) = make_context_with_clock(
+        let harness = WorkerHarness::recording(
             operation_state_with_items(OpStatus::Active, vec![source_item.clone()]),
-            Arc::new(Instant::now),
+            real_clock(),
         );
+        let progress_log = &harness.progress_log;
+        let context = harness.context();
 
         compress_item_with_progress(
             NativeItemPaths {
@@ -316,11 +245,11 @@ mod tests {
 
         let archive_path = fixture.path().join("payload.zip");
         let archive_item = item(&archive_path, 0);
-        let (_shared_operation, _resolver, compress_log, compress_context) =
-            make_context_with_clock(
-                operation_state_with_items(OpStatus::Active, vec![item(&source_dir, 0)]),
-                Arc::new(Instant::now),
-            );
+        let compress_harness = WorkerHarness::recording(
+            operation_state_with_items(OpStatus::Active, vec![item(&source_dir, 0)]),
+            real_clock(),
+        );
+        let compress_context = compress_harness.context();
         compress_item_with_progress(
             NativeItemPaths {
                 source: &source_dir,
@@ -330,13 +259,14 @@ mod tests {
             &compress_context,
         )
         .expect("compress fixture archive");
-        drop(compress_log);
 
         let extract_root = fixture.path().join("extract");
-        let (_shared_operation, _resolver, progress_log, context) = make_context_with_clock(
+        let harness = WorkerHarness::recording(
             operation_state_with_items(OpStatus::Active, vec![archive_item.clone()]),
-            Arc::new(Instant::now),
+            real_clock(),
         );
+        let progress_log = &harness.progress_log;
+        let context = harness.context();
 
         extract_item_with_progress(
             NativeItemPaths {

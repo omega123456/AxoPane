@@ -15,11 +15,11 @@ use axopane_lib::size::index::tree::{
 use tempfile::{TempDir, tempdir};
 
 use crate::common::segment::{
-    SegmentPlace, Walked, heap_of, paths_in, strings, walked, walked_segment,
+    SEGMENT_HEADER_BYTES, SegmentPlace, Walked, heap_of, paths_in, sorted, strings, walked,
+    walked_segment,
 };
 
 const TOKEN: u64 = 5;
-const SEGMENT_HEADER_BYTES: usize = 48;
 const WIDE_CHILDREN: usize = 6_000;
 const WIDE_ROOT: &str = "wide-root";
 const FOLDERS_IN_THE_WALK: usize = 8;
@@ -101,11 +101,6 @@ fn twins() -> Twins {
 
 fn signature_at(tree: &FolderSizeTree, path: &Path) -> Option<u32> {
     tree.folder_signature(tree.lookup(path)?)
-}
-
-fn sorted(mut paths: Vec<PathBuf>) -> Vec<PathBuf> {
-    paths.sort();
-    paths
 }
 
 impl Twins {

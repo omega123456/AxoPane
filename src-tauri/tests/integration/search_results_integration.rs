@@ -1,25 +1,18 @@
-use axopane_lib::search::Candidate;
 use axopane_lib::search::path_style::PathStyle;
 use axopane_lib::search::query::parse;
 use axopane_lib::search::results::{CANDIDATE_CAP, PAGE_SIZE, ResultSet, rank_candidates};
 
-fn folder(path: String) -> Candidate {
-    Candidate {
-        path,
-        is_dir: true,
-        modified: None,
-    }
-}
+use crate::common::search::folder_candidate;
 
 #[test]
 fn ranking_drops_duplicates_and_non_matches() {
     let query = parse("invoice", PathStyle::Posix, None).expect("query");
     let hits = rank_candidates(
         vec![
-            folder("/a/invoices".into()),
-            folder("/a/invoices".into()),
-            folder("/a/receipts".into()),
-            folder("/b/invoice".into()),
+            folder_candidate("/a/invoices"),
+            folder_candidate("/a/invoices"),
+            folder_candidate("/a/receipts"),
+            folder_candidate("/b/invoice"),
         ],
         &query,
         PathStyle::Posix,
@@ -33,7 +26,7 @@ fn result_sets_serve_pages_of_fifty() {
     assert_eq!((PAGE_SIZE, CANDIDATE_CAP), (50, 5_000));
     let query = parse("item", PathStyle::Posix, None).expect("query");
     let hits = rank_candidates(
-        (0..120).map(|index| folder(format!("/root/item-{index:03}"))),
+        (0..120).map(|index| folder_candidate(format!("/root/item-{index:03}"))),
         &query,
         PathStyle::Posix,
     );

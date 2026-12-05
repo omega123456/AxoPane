@@ -1,4 +1,3 @@
-use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
@@ -10,18 +9,17 @@ use axopane_lib::thumbnails::provider::{
 };
 use axopane_lib::thumbnails::scheduler::{
     DesiredThumbnail, MAX_ACTIVE_JOBS, MAX_DESIRED_PER_SCOPE, SchedulerCounts, SchedulerParts,
-    ScopeRequest, ThumbnailScheduler, ThumbnailSubscriber,
+    ScopeRequest, ThumbnailScheduler,
 };
-use axopane_lib::thumbnails::types::{ThumbnailCandidate, ThumbnailFingerprint, ThumbnailState};
+use axopane_lib::thumbnails::types::{ThumbnailCandidate, ThumbnailState};
 
+use crate::common::thumbnail::{fake_candidate, subscriber};
 use crate::common::wait::{WAIT_TIMEOUT, wait_until};
 
 fn candidate(name: &str) -> ThumbnailCandidate {
-    ThumbnailCandidate::new(
-        ThumbnailFingerprint::from_metadata(Path::new(name), 1, 2),
-        false,
-    )
+    fake_candidate(name, false)
 }
+
 fn desired(name: &str, priority: ThumbnailPriority, order: u32) -> DesiredThumbnail {
     DesiredThumbnail {
         candidate: candidate(name),
@@ -35,15 +33,6 @@ fn scope_request(tab: &str, candidates: Vec<DesiredThumbnail>) -> ScopeRequest {
         subscriber: subscriber(tab, 1),
         revision: 1,
         candidates,
-    }
-}
-
-fn subscriber(tab: &str, generation: u64) -> ThumbnailSubscriber {
-    ThumbnailSubscriber {
-        pane_id: "left".into(),
-        tab_id: tab.into(),
-        path: "/folder".into(),
-        generation,
     }
 }
 

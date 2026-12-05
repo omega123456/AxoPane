@@ -1,5 +1,5 @@
+use crate::common::fs_fixtures::TempTree;
 use axopane_lib::native_drag::{StartNativeDragRequest, drag_paths, start_native_drag};
-use tempfile::tempdir;
 
 fn request(paths: &[&std::path::Path]) -> StartNativeDragRequest {
     StartNativeDragRequest {
@@ -12,9 +12,9 @@ fn request(paths: &[&std::path::Path]) -> StartNativeDragRequest {
 
 #[test]
 fn absolute_paths_are_projected_in_order() {
-    let fixture = tempdir().expect("temp dir");
-    let first = fixture.path().join("alpha.txt");
-    let second = fixture.path().join("beta.txt");
+    let fixture = TempTree::new();
+    let first = fixture.root().join("alpha.txt");
+    let second = fixture.root().join("beta.txt");
 
     let paths = drag_paths(&request(&[&first, &second])).expect("drag paths");
 
@@ -43,8 +43,8 @@ fn relative_paths_are_rejected() {
 /// validate the request and stop there rather than asking the OS for one.
 #[test]
 fn the_command_validates_without_starting_an_os_drag_session() {
-    let fixture = tempdir().expect("temp dir");
-    let path = fixture.path().join("alpha.txt");
+    let fixture = TempTree::new();
+    let path = fixture.root().join("alpha.txt");
 
     assert_eq!(start_native_drag(request(&[&path])), Ok(()));
     assert!(start_native_drag(StartNativeDragRequest { paths: Vec::new() }).is_err());

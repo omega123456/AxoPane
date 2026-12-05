@@ -4,6 +4,7 @@ use axopane_lib::ipc::commands;
 use axopane_lib::ipc::types::{DeleteFromTrashRequest, RestoreTrashRequest, TrashEntriesRequest};
 use tempfile::tempdir;
 
+use crate::common::fs_fixtures::TempTree;
 use crate::common::trash::{FakeTrashOverride, isolated_fake_trash};
 
 #[test]
@@ -115,8 +116,8 @@ fn delete_from_trash_surfaces_errors_for_unknown_ids() {
 
 #[test]
 fn list_trash_surfaces_errors_when_the_fake_trash_override_is_a_file() {
-    let fixture = tempdir().expect("temp dir");
-    let blocker = fixture.path().join("not-a-directory");
+    let fixture = TempTree::new();
+    let blocker = fixture.root().join("not-a-directory");
     fs::write(&blocker, b"blocker").expect("blocker file");
     let _blocked_trash = FakeTrashOverride::install(&blocker);
 

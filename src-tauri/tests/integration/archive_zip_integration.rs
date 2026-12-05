@@ -1,45 +1,27 @@
-use crate::common::wait::{WAIT_TIMEOUT, wait_until};
-use axopane_lib::ops::{OpItem, OpKind, OpStatus, OpsService, StartOpRequest};
-use axopane_lib::volumes::VolumeInfo;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;
 use std::time::Duration;
-use tempfile::tempdir;
+
+use axopane_lib::ops::{OpKind, OpStatus, OpsService, StartOpRequest};
 use zip::ZipArchive;
 
-fn volume(root: &str) -> VolumeInfo {
-    VolumeInfo {
-        mount_root: root.to_string(),
-        label: "fixture".to_string(),
-        total_bytes: 1,
-        free_bytes: 1,
-        is_network: false,
-        is_removable: false,
-    }
-}
+use crate::common::fs_fixtures::{TempTree, path_text};
+use crate::common::ops::{item_at, volume};
+use crate::common::wait::{WAIT_TIMEOUT, wait_until};
 
 #[test]
 fn archive_work_is_queued_and_reports_completion_through_ops() {
-    let fixture = tempdir().expect("temp dir");
-    let source = fixture.path().join("source.txt");
-    let archive_dir = fixture.path().join("archives");
-    fs::create_dir(&archive_dir).expect("archive dir");
-    fs::write(&source, b"queued archive").expect("source");
+    let fixture = TempTree::new();
+    let source = fixture.write("source.txt", b"queued archive");
+    let archive_dir = fixture.dir("archives");
 
     let service = OpsService::new(Duration::from_secs(5));
-    service.set_volumes(vec![volume(&fixture.path().to_string_lossy())]);
+    service.set_volumes(vec![volume(&fixture.root_text())]);
     let id = service.start_op(StartOpRequest {
         kind: OpKind::Compress,
-        destination_dir: archive_dir
-            .join("source.zip")
-            .to_string_lossy()
-            .into_owned(),
-        items: vec![OpItem {
-            source_path: source.to_string_lossy().into_owned(),
-            name: "source.txt".to_string(),
-            size_bytes: 0,
-        }],
+        destination_dir: path_text(&archive_dir.join("source.zip")),
+        items: vec![item_at(&source, 0)],
     });
     assert!(
         service
@@ -103,22 +85,18 @@ fn member<'a>(members: &'a BTreeMap<String, Vec<u8>>, name: &str) -> Option<&'a 
 
 #[test]
 fn compresses_a_multi_level_nested_tree_through_the_queue() {
-    let fixture = tempdir().expect("temp dir");
-    let source = nested_payload(fixture.path());
-    let archive_dir = fixture.path().join("archives");
+    let fixture = TempTree::new();
+    let source = nested_payload(fixture.root());
+    let archive_dir = fixture.root().join("archives");
     fs::create_dir(&archive_dir).expect("archive dir");
 
     let service = OpsService::new(Duration::from_secs(5));
-    service.set_volumes(vec![volume(&fixture.path().to_string_lossy())]);
+    service.set_volumes(vec![volume(&fixture.root_text())]);
     let archive_path = archive_dir.join("payload.zip");
     let id = service.start_op(StartOpRequest {
         kind: OpKind::Compress,
-        destination_dir: archive_path.to_string_lossy().into_owned(),
-        items: vec![OpItem {
-            source_path: source.to_string_lossy().into_owned(),
-            name: "payload".to_string(),
-            size_bytes: 0,
-        }],
+        destination_dir: path_text(&archive_path),
+        items: vec![item_at(&source, 0)],
     });
     wait_for_completion(&service, &id);
     assert!(is_completed(&service, &id));

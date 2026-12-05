@@ -1,7 +1,6 @@
 //! The index scope: off, folders only, or folders and files. macOS only.
 
 use std::fs;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use axopane_lib::ipc::commands;
@@ -10,18 +9,15 @@ use axopane_lib::persist::{Config, PersistenceState};
 use axopane_lib::search::SearchError;
 use axopane_lib::search::source::FolderTreeSource;
 use axopane_lib::size::index::names::file::spill_path;
-use axopane_lib::size::index::names_path_beside;
 use axopane_lib::size::index::persist::{self, ChangeFlags, SnapshotMeta};
-use axopane_lib::size::index::platform::RawEvent;
 use axopane_lib::size::{
     FolderSizeIndexStatus, IndexBackend, IndexScope, IndexState, IndexUnsupported, SizeBackend,
 };
 use tempfile::tempdir;
 
-use crate::ipc_state_manager_integration::as_state;
-use crate::size_index_service_integration::{
-    Harness, WAIT_TIMEOUT, fresh_total, ready, wait_until,
-};
+use crate::common::ipc_harness::as_state;
+use crate::common::size_index::{Harness, fresh_total, ready};
+use crate::common::wait::{WAIT_TIMEOUT, wait_until};
 
 const FIRST_EVENT_ID: u64 = 100;
 const REPLAYED_EVENT_ID: u64 = 300;
@@ -32,10 +28,6 @@ fn folders_only() -> Harness {
     let mut index = Harness::new();
     index.collect_file_names = false;
     index
-}
-
-fn names_file(index: &Harness) -> PathBuf {
-    names_path_beside(&index.snapshot)
 }
 
 fn saved_meta(index: &Harness) -> Option<SnapshotMeta> {
@@ -60,20 +52,6 @@ fn status(index: &Harness) -> FolderSizeIndexStatus {
 
 fn off_status() -> FolderSizeIndexStatus {
     FolderSizeIndexStatus::new(IndexBackend::MacIndex, false, IndexState::Off)
-}
-
-fn forget_opened_folders(index: &Harness) {
-    index.opened.lock().unwrap().clear();
-}
-
-fn finish_history_replay(index: &Harness) {
-    let history_done = RawEvent {
-        path: index.path(""),
-        id: REPLAYED_EVENT_ID,
-        flags: ChangeFlags::default(),
-        history_done: true,
-    };
-    assert!(index.platform.emit(vec![history_done]), "stream running");
 }
 
 /// Switches the scope and waits for the restarted index to open its stream.
@@ -133,8 +111,8 @@ fn a_folder_only_index_sizes_folders_and_saves_no_file_names() {
 
     index.service().flush_index();
     assert!(!saves_file_names(&index));
-    assert!(!names_file(&index).exists());
-    assert!(!spill_path(&names_file(&index)).exists());
+    assert!(!index.names_file().exists());
+    assert!(!spill_path(&index.names_file()).exists());
 }
 
 #[test]
@@ -143,10 +121,10 @@ fn a_folder_only_index_resumes_from_its_snapshot_without_rescanning() {
     index.start();
     index.wait_state(IndexState::UpToDate);
     index.stop();
-    forget_opened_folders(&index);
+    index.forget_opened_folders();
 
     index.start();
-    finish_history_replay(&index);
+    index.finish_history_replay(REPLAYED_EVENT_ID);
     index.wait_state(IndexState::UpToDate);
 
     assert_eq!(
@@ -180,7 +158,7 @@ fn a_folder_only_index_follows_removed_and_excluded_folders() {
     let saved = persist::load(&index.snapshot).expect("saved snapshot");
     assert_eq!(saved.meta.exclusions, [index.path("s")]);
     assert!(!saved.meta.has_file_names);
-    assert!(!names_file(&index).exists());
+    assert!(!index.names_file().exists());
 }
 
 #[test]
@@ -188,7 +166,7 @@ fn turning_the_file_index_on_rescans_and_saves_the_file_names() {
     let mut index = folders_only();
     index.start();
     index.wait_state(IndexState::UpToDate);
-    forget_opened_folders(&index);
+    index.forget_opened_folders();
 
     restart_with_scope(&index, IndexScope::FoldersAndFiles);
     wait_until(WAIT_TIMEOUT, "file names indexed", || {
@@ -213,13 +191,13 @@ fn turning_the_file_index_off_removes_saved_names_and_keeps_the_sizes() {
     wait_until(WAIT_TIMEOUT, "the names are saved", || {
         saved_file_names_flag(&index) == Some(true)
     });
-    forget_opened_folders(&index);
+    index.forget_opened_folders();
 
     restart_with_scope(&index, IndexScope::Folders);
-    finish_history_replay(&index);
+    index.finish_history_replay(REPLAYED_EVENT_ID);
     index.wait_state(IndexState::UpToDate);
 
-    assert!(!names_file(&index).exists());
+    assert!(!index.names_file().exists());
     assert!(!status(&index).file_names_available);
     assert!(!index.opened(""), "sizes resume from the snapshot");
     assert_eq!(ready(&index, "a"), BYTES_IN_A);
@@ -264,10 +242,10 @@ fn turning_the_index_back_on_resumes_from_the_saved_pair() {
     index.start();
     index.wait_state(IndexState::UpToDate);
     index.service().set_index_scope(IndexScope::Off);
-    forget_opened_folders(&index);
+    index.forget_opened_folders();
 
     restart_with_scope(&index, IndexScope::FoldersAndFiles);
-    finish_history_replay(&index);
+    index.finish_history_replay(REPLAYED_EVENT_ID);
     index.wait_state(IndexState::UpToDate);
 
     assert!(!index.opened(""), "no full rescan");

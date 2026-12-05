@@ -4,49 +4,31 @@ use axopane_lib::ipc::commands;
 use axopane_lib::ipc::types::{
     SearchPageRequest, SearchQueryRequest, SearchRejection, SearchScope,
 };
-use axopane_lib::search::service::{SearchBackend, SearchService};
-use axopane_lib::size::everything::{
-    EverythingHandle, EverythingQuery, EverythingQueryResult, EverythingRow,
-};
+use axopane_lib::search::service::SearchService;
+use axopane_lib::size::everything::EverythingRow;
+use tauri::Manager;
+use tauri::test::mock_builder;
 
-fn as_state<'a, T: Send + Sync + 'static>(value: &'a T) -> tauri::State<'a, T> {
-    // Safety: tauri::State is a transparent wrapper over an immutable reference
-    // and these tests keep the borrowed values alive for the full call.
-    unsafe { std::mem::transmute::<&'a T, tauri::State<'a, T>>(value) }
-}
+use crate::common::ipc_harness::build_mock_app;
+use crate::common::search::{everything_backend, everything_row};
 
 fn service() -> Arc<SearchService> {
     let rows: Vec<EverythingRow> = (0..55)
-        .map(|index| EverythingRow {
-            path: r"D:\Work".to_owned(),
-            file_name: format!("report-{index:02}.docx"),
-            is_folder: false,
-            size: None,
-            modified_filetime: None,
-        })
+        .map(|index| everything_row(r"D:\Work", &format!("report-{index:02}.docx")))
         .collect();
-    let handle = EverythingHandle::test_with_responder(Arc::new(move |_: &EverythingQuery| {
-        Some(EverythingQueryResult {
-            rows: rows.clone(),
-            total: rows.len() as u32,
-        })
-    }));
-    Arc::new(SearchService::new(
-        SearchBackend::Everything(Arc::new(handle)),
-        None,
-    ))
+    Arc::new(SearchService::new(everything_backend(rows), None))
 }
 
 #[test]
 fn search_commands_query_page_and_close() {
-    let search = service();
+    let app = build_mock_app(mock_builder().manage(service()));
     let first = commands::search_query(
         SearchQueryRequest {
             query: "report".into(),
             include_hidden: false,
             scope: SearchScope::All,
         },
-        as_state(&search),
+        app.state::<Arc<SearchService>>(),
     )
     .expect("first page");
     assert_eq!((first.total, first.items.len()), (55, 50));
@@ -56,19 +38,19 @@ fn search_commands_query_page_and_close() {
             query_id: first.query_id,
             offset: 50,
         },
-        as_state(&search),
+        app.state::<Arc<SearchService>>(),
     )
     .expect("next page");
     assert_eq!(next.items.len(), 5);
 
-    commands::search_close(as_state(&search));
+    commands::search_close(app.state::<Arc<SearchService>>());
     assert_eq!(
         commands::search_page(
             SearchPageRequest {
                 query_id: first.query_id,
                 offset: 0,
             },
-            as_state(&search),
+            app.state::<Arc<SearchService>>(),
         ),
         Err(SearchRejection::Stale)
     );

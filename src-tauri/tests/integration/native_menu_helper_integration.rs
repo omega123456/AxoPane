@@ -1,4 +1,5 @@
-use axopane_lib::ipc::types::{LoadNativeMenuRequest, NativeMenuTargetKind};
+use crate::common::native_menu::{FIXTURE_FOLDER, file_request};
+use axopane_lib::ipc::types::LoadNativeMenuRequest;
 use axopane_lib::native_menu::helper_entry::{dispatch_for_tests, run_framed_stdio};
 use axopane_lib::native_menu::helper_protocol::{
     HelperOperation, HelperRequest, MAX_FRAME_BYTES, read_frame, write_frame,
@@ -13,14 +14,7 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 
 fn request(id: &str, extension: &str) -> LoadNativeMenuRequest {
-    let path = format!("C:\\fixture\\file.{extension}");
-    LoadNativeMenuRequest {
-        request_id: id.to_string(),
-        target_kind: NativeMenuTargetKind::File,
-        target_path: Some(path.clone()),
-        folder_path: Some("C:\\fixture".to_string()),
-        selected_paths: vec![path],
-    }
+    file_request(id, &format!("{FIXTURE_FOLDER}\\file.{extension}"))
 }
 
 #[test]
@@ -95,13 +89,7 @@ fn framed_stdio_dispatches_a_safe_test_utils_response_then_accepts_eof() {
 fn equivalent_warm_cache_loads_are_single_flight_and_path_independent() {
     let cache = Arc::new(MenuCache::default());
     let first_request = request("first", "txt");
-    let second_request = LoadNativeMenuRequest {
-        request_id: "second".to_string(),
-        target_kind: NativeMenuTargetKind::File,
-        target_path: Some("C:\\other\\same.txt".to_string()),
-        folder_path: Some("C:\\other".to_string()),
-        selected_paths: vec!["C:\\other\\same.txt".to_string()],
-    };
+    let second_request = file_request("second", "C:\\other\\same.txt");
     let calls = Arc::new(AtomicUsize::new(0));
     let (started_sender, started_receiver) = mpsc::sync_channel(1);
     let (release_sender, release_receiver) = mpsc::sync_channel(1);

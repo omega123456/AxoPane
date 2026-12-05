@@ -4,12 +4,12 @@ use std::sync::Mutex;
 use axopane_lib::search::everything_strategy::{
     EverythingSearchRun, FUZZY_PASS_THRESHOLD, candidates,
 };
-use axopane_lib::search::path_style::PathStyle;
-use axopane_lib::search::query::{ParsedQuery, parse};
 use axopane_lib::search::results::BROWSE_PARENT_CAP;
 use axopane_lib::search::source::EverythingSource;
-use axopane_lib::search::{CandidateBatch, Control, SearchError, SearchOptions, SearchScope};
+use axopane_lib::search::{CandidateBatch, Control, SearchError};
 use axopane_lib::size::everything::{EverythingQuery, EverythingQueryResult, EverythingRow};
+
+use crate::common::search::{WITH_HIDDEN, everything_row, never_control, parse_windows};
 
 type Respond = dyn Fn(&EverythingQuery) -> Result<EverythingQueryResult, SearchError> + Send + Sync;
 
@@ -55,11 +55,8 @@ fn rows(paths: &[(&str, bool)]) -> Vec<EverythingRow> {
         .map(|(path, is_folder)| {
             let (parent, name) = path.rsplit_once('\\').expect("path");
             EverythingRow {
-                path: parent.to_owned(),
-                file_name: name.to_owned(),
                 is_folder: *is_folder,
-                size: None,
-                modified_filetime: None,
+                ..everything_row(parent, name)
             }
         })
         .collect()
@@ -72,28 +69,15 @@ fn result(paths: &[(&str, bool)], total: u32) -> EverythingQueryResult {
     }
 }
 
-const ALL: SearchOptions = SearchOptions {
-    include_hidden: true,
-    scope: SearchScope::All,
-};
-
-fn parsed(raw: &str) -> ParsedQuery {
-    parse(raw, PathStyle::Windows, Some(r"C:\Users\alex")).expect("query")
-}
-
 fn run(source: &Source, raw: &str) -> Result<CandidateBatch, SearchError> {
-    let never = || false;
-    let control = Control {
-        cancelled: &never,
-        expired: &never,
-    };
+    let control = never_control();
     candidates(
         &EverythingSearchRun {
             source,
-            options: &ALL,
+            options: &WITH_HIDDEN,
             control: &control,
         },
-        &parsed(raw),
+        &parse_windows(raw),
     )
 }
 
@@ -173,10 +157,10 @@ fn cancellation_errors_and_an_expired_budget_keeps_partial_results() {
         candidates(
             &EverythingSearchRun {
                 source: &source,
-                options: &ALL,
+                options: &WITH_HIDDEN,
                 control: &cancelled
             },
-            &parsed("invoice")
+            &parse_windows("invoice")
         ),
         Err(SearchError::Cancelled)
     );
@@ -193,10 +177,10 @@ fn cancellation_errors_and_an_expired_budget_keeps_partial_results() {
     let batch = candidates(
         &EverythingSearchRun {
             source: &source,
-            options: &ALL,
+            options: &WITH_HIDDEN,
             control: &expiring,
         },
-        &parsed("invoice"),
+        &parse_windows("invoice"),
     )
     .expect("partial");
     assert!(batch.truncated);

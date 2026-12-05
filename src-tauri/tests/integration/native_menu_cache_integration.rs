@@ -2,6 +2,7 @@ use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use crate::common::native_menu::file_request;
 use axopane_lib::ipc::types::{
     InvokeNativeMenuRequest, LoadNativeMenuRequest, NativeMenuTargetKind,
 };
@@ -186,11 +187,8 @@ fn different_file_types_and_target_kinds_use_separate_cache_entries() {
 
     // Same extension but different target kind: a fresh entry.
     service.load_menu(LoadNativeMenuRequest {
-        request_id: "req-tree".to_string(),
         target_kind: NativeMenuTargetKind::Tree,
-        target_path: Some("C:\\one\\report.txt".to_string()),
-        folder_path: Some("C:\\one".to_string()),
-        selected_paths: vec!["C:\\one\\report.txt".to_string()],
+        ..file_request("req-tree", "C:\\one\\report.txt")
     });
     assert_eq!(provider.load_calls.load(Ordering::SeqCst), 3);
 
@@ -270,20 +268,6 @@ fn a_menu_too_heavy_to_cache_is_still_returned_to_the_loader() {
     assert!(loaded.loaded);
     assert_eq!(loaded.items.len(), 1);
     assert!(!cache.contains(&request));
-}
-
-fn file_request(request_id: &str, path: &str) -> LoadNativeMenuRequest {
-    let folder = path
-        .rsplit_once('\\')
-        .map(|(parent, _)| parent.to_string())
-        .unwrap_or_default();
-    LoadNativeMenuRequest {
-        request_id: request_id.to_string(),
-        target_kind: NativeMenuTargetKind::File,
-        target_path: Some(path.to_string()),
-        folder_path: Some(folder),
-        selected_paths: vec![path.to_string()],
-    }
 }
 
 fn multi_request(request_id: &str, paths: &[&str]) -> LoadNativeMenuRequest {

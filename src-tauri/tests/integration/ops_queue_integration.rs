@@ -6,32 +6,19 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axopane_lib::ops::{
-    ConflictDecision, ConflictResolution, CurrentFileProgress, OpItem, OpKind, OpProgress,
-    OpRuntime, OpState, OpStatus, OpsService, StartOpRequest,
+    ConflictDecision, ConflictResolution, OpItem, OpKind, OpProgress, OpState, OpStatus,
+    OpsService, StartOpRequest,
 };
-use axopane_lib::volumes::VolumeInfo;
 use tempfile::tempdir;
 
+use crate::common::ops::{
+    decision, ever_advancing_clock, item_at, op_state, skip_decision, start_copy, volume,
+};
 use crate::common::wait::{WAIT_TIMEOUT, wait_for_value, wait_until};
-
-fn volume(mount: &str) -> VolumeInfo {
-    VolumeInfo {
-        mount_root: mount.to_string(),
-        label: mount.to_string(),
-        total_bytes: 1_000_000,
-        free_bytes: 1_000_000,
-        is_network: false,
-        is_removable: false,
-    }
-}
 
 fn seed_file(path: &Path, bytes: usize) -> OpItem {
     fs::write(path, vec![0_u8; bytes]).expect("seed file");
-    OpItem {
-        source_path: path.to_string_lossy().into_owned(),
-        name: path.file_name().unwrap().to_string_lossy().into_owned(),
-        size_bytes: bytes as u64,
-    }
+    item_at(path, bytes as u64)
 }
 
 fn deterministic_instants(
@@ -51,23 +38,6 @@ fn deterministic_instants(
     }
 }
 
-/// A clock that advances by `step` on every call, guaranteeing strictly
-/// increasing instants. Phase 1's `TransferThrottle` gates single-file
-/// transfer progress emissions on `PROGRESS_EMIT_INTERVAL` (90ms) elapsing
-/// since the last emission, in addition to the existing rate-window logic
-/// gating `bytes_per_second` recomputation. Using a step comfortably above
-/// the throttle interval means every throttle check the test cares about
-/// reliably opens, without racing a real (fast, sub-millisecond) clock that
-/// would otherwise never cross the interval inside a tiny test fixture.
-fn ever_advancing_clock(step: Duration) -> impl Fn() -> Instant + Send + Sync + 'static {
-    let now = Arc::new(Mutex::new(Instant::now()));
-    move || {
-        let mut guard = now.lock().expect("clock lock");
-        *guard += step;
-        *guard
-    }
-}
-
 struct TransferSpec<'spec> {
     kind: OpKind,
     destination_dir: &'spec Path,
@@ -83,36 +53,13 @@ fn pending_transfer_state(id: &str, spec: TransferSpec<'_>) -> OpState {
     let total_items = items.len() as u64;
     let total_bytes = items.iter().map(|item| item.size_bytes).sum();
     OpState {
-        id: id.to_string(),
-        kind,
         destination_dir: destination_dir.to_path_buf(),
         items,
         volumes: HashSet::from(["test-volume".to_string()]),
         status: OpStatus::Pending,
         total_items,
         total_bytes,
-        cancel: Arc::new(AtomicBool::new(false)),
-        pause: Arc::new(AtomicBool::new(false)),
-        skip: Arc::new(AtomicBool::new(false)),
-        runtime: OpRuntime {
-            completed_items: 0,
-            copied_bytes: 0,
-            bytes_per_second: 0,
-            eta_seconds: None,
-            sample_count: 0,
-            rate_sample: None,
-            current_file: CurrentFileProgress {
-                name: None,
-                copied: 0,
-                total: 0,
-            },
-            error_message: None,
-            completed_at: None,
-            conflict: None,
-            conflict_resolution: None,
-            apply_to_all: None,
-            rename_to: None,
-        },
+        ..op_state(id, kind)
     }
 }
 
@@ -137,6 +84,12 @@ where
             .into_iter()
             .find(|snapshot| snapshot.progress.operation_id == id)
             .is_some_and(|snapshot| predicate(&snapshot.progress))
+    });
+}
+
+fn wait_for_completion(service: &OpsService, id: &str) {
+    wait_for(service, id, |progress| {
+        progress.status == OpStatus::Completed
     });
 }
 
@@ -180,9 +133,7 @@ fn run_to_completion(service: &OpsService, spec: TransferSpec<'_>) {
         destination_dir: spec.destination_dir.to_string_lossy().into_owned(),
         items: spec.items,
     });
-    wait_for(service, &id, |progress| {
-        progress.status == OpStatus::Completed
-    });
+    wait_for_completion(service, &id);
 }
 
 #[test]
@@ -195,15 +146,14 @@ fn copies_files_into_destination_and_completes() {
     let service = OpsService::new(Duration::from_millis(50));
     service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
 
-    let id = service.start_op(StartOpRequest {
-        kind: OpKind::Copy,
-        destination_dir: dest.to_string_lossy().into_owned(),
-        items: vec![item],
-    });
-
-    wait_for(&service, &id, |progress| {
-        progress.status == OpStatus::Completed
-    });
+    run_to_completion(
+        &service,
+        TransferSpec {
+            kind: OpKind::Copy,
+            destination_dir: &dest,
+            items: vec![item],
+        },
+    );
     assert!(dest.join("alpha.txt").exists());
 }
 
@@ -294,15 +244,14 @@ fn move_removes_source() {
     let service = OpsService::new(Duration::from_millis(50));
     service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
 
-    let id = service.start_op(StartOpRequest {
-        kind: OpKind::Move,
-        destination_dir: dest.to_string_lossy().into_owned(),
-        items: vec![item],
-    });
-
-    wait_for(&service, &id, |progress| {
-        progress.status == OpStatus::Completed
-    });
+    run_to_completion(
+        &service,
+        TransferSpec {
+            kind: OpKind::Move,
+            destination_dir: &dest,
+            items: vec![item],
+        },
+    );
     assert!(dest.join("beta.txt").exists());
     assert!(!source.exists());
 }
@@ -360,19 +309,14 @@ fn delete_removes_read_only_files_and_directories() {
 
     let service = OpsService::new(Duration::from_millis(50));
     service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
-    let id = service.start_op(StartOpRequest {
-        kind: OpKind::Delete,
-        destination_dir: String::new(),
-        items: vec![OpItem {
-            source_path: tree.to_string_lossy().into_owned(),
-            name: "game".to_string(),
-            size_bytes: 0,
-        }],
-    });
-
-    wait_for(&service, &id, |progress| {
-        progress.status == OpStatus::Completed
-    });
+    run_to_completion(
+        &service,
+        TransferSpec {
+            kind: OpKind::Delete,
+            destination_dir: Path::new(""),
+            items: vec![unsized_item(&tree, "game")],
+        },
+    );
     assert!(!tree.exists());
 }
 
@@ -665,17 +609,8 @@ fn archive_jobs_share_the_same_volume_lock_as_transfers() {
         .expect("archive op present");
     assert_eq!(queued.progress.status, OpStatus::Pending);
 
-    service.resolve_conflict(
-        &blocker,
-        ConflictDecision {
-            resolution: ConflictResolution::Skip,
-            apply_to_all: false,
-            rename_to: None,
-        },
-    );
-    wait_for(&service, &archive_id, |progress| {
-        progress.status == OpStatus::Completed
-    });
+    service.resolve_conflict(&blocker, skip_decision());
+    wait_for_completion(&service, &archive_id);
     assert!(archive_dir.join("payload.zip").exists());
 }
 
@@ -688,15 +623,15 @@ fn parking_op(service: &OpsService, dir: &Path) -> String {
     let source = dir.join(name);
     fs::write(&source, b"incoming").expect("source");
     fs::write(dest.join(name), b"existing").expect("existing");
-    service.start_op(StartOpRequest {
-        kind: OpKind::Copy,
-        destination_dir: dest.to_string_lossy().into_owned(),
-        items: vec![OpItem {
+    start_copy(
+        service,
+        &dest,
+        vec![OpItem {
             source_path: source.to_string_lossy().into_owned(),
             name: name.to_string(),
             size_bytes: 8,
         }],
-    })
+    )
 }
 
 #[test]
@@ -722,28 +657,10 @@ fn jobs_on_disjoint_volumes_run_in_parallel() {
         progress.status == OpStatus::Conflict
     });
 
-    service.resolve_conflict(
-        &id_a,
-        ConflictDecision {
-            resolution: ConflictResolution::Skip,
-            apply_to_all: false,
-            rename_to: None,
-        },
-    );
-    service.resolve_conflict(
-        &id_b,
-        ConflictDecision {
-            resolution: ConflictResolution::Skip,
-            apply_to_all: false,
-            rename_to: None,
-        },
-    );
-    wait_for(&service, &id_a, |progress| {
-        progress.status == OpStatus::Completed
-    });
-    wait_for(&service, &id_b, |progress| {
-        progress.status == OpStatus::Completed
-    });
+    service.resolve_conflict(&id_a, skip_decision());
+    service.resolve_conflict(&id_b, skip_decision());
+    wait_for_completion(&service, &id_a);
+    wait_for_completion(&service, &id_b);
 }
 
 #[test]
@@ -768,31 +685,13 @@ fn jobs_sharing_a_volume_do_not_park_simultaneously() {
         .expect("second op present");
     assert_eq!(second.progress.status, OpStatus::Pending);
 
-    service.resolve_conflict(
-        &id_a,
-        ConflictDecision {
-            resolution: ConflictResolution::Skip,
-            apply_to_all: false,
-            rename_to: None,
-        },
-    );
-    wait_for(&service, &id_a, |progress| {
-        progress.status == OpStatus::Completed
-    });
+    service.resolve_conflict(&id_a, skip_decision());
+    wait_for_completion(&service, &id_a);
     wait_for(&service, &id_b, |progress| {
         progress.status == OpStatus::Conflict
     });
-    service.resolve_conflict(
-        &id_b,
-        ConflictDecision {
-            resolution: ConflictResolution::Skip,
-            apply_to_all: false,
-            rename_to: None,
-        },
-    );
-    wait_for(&service, &id_b, |progress| {
-        progress.status == OpStatus::Completed
-    });
+    service.resolve_conflict(&id_b, skip_decision());
+    wait_for_completion(&service, &id_b);
 }
 
 #[test]
@@ -818,42 +717,27 @@ fn conflict_pauses_only_its_job() {
         volume(&dir_b.path().to_string_lossy()),
     ]);
 
-    let conflict_id = service.start_op(StartOpRequest {
-        kind: OpKind::Copy,
-        destination_dir: dest.to_string_lossy().into_owned(),
-        items: vec![OpItem {
+    let conflict_id = start_copy(
+        &service,
+        &dest,
+        vec![OpItem {
             source_path: source_conflict.to_string_lossy().into_owned(),
             name: "dup.txt".to_string(),
             size_bytes: 11,
         }],
-    });
-    let sibling_id = service.start_op(StartOpRequest {
-        kind: OpKind::Copy,
-        destination_dir: dest_b.to_string_lossy().into_owned(),
-        items: vec![sibling],
-    });
+    );
+    let sibling_id = start_copy(&service, &dest_b, vec![sibling]);
 
     // The conflicting op parks in Conflict.
     wait_for(&service, &conflict_id, |progress| {
         progress.status == OpStatus::Conflict
     });
     // The sibling, on a disjoint volume, completes regardless.
-    wait_for(&service, &sibling_id, |progress| {
-        progress.status == OpStatus::Completed
-    });
+    wait_for_completion(&service, &sibling_id);
 
     // Resolve with Replace; the conflicting op then completes.
-    service.resolve_conflict(
-        &conflict_id,
-        ConflictDecision {
-            resolution: ConflictResolution::Replace,
-            apply_to_all: false,
-            rename_to: None,
-        },
-    );
-    wait_for(&service, &conflict_id, |progress| {
-        progress.status == OpStatus::Completed
-    });
+    service.resolve_conflict(&conflict_id, decision(ConflictResolution::Replace));
+    wait_for_completion(&service, &conflict_id);
     assert_eq!(fs::read(dest.join("dup.txt")).unwrap(), b"new-content");
 }
 
@@ -869,30 +753,21 @@ fn skip_resolution_leaves_existing_file() {
     let service = OpsService::new(Duration::from_secs(30));
     service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
 
-    let id = service.start_op(StartOpRequest {
-        kind: OpKind::Copy,
-        destination_dir: dest.to_string_lossy().into_owned(),
-        items: vec![OpItem {
+    let id = start_copy(
+        &service,
+        &dest,
+        vec![OpItem {
             source_path: source.to_string_lossy().into_owned(),
             name: "keep.txt".to_string(),
             size_bytes: 8,
         }],
-    });
+    );
 
     wait_for(&service, &id, |progress| {
         progress.status == OpStatus::Conflict
     });
-    service.resolve_conflict(
-        &id,
-        ConflictDecision {
-            resolution: ConflictResolution::Skip,
-            apply_to_all: false,
-            rename_to: None,
-        },
-    );
-    wait_for(&service, &id, |progress| {
-        progress.status == OpStatus::Completed
-    });
+    service.resolve_conflict(&id, skip_decision());
+    wait_for_completion(&service, &id);
 
     assert_eq!(fs::read(dest.join("keep.txt")).unwrap(), b"original");
 }
@@ -909,30 +784,21 @@ fn rename_resolution_writes_a_new_name() {
     let service = OpsService::new(Duration::from_secs(30));
     service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
 
-    let id = service.start_op(StartOpRequest {
-        kind: OpKind::Copy,
-        destination_dir: dest.to_string_lossy().into_owned(),
-        items: vec![OpItem {
+    let id = start_copy(
+        &service,
+        &dest,
+        vec![OpItem {
             source_path: source.to_string_lossy().into_owned(),
             name: "photo.png".to_string(),
             size_bytes: 5,
         }],
-    });
+    );
 
     wait_for(&service, &id, |progress| {
         progress.status == OpStatus::Conflict
     });
-    service.resolve_conflict(
-        &id,
-        ConflictDecision {
-            resolution: ConflictResolution::Rename,
-            apply_to_all: false,
-            rename_to: None,
-        },
-    );
-    wait_for(&service, &id, |progress| {
-        progress.status == OpStatus::Completed
-    });
+    service.resolve_conflict(&id, decision(ConflictResolution::Rename));
+    wait_for_completion(&service, &id);
 
     assert_eq!(fs::read(dest.join("photo.png")).unwrap(), b"existing");
     assert_eq!(fs::read(dest.join("photo (1).png")).unwrap(), b"fresh");
@@ -953,15 +819,15 @@ fn cancel_keeps_already_copied_files() {
     let service = OpsService::new(Duration::from_secs(30));
     service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
 
-    let id = service.start_op(StartOpRequest {
-        kind: OpKind::Copy,
-        destination_dir: dest.to_string_lossy().into_owned(),
-        items: vec![OpItem {
+    let id = start_copy(
+        &service,
+        &dest,
+        vec![OpItem {
             source_path: already.to_string_lossy().into_owned(),
             name: "already.txt".to_string(),
             size_bytes: 14,
         }],
-    });
+    );
 
     wait_for(&service, &id, |progress| {
         progress.status == OpStatus::Conflict
@@ -1015,9 +881,7 @@ fn skip_advances_one_paused_item_and_keeps_the_job_paused() {
 
     service.resume_op("skip-op");
     handle.join().expect("worker");
-    wait_for(&service, "skip-op", |progress| {
-        progress.status == OpStatus::Completed
-    });
+    wait_for_completion(&service, "skip-op");
     assert_eq!(fs::read(dest.join("second.txt")).unwrap(), vec![0_u8; 6]);
 }
 
@@ -1062,14 +926,8 @@ fn completed_jobs_auto_remove_after_retention() {
             .push(operation_id);
     }));
 
-    let id = service.start_op(StartOpRequest {
-        kind: OpKind::Copy,
-        destination_dir: dest.to_string_lossy().into_owned(),
-        items: vec![item],
-    });
-    wait_for(&service, &id, |progress| {
-        progress.status == OpStatus::Completed
-    });
+    let id = start_copy(&service, &dest, vec![item]);
+    wait_for_completion(&service, &id);
 
     wait_for_auto_removal(&service, &removed_ids, &id);
 }
@@ -1107,17 +965,8 @@ fn cancelled_jobs_auto_remove_after_retention() {
 
     wait_for_auto_removal(&service, &removed_ids, &pending);
 
-    service.resolve_conflict(
-        &blocker,
-        ConflictDecision {
-            resolution: ConflictResolution::Skip,
-            apply_to_all: false,
-            rename_to: None,
-        },
-    );
-    wait_for(&service, &blocker, |progress| {
-        progress.status == OpStatus::Completed
-    });
+    service.resolve_conflict(&blocker, skip_decision());
+    wait_for_completion(&service, &blocker);
 }
 
 #[test]
@@ -1131,15 +980,15 @@ fn failed_jobs_persist_and_can_retry() {
     let service = OpsService::new(Duration::from_millis(40));
     service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
 
-    let id = service.start_op(StartOpRequest {
-        kind: OpKind::Copy,
-        destination_dir: dest.to_string_lossy().into_owned(),
-        items: vec![OpItem {
+    let id = start_copy(
+        &service,
+        &dest,
+        vec![OpItem {
             source_path: missing.to_string_lossy().into_owned(),
             name: "missing.txt".to_string(),
             size_bytes: 10,
         }],
-    });
+    );
 
     wait_for(&service, &id, |progress| {
         progress.status == OpStatus::Failed
@@ -1158,11 +1007,7 @@ fn failed_jobs_persist_and_can_retry() {
     assert!(failure.contains(dest.join("missing.txt").to_string_lossy().as_ref()));
 
     let later_source = dir.path().join("later.txt");
-    let later = service.start_op(StartOpRequest {
-        kind: OpKind::Copy,
-        destination_dir: dest.to_string_lossy().into_owned(),
-        items: vec![seed_file(&later_source, 1)],
-    });
+    let later = start_copy(&service, &dest, vec![seed_file(&later_source, 1)]);
     wait_until(
         WAIT_TIMEOUT,
         "the later completed operation to outlive its retention",
@@ -1186,9 +1031,7 @@ fn failed_jobs_persist_and_can_retry() {
     assert_eq!(pending_progress.current_file_copied_bytes, 0);
     assert_eq!(pending_progress.copied_bytes, 0);
     assert_eq!(pending_progress.error_message, None);
-    wait_for(&service, &id, |progress| {
-        progress.status == OpStatus::Completed
-    });
+    wait_for_completion(&service, &id);
     assert!(dest.join("missing.txt").exists());
 }
 
@@ -1206,31 +1049,23 @@ fn pending_jobs_can_be_reordered() {
     let blocker_src = dir.path().join("blocker.txt");
     fs::write(&blocker_src, b"x").expect("blocker");
     fs::write(dest.join("blocker.txt"), b"y").expect("existing");
-    let blocker = service.start_op(StartOpRequest {
-        kind: OpKind::Copy,
-        destination_dir: dest.to_string_lossy().into_owned(),
-        items: vec![OpItem {
+    let blocker = start_copy(
+        &service,
+        &dest,
+        vec![OpItem {
             source_path: blocker_src.to_string_lossy().into_owned(),
             name: "blocker.txt".to_string(),
             size_bytes: 1,
         }],
-    });
+    );
     wait_for(&service, &blocker, |progress| {
         progress.status == OpStatus::Conflict
     });
 
     let item1 = seed_file(&dir.path().join("first.txt"), 4);
     let item2 = seed_file(&dir.path().join("second.txt"), 4);
-    let id1 = service.start_op(StartOpRequest {
-        kind: OpKind::Copy,
-        destination_dir: dest.to_string_lossy().into_owned(),
-        items: vec![item1],
-    });
-    let id2 = service.start_op(StartOpRequest {
-        kind: OpKind::Copy,
-        destination_dir: dest.to_string_lossy().into_owned(),
-        items: vec![item2],
-    });
+    let id1 = start_copy(&service, &dest, vec![item1]);
+    let id2 = start_copy(&service, &dest, vec![item2]);
 
     // Reorder pending so id2 comes before id1.
     service.reorder_ops(&[id2.clone(), id1.clone()]);
@@ -1245,14 +1080,7 @@ fn pending_jobs_can_be_reordered() {
     assert!(pos2 < pos1, "reorder should move id2 ahead of id1");
 
     // Clean up: resolve blocker so threads finish.
-    service.resolve_conflict(
-        &blocker,
-        ConflictDecision {
-            resolution: ConflictResolution::Skip,
-            apply_to_all: false,
-            rename_to: None,
-        },
-    );
+    service.resolve_conflict(&blocker, skip_decision());
 }
 
 #[test]
@@ -1268,31 +1096,22 @@ fn has_unfinished_work_reflects_active_and_pending() {
     service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
     assert!(!service.has_unfinished_work());
 
-    let id = service.start_op(StartOpRequest {
-        kind: OpKind::Copy,
-        destination_dir: dest.to_string_lossy().into_owned(),
-        items: vec![OpItem {
+    let id = start_copy(
+        &service,
+        &dest,
+        vec![OpItem {
             source_path: src.to_string_lossy().into_owned(),
             name: "u.txt".to_string(),
             size_bytes: 1,
         }],
-    });
+    );
     wait_for(&service, &id, |progress| {
         progress.status == OpStatus::Conflict
     });
     assert!(service.has_unfinished_work());
 
-    service.resolve_conflict(
-        &id,
-        ConflictDecision {
-            resolution: ConflictResolution::Skip,
-            apply_to_all: false,
-            rename_to: None,
-        },
-    );
-    wait_for(&service, &id, |progress| {
-        progress.status == OpStatus::Completed
-    });
+    service.resolve_conflict(&id, skip_decision());
+    wait_for_completion(&service, &id);
 }
 
 #[test]
@@ -1309,18 +1128,12 @@ fn pause_and_resume_transitions_status() {
 
     let service = OpsService::new(Duration::from_secs(30));
     service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
-    let id = service.start_op(StartOpRequest {
-        kind: OpKind::Copy,
-        destination_dir: dest.to_string_lossy().into_owned(),
-        items,
-    });
+    let id = start_copy(&service, &dest, items);
 
     // It may finish very fast; pausing a finished op is a no-op, which is fine.
     service.pause_op(&id);
     service.resume_op(&id);
-    wait_for(&service, &id, |progress| {
-        progress.status == OpStatus::Completed
-    });
+    wait_for_completion(&service, &id);
 }
 
 #[test]
@@ -1337,19 +1150,17 @@ fn copies_a_directory_tree() {
 
     let service = OpsService::new(Duration::from_millis(50));
     service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
-    let id = service.start_op(StartOpRequest {
-        kind: OpKind::Copy,
-        destination_dir: dest.to_string_lossy().into_owned(),
-        items: vec![OpItem {
+    let id = start_copy(
+        &service,
+        &dest,
+        vec![OpItem {
             source_path: source.to_string_lossy().into_owned(),
             name: "tree".to_string(),
             size_bytes: 6,
         }],
-    });
+    );
 
-    wait_for(&service, &id, |progress| {
-        progress.status == OpStatus::Completed
-    });
+    wait_for_completion(&service, &id);
     assert_eq!(fs::read(dest.join("tree").join("top.txt")).unwrap(), b"top");
     assert_eq!(
         fs::read(dest.join("tree").join("nested").join("deep.txt")).unwrap(),
@@ -1372,10 +1183,10 @@ fn measures_directory_byte_total_when_size_is_unknown() {
     // Keep the completed op in the queue long enough to inspect its final totals.
     let service = OpsService::new(Duration::from_secs(5));
     service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
-    let id = service.start_op(StartOpRequest {
-        kind: OpKind::Copy,
-        destination_dir: dest.to_string_lossy().into_owned(),
-        items: vec![OpItem {
+    let id = start_copy(
+        &service,
+        &dest,
+        vec![OpItem {
             source_path: source.to_string_lossy().into_owned(),
             name: "tree".to_string(),
             // Directories arrive with an unknown (zero) size from the frontend; the
@@ -1383,11 +1194,9 @@ fn measures_directory_byte_total_when_size_is_unknown() {
             // bytes copied rather than jumping straight from 0% to 100%.
             size_bytes: 0,
         }],
-    });
+    );
 
-    wait_for(&service, &id, |progress| {
-        progress.status == OpStatus::Completed
-    });
+    wait_for_completion(&service, &id);
 
     let progress = service
         .snapshot()
@@ -1410,15 +1219,15 @@ fn rejects_copying_a_directory_into_its_own_descendant() {
 
     let service = OpsService::new(Duration::from_millis(50));
     service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
-    let id = service.start_op(StartOpRequest {
-        kind: OpKind::Copy,
-        destination_dir: nested_dest.to_string_lossy().into_owned(),
-        items: vec![OpItem {
+    let id = start_copy(
+        &service,
+        &nested_dest,
+        vec![OpItem {
             source_path: source.to_string_lossy().into_owned(),
             name: "tree".to_string(),
             size_bytes: 3,
         }],
-    });
+    );
 
     wait_for(&service, &id, |progress| {
         progress.status == OpStatus::Failed
@@ -1465,17 +1274,8 @@ fn cancelling_a_pending_op_marks_it_cancelled_immediately() {
         progress.status == OpStatus::Cancelled
     });
 
-    service.resolve_conflict(
-        &blocker,
-        ConflictDecision {
-            resolution: ConflictResolution::Skip,
-            apply_to_all: false,
-            rename_to: None,
-        },
-    );
-    wait_for(&service, &blocker, |progress| {
-        progress.status == OpStatus::Completed
-    });
+    service.resolve_conflict(&blocker, skip_decision());
+    wait_for_completion(&service, &blocker);
 }
 
 #[test]
@@ -1498,25 +1298,23 @@ fn emits_incremental_current_file_progress() {
     // injected clock (step comfortably above the interval) is used to
     // deterministically force intermediate emissions open instead of racing
     // the throttle.
-    service.set_instant_now_for_tests(Arc::new(ever_advancing_clock(Duration::from_millis(150))));
+    service.set_instant_now_for_tests(ever_advancing_clock(Duration::from_millis(150)));
     service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
     service.set_progress_emitter(Arc::new(move |progress| {
         events_clone.lock().expect("events lock").push(progress);
     }));
 
-    let id = service.start_op(StartOpRequest {
-        kind: OpKind::Copy,
-        destination_dir: dest.to_string_lossy().into_owned(),
-        items: vec![OpItem {
+    let id = start_copy(
+        &service,
+        &dest,
+        vec![OpItem {
             source_path: source.to_string_lossy().into_owned(),
             name: "large.bin".to_string(),
             size_bytes: 3 * 1024 * 1024,
         }],
-    });
+    );
 
-    wait_for(&service, &id, |progress| {
-        progress.status == OpStatus::Completed
-    });
+    wait_for_completion(&service, &id);
 
     let snapshots = events.lock().expect("events lock");
     assert!(snapshots.iter().any(|progress| {
@@ -1543,15 +1341,9 @@ fn snapshot_progress_reports_percent_and_rate() {
 
     let service = OpsService::new(Duration::from_secs(30));
     service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
-    let id = service.start_op(StartOpRequest {
-        kind: OpKind::Copy,
-        destination_dir: dest.to_string_lossy().into_owned(),
-        items,
-    });
+    let id = start_copy(&service, &dest, items);
 
-    wait_for(&service, &id, |progress| {
-        progress.status == OpStatus::Completed
-    });
+    wait_for_completion(&service, &id);
     let final_progress = service
         .snapshot()
         .into_iter()
@@ -1578,25 +1370,23 @@ fn events_for_mid_copy_rate(rate_window: Duration) -> Vec<OpProgress> {
     // See `emits_incremental_current_file_progress`: Phase 1's single-file
     // transfer throttle needs a deterministically-advancing clock to reliably
     // surface a mid-copy snapshot instead of racing a real clock.
-    service.set_instant_now_for_tests(Arc::new(ever_advancing_clock(Duration::from_millis(150))));
+    service.set_instant_now_for_tests(ever_advancing_clock(Duration::from_millis(150)));
     service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
     service.set_progress_emitter(Arc::new(move |progress| {
         events_clone.lock().expect("events lock").push(progress);
     }));
 
-    let id = service.start_op(StartOpRequest {
-        kind: OpKind::Copy,
-        destination_dir: dest.to_string_lossy().into_owned(),
-        items: vec![OpItem {
+    let id = start_copy(
+        &service,
+        &dest,
+        vec![OpItem {
             source_path: source.to_string_lossy().into_owned(),
             name: "large.bin".to_string(),
             size_bytes: 3 * 1024 * 1024,
         }],
-    });
+    );
 
-    wait_for(&service, &id, |progress| {
-        progress.status == OpStatus::Completed
-    });
+    wait_for_completion(&service, &id);
     events.lock().expect("events lock").clone()
 }
 
@@ -1652,19 +1442,17 @@ fn zero_rate_window_recomputes_each_chunk() {
         events_clone.lock().expect("events lock").push(progress);
     }));
 
-    let id = service.start_op(StartOpRequest {
-        kind: OpKind::Copy,
-        destination_dir: dest.to_string_lossy().into_owned(),
-        items: vec![OpItem {
+    let id = start_copy(
+        &service,
+        &dest,
+        vec![OpItem {
             source_path: source.to_string_lossy().into_owned(),
             name: "large.bin".to_string(),
             size_bytes: 3 * 1024 * 1024,
         }],
-    });
+    );
 
-    wait_for(&service, &id, |progress| {
-        progress.status == OpStatus::Completed
-    });
+    wait_for_completion(&service, &id);
 
     let active_chunk_rates: Vec<u64> = events
         .lock()
@@ -1714,19 +1502,17 @@ fn large_rate_window_holds_prior_rate_between_chunks() {
         events_clone.lock().expect("events lock").push(progress);
     }));
 
-    let id = service.start_op(StartOpRequest {
-        kind: OpKind::Copy,
-        destination_dir: dest.to_string_lossy().into_owned(),
-        items: vec![OpItem {
+    let id = start_copy(
+        &service,
+        &dest,
+        vec![OpItem {
             source_path: source.to_string_lossy().into_owned(),
             name: "large.bin".to_string(),
             size_bytes: 3 * 1024 * 1024,
         }],
-    });
+    );
 
-    wait_for(&service, &id, |progress| {
-        progress.status == OpStatus::Completed
-    });
+    wait_for_completion(&service, &id);
 
     let active_chunk_rates: Vec<u64> = events
         .lock()
@@ -1767,31 +1553,13 @@ fn reorder_ignores_unknown_and_non_pending_ids() {
         .collect();
     assert_eq!(order, vec![blocker.clone(), pending.clone()]);
 
-    service.resolve_conflict(
-        &blocker,
-        ConflictDecision {
-            resolution: ConflictResolution::Skip,
-            apply_to_all: false,
-            rename_to: None,
-        },
-    );
-    wait_for(&service, &blocker, |progress| {
-        progress.status == OpStatus::Completed
-    });
+    service.resolve_conflict(&blocker, skip_decision());
+    wait_for_completion(&service, &blocker);
     wait_for(&service, &pending, |progress| {
         progress.status == OpStatus::Conflict
     });
-    service.resolve_conflict(
-        &pending,
-        ConflictDecision {
-            resolution: ConflictResolution::Skip,
-            apply_to_all: false,
-            rename_to: None,
-        },
-    );
-    wait_for(&service, &pending, |progress| {
-        progress.status == OpStatus::Completed
-    });
+    service.resolve_conflict(&pending, skip_decision());
+    wait_for_completion(&service, &pending);
 }
 
 #[test]
@@ -1805,15 +1573,15 @@ fn rename_with_explicit_target_uses_given_name() {
 
     let service = OpsService::new(Duration::from_secs(30));
     service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
-    let id = service.start_op(StartOpRequest {
-        kind: OpKind::Copy,
-        destination_dir: dest.to_string_lossy().into_owned(),
-        items: vec![OpItem {
+    let id = start_copy(
+        &service,
+        &dest,
+        vec![OpItem {
             source_path: source.to_string_lossy().into_owned(),
             name: "doc".to_string(),
             size_bytes: 4,
         }],
-    });
+    );
 
     wait_for(&service, &id, |progress| {
         progress.status == OpStatus::Conflict
@@ -1826,9 +1594,7 @@ fn rename_with_explicit_target_uses_given_name() {
             rename_to: Some("doc-copy".to_string()),
         },
     );
-    wait_for(&service, &id, |progress| {
-        progress.status == OpStatus::Completed
-    });
+    wait_for_completion(&service, &id);
     assert_eq!(fs::read(dest.join("doc-copy")).unwrap(), b"body");
 }
 
@@ -1849,11 +1615,7 @@ fn pause_during_active_copy_halts_then_resumes() {
 
     let service = OpsService::new(Duration::from_secs(30));
     service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
-    let id = service.start_op(StartOpRequest {
-        kind: OpKind::Copy,
-        destination_dir: dest.to_string_lossy().into_owned(),
-        items,
-    });
+    let id = start_copy(&service, &dest, items);
 
     let settled_status = wait_for_value(WAIT_TIMEOUT, "the copy to pause or finish", || {
         service.pause_op(&id);
@@ -1868,9 +1630,7 @@ fn pause_during_active_copy_halts_then_resumes() {
     if settled_status == OpStatus::Paused {
         service.resume_op(&id);
     }
-    wait_for(&service, &id, |progress| {
-        progress.status == OpStatus::Completed
-    });
+    wait_for_completion(&service, &id);
 }
 
 #[test]
@@ -1891,19 +1651,18 @@ fn cross_volume_move_copies_then_deletes_source() {
         volume(&source_dir.path().to_string_lossy()),
         volume(&dest_dir.path().to_string_lossy()),
     ]);
-    let id = service.start_op(StartOpRequest {
-        kind: OpKind::Move,
-        destination_dir: dest.to_string_lossy().into_owned(),
-        items: vec![OpItem {
-            source_path: source.to_string_lossy().into_owned(),
-            name: "payload.bin".to_string(),
-            size_bytes: 1024,
-        }],
-    });
-
-    wait_for(&service, &id, |progress| {
-        progress.status == OpStatus::Completed
-    });
+    run_to_completion(
+        &service,
+        TransferSpec {
+            kind: OpKind::Move,
+            destination_dir: &dest,
+            items: vec![OpItem {
+                source_path: source.to_string_lossy().into_owned(),
+                name: "payload.bin".to_string(),
+                size_bytes: 1024,
+            }],
+        },
+    );
     assert!(dest.join("payload.bin").exists());
     assert!(!source.exists());
 }
@@ -1926,14 +1685,8 @@ fn operates_without_a_matching_volume_table() {
     }));
     service.set_conflict_emitter(Arc::new(move |_conflict| {}));
 
-    let id = service.start_op(StartOpRequest {
-        kind: OpKind::Copy,
-        destination_dir: dest.to_string_lossy().into_owned(),
-        items: vec![item],
-    });
-    wait_for(&service, &id, |progress| {
-        progress.status == OpStatus::Completed
-    });
+    let id = start_copy(&service, &dest, vec![item]);
+    wait_for_completion(&service, &id);
     assert!(dest.join("orphan.txt").exists());
     assert!(progress_seen.load(Ordering::SeqCst));
 }
@@ -1949,30 +1702,21 @@ fn auto_rename_handles_extensionless_names() {
 
     let service = OpsService::new(Duration::from_secs(30));
     service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
-    let id = service.start_op(StartOpRequest {
-        kind: OpKind::Copy,
-        destination_dir: dest.to_string_lossy().into_owned(),
-        items: vec![OpItem {
+    let id = start_copy(
+        &service,
+        &dest,
+        vec![OpItem {
             source_path: source.to_string_lossy().into_owned(),
             name: "Makefile".to_string(),
             size_bytes: 4,
         }],
-    });
+    );
 
     wait_for(&service, &id, |progress| {
         progress.status == OpStatus::Conflict
     });
-    service.resolve_conflict(
-        &id,
-        ConflictDecision {
-            resolution: ConflictResolution::Rename,
-            apply_to_all: false,
-            rename_to: None,
-        },
-    );
-    wait_for(&service, &id, |progress| {
-        progress.status == OpStatus::Completed
-    });
+    service.resolve_conflict(&id, decision(ConflictResolution::Rename));
+    wait_for_completion(&service, &id);
     assert_eq!(fs::read(dest.join("Makefile (1)")).unwrap(), b"all:");
 }
 
@@ -1985,14 +1729,7 @@ fn unknown_ids_are_no_ops() {
     service.cancel_op("nope");
     service.skip_op("nope");
     service.retry_op("nope");
-    service.resolve_conflict(
-        "nope",
-        ConflictDecision {
-            resolution: ConflictResolution::Skip,
-            apply_to_all: false,
-            rename_to: None,
-        },
-    );
+    service.resolve_conflict("nope", skip_decision());
     assert!(service.snapshot().is_empty());
     assert!(!service.has_unfinished_work());
 }
@@ -2018,11 +1755,7 @@ fn apply_to_all_reuses_resolution_for_later_conflicts() {
 
     let service = OpsService::new(Duration::from_secs(30));
     service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
-    let id = service.start_op(StartOpRequest {
-        kind: OpKind::Copy,
-        destination_dir: dest.to_string_lossy().into_owned(),
-        items,
-    });
+    let id = start_copy(&service, &dest, items);
 
     wait_for(&service, &id, |progress| {
         progress.status == OpStatus::Conflict
@@ -2036,9 +1769,7 @@ fn apply_to_all_reuses_resolution_for_later_conflicts() {
             rename_to: None,
         },
     );
-    wait_for(&service, &id, |progress| {
-        progress.status == OpStatus::Completed
-    });
+    wait_for_completion(&service, &id);
 
     assert_eq!(fs::read(dest.join("dup-0.txt")).unwrap(), b"new");
     assert_eq!(fs::read(dest.join("dup-1.txt")).unwrap(), b"new");

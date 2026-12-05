@@ -3,10 +3,11 @@
 //! updates). Exercises `classify_patch` end-to-end through its public
 //! surface, plus the `SessionPatch` accessor methods.
 
+use crate::common::fs_fixtures::directory_entry_fixture;
+use crate::common::{LEFT_PANE, RIGHT_PANE};
 use axopane_lib::directory_session::model::{
     NavigationRevision, SessionBaseline, SessionId, ViewRevision, WatchRevision,
 };
-use axopane_lib::fs::DirectoryEntry;
 use axopane_lib::watch::patch::{
     ClassifyPatchInput, MetadataDelta, RowDelta, SessionPatch, classify_patch,
 };
@@ -17,24 +18,6 @@ fn baseline(revision: u64) -> SessionBaseline {
         navigation_revision: NavigationRevision(revision),
         watch_revision: WatchRevision(revision),
         view_revision: ViewRevision(revision),
-    }
-}
-
-fn entry(path: &str, name: &str) -> DirectoryEntry {
-    DirectoryEntry {
-        id: path.to_string(),
-        name: name.to_string(),
-        path: path.to_string(),
-        is_dir: false,
-        icon_data_url: None,
-        size_bytes: Some(1),
-        item_count: None,
-        type_label: "TXT file".to_string(),
-        modified_at: None,
-        created_at: None,
-        attributes: Vec::new(),
-        is_hidden: false,
-        is_system: false,
     }
 }
 
@@ -67,13 +50,16 @@ const SNAKE_CASE_PATCH_KEYS: [&str; 5] = [
 #[test]
 fn session_patch_serializes_struct_variant_fields_as_camel_case() {
     let patch = classify_patch(ClassifyPatchInput {
-        pane_id: "left",
+        pane_id: LEFT_PANE,
         tab_id: "left-tab-10",
         path: "/dir",
         previous_baseline: baseline(0),
         next_baseline: baseline(1),
-        previous_view: &[entry("/a", "a")],
-        next_view: &[entry("/a", "a"), entry("/b", "b")],
+        previous_view: &[directory_entry_fixture("/a", "a")],
+        next_view: &[
+            directory_entry_fixture("/a", "a"),
+            directory_entry_fixture("/b", "b"),
+        ],
         changed_paths: &["/b".to_string()],
         removed_paths: &[],
     })
@@ -121,9 +107,9 @@ fn session_patch_serializes_struct_variant_fields_as_camel_case() {
 
 #[test]
 fn classify_patch_returns_none_when_nothing_touched() {
-    let previous = vec![entry("/a", "a")];
+    let previous = vec![directory_entry_fixture("/a", "a")];
     let result = classify_patch(ClassifyPatchInput {
-        pane_id: "left",
+        pane_id: LEFT_PANE,
         tab_id: "tab-1",
         path: "/dir",
         previous_baseline: baseline(0),
@@ -138,10 +124,17 @@ fn classify_patch_returns_none_when_nothing_touched() {
 
 #[test]
 fn classify_patch_produces_delta_for_single_insert() {
-    let previous = vec![entry("/a", "a"), entry("/c", "c")];
-    let next = vec![entry("/a", "a"), entry("/b", "b"), entry("/c", "c")];
+    let previous = vec![
+        directory_entry_fixture("/a", "a"),
+        directory_entry_fixture("/c", "c"),
+    ];
+    let next = vec![
+        directory_entry_fixture("/a", "a"),
+        directory_entry_fixture("/b", "b"),
+        directory_entry_fixture("/c", "c"),
+    ];
     let patch = classify_patch(ClassifyPatchInput {
-        pane_id: "left",
+        pane_id: LEFT_PANE,
         tab_id: "tab-1",
         path: "/dir",
         previous_baseline: baseline(0),
@@ -162,14 +155,14 @@ fn classify_patch_produces_delta_for_single_insert() {
                 deltas,
                 &[RowDelta::Inserted {
                     row_index: 1,
-                    entry: entry("/b", "b"),
+                    entry: directory_entry_fixture("/b", "b"),
                 }]
             );
         }
         other => panic!("expected Delta, got {other:?}"),
     }
 
-    assert_eq!(patch.pane_id(), "left");
+    assert_eq!(patch.pane_id(), LEFT_PANE);
     assert_eq!(patch.tab_id(), "tab-1");
     assert_eq!(patch.path(), "/dir");
     assert_eq!(patch.required_baseline(), baseline(0));
@@ -177,10 +170,17 @@ fn classify_patch_produces_delta_for_single_insert() {
 
 #[test]
 fn classify_patch_produces_delta_for_single_removal() {
-    let previous = vec![entry("/a", "a"), entry("/b", "b"), entry("/c", "c")];
-    let next = vec![entry("/a", "a"), entry("/c", "c")];
+    let previous = vec![
+        directory_entry_fixture("/a", "a"),
+        directory_entry_fixture("/b", "b"),
+        directory_entry_fixture("/c", "c"),
+    ];
+    let next = vec![
+        directory_entry_fixture("/a", "a"),
+        directory_entry_fixture("/c", "c"),
+    ];
     let patch = classify_patch(ClassifyPatchInput {
-        pane_id: "right",
+        pane_id: RIGHT_PANE,
         tab_id: "tab-2",
         path: "/dir",
         previous_baseline: baseline(1),
@@ -211,13 +211,16 @@ fn classify_patch_produces_delta_for_single_removal() {
 
 #[test]
 fn classify_patch_produces_delta_for_in_place_update() {
-    let previous = vec![entry("/a", "a"), entry("/b", "b")];
-    let mut updated_b = entry("/b", "b");
+    let previous = vec![
+        directory_entry_fixture("/a", "a"),
+        directory_entry_fixture("/b", "b"),
+    ];
+    let mut updated_b = directory_entry_fixture("/b", "b");
     updated_b.size_bytes = Some(99);
-    let next = vec![entry("/a", "a"), updated_b.clone()];
+    let next = vec![directory_entry_fixture("/a", "a"), updated_b.clone()];
 
     let patch = classify_patch(ClassifyPatchInput {
-        pane_id: "left",
+        pane_id: LEFT_PANE,
         tab_id: "tab-1",
         path: "/dir",
         previous_baseline: baseline(0),
@@ -245,10 +248,17 @@ fn classify_patch_produces_delta_for_in_place_update() {
 
 #[test]
 fn classify_patch_falls_back_to_replace_view_for_multiple_changes() {
-    let previous = vec![entry("/a", "a"), entry("/b", "b")];
-    let next = vec![entry("/a", "a"), entry("/b", "b"), entry("/c", "c")];
+    let previous = vec![
+        directory_entry_fixture("/a", "a"),
+        directory_entry_fixture("/b", "b"),
+    ];
+    let next = vec![
+        directory_entry_fixture("/a", "a"),
+        directory_entry_fixture("/b", "b"),
+        directory_entry_fixture("/c", "c"),
+    ];
     let patch = classify_patch(ClassifyPatchInput {
-        pane_id: "left",
+        pane_id: LEFT_PANE,
         tab_id: "tab-1",
         path: "/dir",
         previous_baseline: baseline(0),
@@ -264,7 +274,7 @@ fn classify_patch_falls_back_to_replace_view_for_multiple_changes() {
         SessionPatch::ReplaceView { total_rows, .. } => assert_eq!(*total_rows, 3),
         other => panic!("expected ReplaceView, got {other:?}"),
     }
-    assert_eq!(patch.pane_id(), "left");
+    assert_eq!(patch.pane_id(), LEFT_PANE);
     assert_eq!(patch.tab_id(), "tab-1");
     assert_eq!(patch.path(), "/dir");
 }
@@ -272,10 +282,14 @@ fn classify_patch_falls_back_to_replace_view_for_multiple_changes() {
 #[test]
 fn classify_patch_falls_back_to_replace_view_when_removal_row_count_mismatches() {
     // Row count shrank by 2 while only 1 removal was reported: ambiguous.
-    let previous = vec![entry("/a", "a"), entry("/b", "b"), entry("/c", "c")];
-    let next = vec![entry("/a", "a")];
+    let previous = vec![
+        directory_entry_fixture("/a", "a"),
+        directory_entry_fixture("/b", "b"),
+        directory_entry_fixture("/c", "c"),
+    ];
+    let next = vec![directory_entry_fixture("/a", "a")];
     let patch = classify_patch(ClassifyPatchInput {
-        pane_id: "left",
+        pane_id: LEFT_PANE,
         tab_id: "tab-1",
         path: "/dir",
         previous_baseline: baseline(0),
@@ -295,10 +309,17 @@ fn classify_patch_falls_back_to_replace_view_when_removed_row_still_present() {
     // Reported "removed" path is still present at the same index in
     // next_view (a different row was actually removed): something more
     // than a simple removal happened.
-    let previous = vec![entry("/a", "a"), entry("/b", "b"), entry("/c", "c")];
-    let next = vec![entry("/a", "a"), entry("/b", "b")];
+    let previous = vec![
+        directory_entry_fixture("/a", "a"),
+        directory_entry_fixture("/b", "b"),
+        directory_entry_fixture("/c", "c"),
+    ];
+    let next = vec![
+        directory_entry_fixture("/a", "a"),
+        directory_entry_fixture("/b", "b"),
+    ];
     let patch = classify_patch(ClassifyPatchInput {
-        pane_id: "left",
+        pane_id: LEFT_PANE,
         tab_id: "tab-1",
         path: "/dir",
         previous_baseline: baseline(0),
@@ -316,10 +337,14 @@ fn classify_patch_falls_back_to_replace_view_when_removed_row_still_present() {
 #[test]
 fn classify_patch_falls_back_to_replace_view_when_insert_row_count_mismatches() {
     // Row count grew by 2 for a single reported changed path: ambiguous.
-    let previous = vec![entry("/a", "a")];
-    let next = vec![entry("/a", "a"), entry("/b", "b"), entry("/c", "c")];
+    let previous = vec![directory_entry_fixture("/a", "a")];
+    let next = vec![
+        directory_entry_fixture("/a", "a"),
+        directory_entry_fixture("/b", "b"),
+        directory_entry_fixture("/c", "c"),
+    ];
     let patch = classify_patch(ClassifyPatchInput {
-        pane_id: "left",
+        pane_id: LEFT_PANE,
         tab_id: "tab-1",
         path: "/dir",
         previous_baseline: baseline(0),
@@ -338,10 +363,17 @@ fn classify_patch_falls_back_to_replace_view_when_insert_row_count_mismatches() 
 fn classify_patch_falls_back_to_replace_view_when_insert_reorders_surrounding_rows() {
     // A single new path but the surrounding rows do not line up 1:1 in
     // order: treated as ambiguous rather than a pure insert.
-    let previous = vec![entry("/a", "a"), entry("/z", "z")];
-    let next = vec![entry("/z", "z"), entry("/m", "m"), entry("/a", "a")];
+    let previous = vec![
+        directory_entry_fixture("/a", "a"),
+        directory_entry_fixture("/z", "z"),
+    ];
+    let next = vec![
+        directory_entry_fixture("/z", "z"),
+        directory_entry_fixture("/m", "m"),
+        directory_entry_fixture("/a", "a"),
+    ];
     let patch = classify_patch(ClassifyPatchInput {
-        pane_id: "left",
+        pane_id: LEFT_PANE,
         tab_id: "tab-1",
         path: "/dir",
         previous_baseline: baseline(0),
@@ -360,10 +392,18 @@ fn classify_patch_falls_back_to_replace_view_when_insert_reorders_surrounding_ro
 fn classify_patch_falls_back_to_replace_view_when_update_moves_row() {
     // Changed path exists in both views but at a different index: an
     // in-place update cannot be expressed unambiguously.
-    let previous = vec![entry("/a", "a"), entry("/b", "b"), entry("/c", "c")];
-    let next = vec![entry("/b", "b"), entry("/a", "a"), entry("/c", "c")];
+    let previous = vec![
+        directory_entry_fixture("/a", "a"),
+        directory_entry_fixture("/b", "b"),
+        directory_entry_fixture("/c", "c"),
+    ];
+    let next = vec![
+        directory_entry_fixture("/b", "b"),
+        directory_entry_fixture("/a", "a"),
+        directory_entry_fixture("/c", "c"),
+    ];
     let patch = classify_patch(ClassifyPatchInput {
-        pane_id: "left",
+        pane_id: LEFT_PANE,
         tab_id: "tab-1",
         path: "/dir",
         previous_baseline: baseline(0),
@@ -383,10 +423,13 @@ fn classify_patch_falls_back_to_replace_view_when_changed_path_missing_from_next
     // Reported "changed" path is not even present in next_view (e.g. it was
     // both changed and then immediately removed by a later event) — cannot
     // resolve to a single delta.
-    let previous = vec![entry("/a", "a"), entry("/b", "b")];
-    let next = vec![entry("/a", "a")];
+    let previous = vec![
+        directory_entry_fixture("/a", "a"),
+        directory_entry_fixture("/b", "b"),
+    ];
+    let next = vec![directory_entry_fixture("/a", "a")];
     let patch = classify_patch(ClassifyPatchInput {
-        pane_id: "left",
+        pane_id: LEFT_PANE,
         tab_id: "tab-1",
         path: "/dir",
         previous_baseline: baseline(0),
@@ -404,29 +447,29 @@ fn classify_patch_falls_back_to_replace_view_when_changed_path_missing_from_next
 #[test]
 fn session_patch_accessors_cover_replace_view_and_metadata_only() {
     let replace = SessionPatch::ReplaceView {
-        pane_id: "left".to_string(),
+        pane_id: LEFT_PANE.to_string(),
         tab_id: "tab-1".to_string(),
         path: "/dir".to_string(),
         previous_baseline: baseline(0),
         next_baseline: baseline(1),
         total_rows: 5,
     };
-    assert_eq!(replace.pane_id(), "left");
+    assert_eq!(replace.pane_id(), LEFT_PANE);
     assert_eq!(replace.tab_id(), "tab-1");
     assert_eq!(replace.path(), "/dir");
     assert_eq!(replace.required_baseline(), baseline(0));
 
     let metadata_only = SessionPatch::MetadataOnly {
-        pane_id: "right".to_string(),
+        pane_id: RIGHT_PANE.to_string(),
         tab_id: "tab-2".to_string(),
         path: "/other".to_string(),
         baseline: baseline(3),
         updates: vec![MetadataDelta {
             path: "/other/file".to_string(),
-            entry: entry("/other/file", "file"),
+            entry: directory_entry_fixture("/other/file", "file"),
         }],
     };
-    assert_eq!(metadata_only.pane_id(), "right");
+    assert_eq!(metadata_only.pane_id(), RIGHT_PANE);
     assert_eq!(metadata_only.tab_id(), "tab-2");
     assert_eq!(metadata_only.path(), "/other");
     assert_eq!(metadata_only.required_baseline(), baseline(3));
@@ -435,7 +478,7 @@ fn session_patch_accessors_cover_replace_view_and_metadata_only() {
 #[test]
 fn session_patch_serializes_with_camel_case_mode_tag() {
     let patch = SessionPatch::Delta {
-        pane_id: "left".to_string(),
+        pane_id: LEFT_PANE.to_string(),
         tab_id: "tab-1".to_string(),
         path: "/dir".to_string(),
         previous_baseline: baseline(0),
@@ -443,7 +486,7 @@ fn session_patch_serializes_with_camel_case_mode_tag() {
         total_rows: 1,
         deltas: vec![RowDelta::Inserted {
             row_index: 0,
-            entry: entry("/a", "a"),
+            entry: directory_entry_fixture("/a", "a"),
         }],
     };
     let json = serde_json::to_string(&patch).expect("serialize");

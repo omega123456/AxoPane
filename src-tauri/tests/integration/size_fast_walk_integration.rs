@@ -7,6 +7,7 @@ use std::sync::{Arc, Barrier, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::common::fs_fixtures::TempTree;
 use axopane_lib::resource_coordinator::parallelism::{walker_helper_budget, walker_job_threads};
 use axopane_lib::size::fast_walk::{
     DirHook, DirRecord, HelperThreadCounts, INDEX_EXCLUDED_ROOTS, Qos, WalkOptions,
@@ -16,7 +17,6 @@ use axopane_lib::size::index::names::PackedNames;
 use axopane_lib::size::index::platform::DATA_VOLUME_PREFIX;
 use axopane_lib::size::manual::{ManualSizeError, calculate};
 use axopane_lib::traversal::{TraversalOptions, walk};
-use tempfile::tempdir;
 
 fn options() -> WalkOptions {
     WalkOptions::new(Arc::new(AtomicBool::new(false)), None)
@@ -79,8 +79,8 @@ fn records(root: &Path, options: &WalkOptions) -> HashMap<PathBuf, DirRecord> {
 
 #[test]
 fn subtree_total_matches_the_previous_walker_with_multi_fill_buffers() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
+    let fixture = TempTree::new();
+    let root = fixture.root();
     seed_tree(root);
     let expected = previous_total(root);
     assert_eq!(
@@ -110,8 +110,8 @@ fn subtree_total_matches_the_previous_walker_with_multi_fill_buffers() {
 
 #[test]
 fn manual_sizing_preserves_root_edge_cases() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
+    let fixture = TempTree::new();
+    let root = fixture.root();
     seed_tree(root);
     let cancel = Arc::new(AtomicBool::new(false));
     let timeout = Duration::from_secs(5);
@@ -153,8 +153,8 @@ fn manual_sizing_preserves_root_edge_cases() {
 
 #[test]
 fn cancellation_mid_read_and_an_expired_deadline_stop_the_walk() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
+    let fixture = TempTree::new();
+    let root = fixture.root();
     seed_tree(root);
 
     let mut cancelling = options();
@@ -180,8 +180,8 @@ fn cancellation_mid_read_and_an_expired_deadline_stop_the_walk() {
 
 #[test]
 fn vanished_directories_are_skipped_without_failing() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
+    let fixture = TempTree::new();
+    let root = fixture.root();
     seed_tree(root);
     let expected = previous_total(root) - 200 - 3000;
 
@@ -203,8 +203,8 @@ fn vanished_directories_are_skipped_without_failing() {
 
 #[test]
 fn per_directory_records_carry_direct_bytes_and_sum_to_the_total() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
+    let fixture = TempTree::new();
+    let root = fixture.root();
     seed_tree(root);
     let mut options = options();
     options.hooks.buffer_size = 512;
@@ -238,10 +238,10 @@ fn per_directory_records_carry_direct_bytes_and_sum_to_the_total() {
 
 #[test]
 fn index_walks_stop_at_exclusions_and_device_boundaries() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
+    let fixture = TempTree::new();
+    let root = fixture.root();
     seed_tree(root);
-    fs::create_dir_all(root.join("Volumes/External/deep")).expect("volumes");
+    fixture.dir("Volumes/External/deep");
     fs::write(root.join("Volumes/External/deep/big.bin"), vec![1_u8; 5000]).expect("big");
 
     let index = options().with_index_boundaries();
@@ -298,8 +298,8 @@ fn index_walks_stop_at_exclusions_and_device_boundaries() {
 
 #[test]
 fn single_directory_listing_reports_bytes_subdirs_and_denial() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
+    let fixture = TempTree::new();
+    let root = fixture.root();
     seed_tree(root);
     let mut options = options();
     options.hooks.buffer_size = 512;
@@ -347,10 +347,10 @@ fn listed_names(names: Option<&PackedNames>) -> Vec<String> {
 
 #[test]
 fn file_names_are_collected_sorted_only_for_index_walks_and_never_list_symlinks() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
+    let fixture = TempTree::new();
+    let root = fixture.root();
     seed_tree(root);
-    fs::write(root.join(".hidden"), b"h").expect("hidden file");
+    fixture.write(".hidden", b"h");
     let mut manual = options();
     manual.hooks.buffer_size = 512;
     assert!(!manual.collect_file_names, "manual size jobs opt out");
@@ -404,8 +404,8 @@ fn park_at(parked_root: PathBuf, entered: Arc<Barrier>, release: Arc<Barrier>) -
 
 #[test]
 fn concurrent_jobs_never_exceed_the_process_helper_cap() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path().to_path_buf();
+    let fixture = TempTree::new();
+    let root = fixture.root().to_path_buf();
     seed_tree(&root);
     let expected = previous_total(&root);
 
@@ -449,8 +449,8 @@ fn concurrent_jobs_never_exceed_the_process_helper_cap() {
 
 #[test]
 fn a_panicking_record_callback_aborts_the_walk_instead_of_hanging() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
+    let fixture = TempTree::new();
+    let root = fixture.root();
     seed_tree(root);
 
     let outcome = std::panic::catch_unwind(|| {

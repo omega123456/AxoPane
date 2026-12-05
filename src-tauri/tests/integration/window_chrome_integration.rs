@@ -4,18 +4,10 @@ use axopane_lib::window_chrome::{
     MICA_MIN_BUILD, WindowBackdrop, apply_backdrop, backdrop_for_build, current_backdrop,
     native_theme,
 };
-use tauri::test::{MockRuntime, mock_builder, mock_context, noop_assets};
-use tauri::{Theme, WebviewWindow};
+use tauri::Theme;
+use tauri::test::mock_builder;
 
-fn mock_window() -> (tauri::App<MockRuntime>, WebviewWindow<MockRuntime>) {
-    let app = mock_builder()
-        .build(mock_context(noop_assets()))
-        .expect("mock app");
-    let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
-        .build()
-        .expect("webview");
-    (app, window)
-}
+use crate::common::ipc_harness::mock_window;
 
 #[test]
 fn mica_needs_a_windows_11_build() {
@@ -55,20 +47,20 @@ fn native_theme_follows_the_os_unless_light_or_dark() {
 #[cfg(feature = "test-utils")]
 #[test]
 fn tests_always_get_the_solid_backdrop() {
-    let (_app, window) = mock_window();
+    let window = mock_window(mock_builder());
 
-    assert_eq!(apply_backdrop(&window), WindowBackdrop::Solid);
+    assert_eq!(apply_backdrop(&window.webview), WindowBackdrop::Solid);
     assert_eq!(current_backdrop(), WindowBackdrop::Solid);
     assert_eq!(commands::get_window_backdrop(), WindowBackdrop::Solid);
 }
 
 #[test]
 fn set_window_theme_accepts_light_dark_and_system() {
-    let (_app, window) = mock_window();
+    let window = mock_window(mock_builder());
 
     for theme in [Some("light"), Some("dark"), None] {
         commands::set_window_theme(
-            window.clone(),
+            window.webview.clone(),
             SetWindowThemeRequest {
                 theme: theme.map(str::to_string),
             },

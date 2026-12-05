@@ -6,39 +6,19 @@ use std::time::{Duration, Instant};
 
 use axopane_lib::ops::manifest::ProgressiveManifest;
 use axopane_lib::ops::{
-    ConflictDecision, ConflictInfo, ConflictResolution, CurrentFileProgress, OpItem, OpKind,
-    OpRuntime, OpState, OpStatus, OpsService, RateSample, TreeCopy, WorkerContext,
-    archive_root_name_for_tests, archive_stem_for_item_for_tests, begin_file_progress_for_tests,
-    copy_dir_recursive, copy_file_with_progress, copy_path, delete_path_with_progress, move_path,
+    ConflictInfo, ConflictResolution, CurrentFileProgress, OpItem, OpKind, OpRuntime, OpState,
+    OpStatus, OpsService, RateSample, TreeCopy, archive_root_name_for_tests,
+    archive_stem_for_item_for_tests, begin_file_progress_for_tests, copy_dir_recursive,
+    copy_file_with_progress, copy_path, delete_path_with_progress, move_path,
     process_item_for_tests,
 };
-use axopane_lib::volumes::VolumeInfo;
 
+use crate::common::fs_fixtures::TempTree;
+use crate::common::ops::{WorkerHarness, item, op_state, skip_decision, volume};
 use crate::common::wait::{WAIT_TIMEOUT, wait_until};
-
-fn item(path: &str, name: &str) -> OpItem {
-    OpItem {
-        source_path: path.to_string(),
-        name: name.to_string(),
-        size_bytes: 10,
-    }
-}
-
-fn volume(root: &str) -> VolumeInfo {
-    VolumeInfo {
-        mount_root: root.to_string(),
-        label: root.to_string(),
-        total_bytes: 1,
-        free_bytes: 1,
-        is_network: false,
-        is_removable: false,
-    }
-}
 
 fn state() -> OpState {
     OpState {
-        id: "op-1".to_string(),
-        kind: OpKind::Copy,
         destination_dir: PathBuf::from("dest"),
         items: vec![item(
             if cfg!(windows) {
@@ -49,12 +29,8 @@ fn state() -> OpState {
             "alpha.txt",
         )],
         volumes: HashSet::from(["c:".to_string()]),
-        status: OpStatus::Active,
         total_items: 1,
         total_bytes: 100,
-        cancel: Arc::new(AtomicBool::new(false)),
-        pause: Arc::new(AtomicBool::new(false)),
-        skip: Arc::new(AtomicBool::new(false)),
         runtime: OpRuntime {
             completed_items: 0,
             copied_bytes: 40,
@@ -82,36 +58,8 @@ fn state() -> OpState {
             apply_to_all: Some(ConflictResolution::Skip),
             rename_to: Some("alpha (1).txt".to_string()),
         },
+        ..op_state("op-1", OpKind::Copy)
     }
-}
-
-fn worker_context(
-    state: OpState,
-) -> (
-    Arc<Mutex<OpState>>,
-    Arc<std::sync::Condvar>,
-    WorkerContext<'static>,
-) {
-    let shared_operation = Arc::new(Mutex::new(state));
-    let resolver = Arc::new(std::sync::Condvar::new());
-    let progress: Option<Arc<dyn Fn(axopane_lib::ops::OpProgress) + Send + Sync>> = None;
-    let instant_now: Arc<dyn Fn() -> Instant + Send + Sync> = Arc::new(Instant::now);
-
-    let shared_operation_ref = Box::leak(Box::new(shared_operation.clone()));
-    let resolver_ref = Box::leak(Box::new(resolver.clone()));
-    let progress_ref = Box::leak(Box::new(progress));
-    let instant_now_ref = Box::leak(Box::new(instant_now));
-
-    let context = WorkerContext {
-        shared_operation: shared_operation_ref,
-        resolver: resolver_ref,
-        progress: progress_ref,
-        start: Instant::now(),
-        rate_window: Duration::from_secs(1),
-        instant_now: instant_now_ref,
-    };
-
-    (shared_operation, resolver, context)
 }
 
 type ConflictEmitter = Arc<dyn Fn(ConflictInfo) + Send + Sync>;
@@ -165,10 +113,9 @@ fn without_conflict(state: OpState) -> OpState {
 }
 
 fn process_only_item(state: OpState, emitter: Option<ConflictEmitter>) -> Arc<Mutex<OpState>> {
-    let (operation, _resolver, context) = worker_context(state);
-    let item = operation.lock().expect("operation lock").items[0].clone();
-    process_item_for_tests(&context, &item, emitter);
-    operation
+    let harness = WorkerHarness::new(state);
+    process_item_for_tests(&harness.context(), &harness.first_item(), emitter);
+    harness.shared_operation
 }
 
 fn process_resolving_conflict(
@@ -176,9 +123,10 @@ fn process_resolving_conflict(
     resolution: ConflictResolution,
     emitter: Option<ConflictEmitter>,
 ) -> Arc<Mutex<OpState>> {
-    let (operation, resolver, context) = worker_context(state);
-    let item = operation.lock().expect("operation lock").items[0].clone();
-    let deciding_operation = operation.clone();
+    let harness = WorkerHarness::new(state);
+    let item = harness.first_item();
+    let deciding_operation = harness.shared_operation.clone();
+    let resolver = harness.resolver.clone();
     std::thread::spawn(move || {
         wait_until(
             WAIT_TIMEOUT,
@@ -192,8 +140,8 @@ fn process_resolving_conflict(
             .conflict_resolution = Some(resolution);
         resolver.notify_all();
     });
-    process_item_for_tests(&context, &item, emitter);
-    operation
+    process_item_for_tests(&harness.context(), &item, emitter);
+    harness.shared_operation
 }
 
 fn completed_items(operation: &Arc<Mutex<OpState>>) -> u64 {
@@ -330,9 +278,9 @@ fn ops_service_helpers_cover_default_emitters_and_volume_mapping() {
 
 #[test]
 fn file_operation_helpers_copy_and_move_paths_directly() {
-    let fixture = tempfile::tempdir().expect("temp dir");
-    let source_dir = fixture.path().join("source");
-    let dest_dir = fixture.path().join("dest");
+    let fixture = TempTree::new();
+    let source_dir = fixture.root().join("source");
+    let dest_dir = fixture.root().join("dest");
     std::fs::create_dir_all(&source_dir).expect("source dir");
     std::fs::create_dir_all(&dest_dir).expect("dest dir");
 
@@ -342,18 +290,8 @@ fn file_operation_helpers_copy_and_move_paths_directly() {
     std::fs::create_dir(&nested_dir).expect("nested dir");
     std::fs::write(nested_dir.join("beta.txt"), b"beta").expect("nested file");
 
-    let shared_operation = Arc::new(Mutex::new(state()));
-    let resolver = Arc::new(std::sync::Condvar::new());
-    let progress: Option<Arc<dyn Fn(axopane_lib::ops::OpProgress) + Send + Sync>> = None;
-    let instant_now: Arc<dyn Fn() -> Instant + Send + Sync> = Arc::new(Instant::now);
-    let context = WorkerContext {
-        shared_operation: &shared_operation,
-        resolver: &resolver,
-        progress: &progress,
-        start: Instant::now(),
-        rate_window: Duration::from_secs(1),
-        instant_now: &instant_now,
-    };
+    let harness = WorkerHarness::new(state());
+    let context = harness.context();
 
     copy_file_with_progress(&source_file, &dest_dir.join("copied.txt"), &context)
         .expect("copy file");
@@ -387,7 +325,7 @@ fn file_operation_helpers_copy_and_move_paths_directly() {
         b"alpha"
     );
 
-    let source_dir_for_move = fixture.path().join("source-move");
+    let source_dir_for_move = fixture.root().join("source-move");
     std::fs::create_dir(&source_dir_for_move).expect("source move dir");
     std::fs::write(source_dir_for_move.join("gamma.txt"), b"gamma").expect("source move file");
     let moved_dir = dest_dir.join("moved-tree");
@@ -401,9 +339,9 @@ fn file_operation_helpers_copy_and_move_paths_directly() {
 
 #[test]
 fn file_operation_helpers_respect_cancellation_before_copying() {
-    let fixture = tempfile::tempdir().expect("temp dir");
-    let source_dir = fixture.path().join("source");
-    let dest_dir = fixture.path().join("dest");
+    let fixture = TempTree::new();
+    let source_dir = fixture.root().join("source");
+    let dest_dir = fixture.root().join("dest");
     std::fs::create_dir_all(&source_dir).expect("source dir");
     std::fs::create_dir_all(&dest_dir).expect("dest dir");
 
@@ -416,18 +354,8 @@ fn file_operation_helpers_respect_cancellation_before_copying() {
         .cancel
         .store(true, std::sync::atomic::Ordering::Relaxed);
 
-    let shared_operation = Arc::new(Mutex::new(cancelled_state));
-    let resolver = Arc::new(std::sync::Condvar::new());
-    let progress: Option<Arc<dyn Fn(axopane_lib::ops::OpProgress) + Send + Sync>> = None;
-    let instant_now: Arc<dyn Fn() -> Instant + Send + Sync> = Arc::new(Instant::now);
-    let context = WorkerContext {
-        shared_operation: &shared_operation,
-        resolver: &resolver,
-        progress: &progress,
-        start: Instant::now(),
-        rate_window: Duration::from_secs(1),
-        instant_now: &instant_now,
-    };
+    let harness = WorkerHarness::new(cancelled_state);
+    let context = harness.context();
 
     copy_file_with_progress(&source_file, &dest_dir.join("cancelled.txt"), &context)
         .expect("cancelled file copy");
@@ -446,8 +374,8 @@ fn file_operation_helpers_respect_cancellation_before_copying() {
 
 #[test]
 fn file_operation_helpers_delete_paths_with_progress_directly() {
-    let fixture = tempfile::tempdir().expect("temp dir");
-    let root = fixture.path();
+    let fixture = TempTree::new();
+    let root = fixture.root();
     let file = root.join("delete-file.txt");
     let dir = root.join("delete-dir");
     std::fs::write(&file, b"alpha").expect("file");
@@ -458,18 +386,9 @@ fn file_operation_helpers_delete_paths_with_progress_directly() {
     delete_state.kind = OpKind::Delete;
     delete_state.total_bytes = 0;
     delete_state.runtime.copied_bytes = 0;
-    let shared_operation = Arc::new(Mutex::new(delete_state));
-    let resolver = Arc::new(std::sync::Condvar::new());
-    let progress: Option<Arc<dyn Fn(axopane_lib::ops::OpProgress) + Send + Sync>> = None;
-    let instant_now: Arc<dyn Fn() -> Instant + Send + Sync> = Arc::new(Instant::now);
-    let context = WorkerContext {
-        shared_operation: &shared_operation,
-        resolver: &resolver,
-        progress: &progress,
-        start: Instant::now(),
-        rate_window: Duration::from_secs(1),
-        instant_now: &instant_now,
-    };
+    let harness = WorkerHarness::new(delete_state);
+    let shared_operation = &harness.shared_operation;
+    let context = harness.context();
 
     delete_path_with_progress(&file, true, &context).expect("delete file");
     delete_path_with_progress(&dir, true, &context).expect("delete dir");
@@ -498,8 +417,8 @@ fn file_operation_helpers_delete_paths_with_progress_directly() {
 fn file_operation_helpers_delete_a_folder_containing_symlinks() {
     use std::os::unix::fs::symlink;
 
-    let fixture = tempfile::tempdir().expect("temp dir");
-    let root = fixture.path();
+    let fixture = TempTree::new();
+    let root = fixture.root();
     let target_dir = root.join("target-dir");
     let target_file = root.join("target-file.txt");
     std::fs::create_dir(&target_dir).expect("target dir");
@@ -513,18 +432,8 @@ fn file_operation_helpers_delete_a_folder_containing_symlinks() {
 
     let mut delete_state = state();
     delete_state.kind = OpKind::Delete;
-    let shared_operation = Arc::new(Mutex::new(delete_state));
-    let resolver = Arc::new(std::sync::Condvar::new());
-    let progress: Option<Arc<dyn Fn(axopane_lib::ops::OpProgress) + Send + Sync>> = None;
-    let instant_now: Arc<dyn Fn() -> Instant + Send + Sync> = Arc::new(Instant::now);
-    let context = WorkerContext {
-        shared_operation: &shared_operation,
-        resolver: &resolver,
-        progress: &progress,
-        start: Instant::now(),
-        rate_window: Duration::from_secs(1),
-        instant_now: &instant_now,
-    };
+    let harness = WorkerHarness::new(delete_state);
+    let context = harness.context();
 
     delete_path_with_progress(&container, true, &context).expect("delete container with symlinks");
 
@@ -538,23 +447,13 @@ fn file_operation_helpers_delete_a_folder_containing_symlinks() {
 
 #[test]
 fn file_operation_helpers_surface_io_errors_directly() {
-    let fixture = tempfile::tempdir().expect("temp dir");
-    let root = fixture.path();
+    let fixture = TempTree::new();
+    let root = fixture.root();
     let dest_dir = root.join("dest");
     std::fs::create_dir(&dest_dir).expect("dest dir");
 
-    let shared_operation = Arc::new(Mutex::new(state()));
-    let resolver = Arc::new(std::sync::Condvar::new());
-    let progress: Option<Arc<dyn Fn(axopane_lib::ops::OpProgress) + Send + Sync>> = None;
-    let instant_now: Arc<dyn Fn() -> Instant + Send + Sync> = Arc::new(Instant::now);
-    let context = WorkerContext {
-        shared_operation: &shared_operation,
-        resolver: &resolver,
-        progress: &progress,
-        start: Instant::now(),
-        rate_window: Duration::from_secs(1),
-        instant_now: &instant_now,
-    };
+    let harness = WorkerHarness::new(state());
+    let context = harness.context();
 
     let missing_file = root.join("missing.txt");
     let copy_error = copy_path(&missing_file, &dest_dir.join("copy.txt"), &context)
@@ -590,8 +489,8 @@ fn file_operation_helpers_surface_io_errors_directly() {
 /// target's parent a plain file is what makes directory creation itself fail.
 #[test]
 fn copy_dir_recursive_surfaces_create_dir_all_errors_for_the_target() {
-    let fixture = tempfile::tempdir().expect("temp dir");
-    let root = fixture.path();
+    let fixture = TempTree::new();
+    let root = fixture.root();
     let source_dir = root.join("source");
     std::fs::create_dir_all(&source_dir).expect("source dir");
 
@@ -599,18 +498,8 @@ fn copy_dir_recursive_surfaces_create_dir_all_errors_for_the_target() {
     std::fs::write(&blocker, b"not a directory").expect("blocker file");
     let target = blocker.join("nested-target");
 
-    let shared_operation = Arc::new(Mutex::new(state()));
-    let resolver = Arc::new(std::sync::Condvar::new());
-    let progress: Option<Arc<dyn Fn(axopane_lib::ops::OpProgress) + Send + Sync>> = None;
-    let instant_now: Arc<dyn Fn() -> Instant + Send + Sync> = Arc::new(Instant::now);
-    let context = WorkerContext {
-        shared_operation: &shared_operation,
-        resolver: &resolver,
-        progress: &progress,
-        start: Instant::now(),
-        rate_window: Duration::from_secs(1),
-        instant_now: &instant_now,
-    };
+    let harness = WorkerHarness::new(state());
+    let context = harness.context();
 
     let mut visited = HashSet::from([source_dir.clone()]);
     let tree = TreeCopy {
@@ -631,8 +520,8 @@ fn copy_dir_recursive_surfaces_create_dir_all_errors_for_the_target() {
 fn delete_path_with_progress_surfaces_read_dir_and_remove_dir_errors_for_directories() {
     use std::os::unix::fs::PermissionsExt;
 
-    let fixture = tempfile::tempdir().expect("temp dir");
-    let root = fixture.path();
+    let fixture = TempTree::new();
+    let root = fixture.root();
 
     // `delete_dir_recursive`'s own `fs::read_dir(source)` closure: the
     // directory itself is readable via `symlink_metadata` (which doesn't
@@ -644,18 +533,8 @@ fn delete_path_with_progress_surfaces_read_dir_and_remove_dir_errors_for_directo
 
     let mut delete_state = state();
     delete_state.kind = OpKind::Delete;
-    let shared_operation = Arc::new(Mutex::new(delete_state));
-    let resolver = Arc::new(std::sync::Condvar::new());
-    let progress: Option<Arc<dyn Fn(axopane_lib::ops::OpProgress) + Send + Sync>> = None;
-    let instant_now: Arc<dyn Fn() -> Instant + Send + Sync> = Arc::new(Instant::now);
-    let context = WorkerContext {
-        shared_operation: &shared_operation,
-        resolver: &resolver,
-        progress: &progress,
-        start: Instant::now(),
-        rate_window: Duration::from_secs(1),
-        instant_now: &instant_now,
-    };
+    let harness = WorkerHarness::new(delete_state);
+    let context = harness.context();
 
     if denied {
         let read_dir_error = delete_path_with_progress(&unreadable_dir, false, &context)
@@ -692,8 +571,8 @@ fn delete_path_with_progress_surfaces_read_dir_and_remove_dir_errors_for_directo
 
 #[test]
 fn process_item_test_hook_deletes_an_item() {
-    let fixture = tempfile::tempdir().expect("temp dir");
-    let delete_source = fixture.path().join("delete.txt");
+    let fixture = TempTree::new();
+    let delete_source = fixture.root().join("delete.txt");
     std::fs::write(&delete_source, b"delete").expect("delete source");
 
     let delete_state = single_item_state(
@@ -708,11 +587,11 @@ fn process_item_test_hook_deletes_an_item() {
 
 #[test]
 fn process_item_test_hook_compresses_then_extracts_a_folder() {
-    let fixture = tempfile::tempdir().expect("temp dir");
-    let source_dir = fixture.path().join("payload");
+    let fixture = TempTree::new();
+    let source_dir = fixture.root().join("payload");
     std::fs::create_dir_all(&source_dir).expect("source dir");
     std::fs::write(source_dir.join("inside.txt"), b"payload").expect("inside");
-    let archive_path = fixture.path().join("payload.zip");
+    let archive_path = fixture.root().join("payload.zip");
 
     let compress_state = single_item_state(
         OpKind::Compress,
@@ -723,7 +602,7 @@ fn process_item_test_hook_compresses_then_extracts_a_folder() {
     assert!(archive_path.exists());
     assert_eq!(completed_items(&compress_operation), 1);
 
-    let extract_root = fixture.path().join("extract");
+    let extract_root = fixture.root().join("extract");
     let extract_state = single_item_state(
         OpKind::Extract,
         extract_root.clone(),
@@ -739,8 +618,8 @@ fn process_item_test_hook_compresses_then_extracts_a_folder() {
 
 #[test]
 fn process_item_test_hook_refuses_to_move_a_folder_into_itself() {
-    let fixture = tempfile::tempdir().expect("temp dir");
-    let source_tree = fixture.path().join("tree");
+    let fixture = TempTree::new();
+    let source_tree = fixture.root().join("tree");
     let nested_dest = source_tree.join("nested");
     std::fs::create_dir_all(&nested_dest).expect("nested");
     std::fs::write(source_tree.join("top.txt"), b"top").expect("top");
@@ -752,13 +631,13 @@ fn process_item_test_hook_refuses_to_move_a_folder_into_itself() {
 
 #[test]
 fn process_item_compresses_every_selected_item_into_one_archive() {
-    let fixture = tempfile::tempdir().expect("temp dir");
-    let folder = fixture.path().join("folder");
+    let fixture = TempTree::new();
+    let folder = fixture.root().join("folder");
     std::fs::create_dir_all(&folder).expect("folder");
     std::fs::write(folder.join("inside.txt"), b"inside").expect("inside");
-    let file = fixture.path().join("file.txt");
+    let file = fixture.root().join("file.txt");
     std::fs::write(&file, b"file").expect("file");
-    let archive_path = fixture.path().join("bundle.zip");
+    let archive_path = fixture.root().join("bundle.zip");
 
     let mut compress_state = state();
     compress_state.kind = OpKind::Compress;
@@ -772,7 +651,9 @@ fn process_item_compresses_every_selected_item_into_one_archive() {
             size_bytes: 0,
         })
         .collect();
-    let (compress_operation, _resolver, context) = worker_context(compress_state);
+    let harness = WorkerHarness::new(compress_state);
+    let compress_operation = &harness.shared_operation;
+    let context = harness.context();
     let items = compress_operation
         .lock()
         .expect("compress lock")
@@ -795,11 +676,11 @@ fn process_item_compresses_every_selected_item_into_one_archive() {
 
 #[test]
 fn ops_service_test_hooks_run_operations_to_their_terminal_status() {
-    let fixture = tempfile::tempdir().expect("temp dir");
-    let done_source = fixture.path().join("done.txt");
+    let fixture = TempTree::new();
+    let done_source = fixture.root().join("done.txt");
     std::fs::write(&done_source, b"done").expect("done");
-    let failed_source = fixture.path().join("missing.txt");
-    let cancelled_source = fixture.path().join("cancelled.txt");
+    let failed_source = fixture.root().join("missing.txt");
+    let cancelled_source = fixture.root().join("cancelled.txt");
     std::fs::write(&cancelled_source, b"cancelled").expect("cancelled");
 
     let service = OpsService::new(Duration::from_millis(10));
@@ -814,7 +695,7 @@ fn ops_service_test_hooks_run_operations_to_their_terminal_status() {
     service.insert_op_for_tests(queued_state(QueuedOp {
         id: "op-2",
         kind: OpKind::Copy,
-        destination_dir: fixture.path().join("dest"),
+        destination_dir: fixture.root().join("dest"),
         source: &failed_source,
         size_bytes: 7,
         volume: "beta",
@@ -842,7 +723,7 @@ fn ops_service_test_hooks_run_operations_to_their_terminal_status() {
 
 #[test]
 fn ops_service_release_and_reschedule_starts_the_next_pending_operation() {
-    let fixture = tempfile::tempdir().expect("temp dir");
+    let fixture = TempTree::new();
     let reschedule_service = OpsService::new(Duration::from_millis(10));
     let removed = Arc::new(Mutex::new(Vec::<String>::new()));
     let removed_sink = removed.clone();
@@ -850,8 +731,8 @@ fn ops_service_release_and_reschedule_starts_the_next_pending_operation() {
         removed_sink.lock().expect("removed lock").push(id);
     }));
 
-    let completed_file = fixture.path().join("completed.txt");
-    let pending_file = fixture.path().join("pending.txt");
+    let completed_file = fixture.root().join("completed.txt");
+    let pending_file = fixture.root().join("pending.txt");
     std::fs::write(&completed_file, b"done").expect("completed");
     std::fs::write(&pending_file, b"wait").expect("pending");
     reschedule_service.insert_op_for_tests(OpState {
@@ -901,11 +782,11 @@ fn ops_service_release_and_reschedule_starts_the_next_pending_operation() {
 
 #[test]
 fn process_item_test_hook_covers_conflict_skip_and_replace_paths() {
-    let fixture = tempfile::tempdir().expect("temp dir");
-    let dest = fixture.path().join("dest");
+    let fixture = TempTree::new();
+    let dest = fixture.root().join("dest");
     std::fs::create_dir_all(&dest).expect("dest");
 
-    let source_skip = fixture.path().join("skip.txt");
+    let source_skip = fixture.root().join("skip.txt");
     write_conflicting_pair(
         contents_at(&source_skip, b"incoming"),
         contents_at(&dest.join("skip.txt"), b"existing"),
@@ -922,7 +803,7 @@ fn process_item_test_hook_covers_conflict_skip_and_replace_paths() {
         b"existing"
     );
 
-    let source_replace = fixture.path().join("replace.txt");
+    let source_replace = fixture.root().join("replace.txt");
     write_conflicting_pair(
         contents_at(&source_replace, b"fresh"),
         contents_at(&dest.join("replace.txt"), b"stale"),
@@ -947,14 +828,7 @@ fn ops_service_methods_cover_terminal_and_noop_paths() {
 
     service.cancel_op("missing");
     service.retry_op("missing");
-    service.resolve_conflict(
-        "missing",
-        ConflictDecision {
-            resolution: ConflictResolution::Skip,
-            apply_to_all: false,
-            rename_to: None,
-        },
-    );
+    service.resolve_conflict("missing", skip_decision());
     service.run_operation_for_tests("missing");
     service.release_and_reschedule_for_tests("missing");
 
@@ -979,14 +853,7 @@ fn ops_service_methods_cover_terminal_and_noop_paths() {
     });
 
     service.cancel_op("completed");
-    service.resolve_conflict(
-        "active",
-        ConflictDecision {
-            resolution: ConflictResolution::Skip,
-            apply_to_all: false,
-            rename_to: None,
-        },
-    );
+    service.resolve_conflict("active", skip_decision());
     service.retry_op("pending");
 
     assert_eq!(status_of(&service, "completed"), OpStatus::Completed);
@@ -996,9 +863,9 @@ fn ops_service_methods_cover_terminal_and_noop_paths() {
 
 #[test]
 fn process_item_test_hook_covers_cancelled_and_error_paths() {
-    let fixture = tempfile::tempdir().expect("temp dir");
+    let fixture = TempTree::new();
 
-    let delete_source = fixture.path().join("delete.txt");
+    let delete_source = fixture.root().join("delete.txt");
     std::fs::write(&delete_source, b"delete").expect("delete source");
     let cancelled_delete = OpState {
         cancel: Arc::new(AtomicBool::new(true)),
@@ -1012,12 +879,12 @@ fn process_item_test_hook_covers_cancelled_and_error_paths() {
     assert!(delete_source.exists());
     assert_eq!(completed_items(&delete_operation), 0);
 
-    let source_dir = fixture.path().join("source");
+    let source_dir = fixture.root().join("source");
     std::fs::create_dir_all(&source_dir).expect("source dir");
     std::fs::write(source_dir.join("inside.txt"), b"payload").expect("inside");
     let bad_compress = single_item_state(
         OpKind::Compress,
-        fixture.path().join("archive.txt"),
+        fixture.root().join("archive.txt"),
         source_file(&source_dir, 0),
     );
     assert!(error_mentions(
@@ -1025,11 +892,11 @@ fn process_item_test_hook_covers_cancelled_and_error_paths() {
         ".zip"
     ));
 
-    let source_text = fixture.path().join("plain.txt");
+    let source_text = fixture.root().join("plain.txt");
     std::fs::write(&source_text, b"plain").expect("plain");
     let bad_extract = single_item_state(
         OpKind::Extract,
-        fixture.path().join("extract"),
+        fixture.root().join("extract"),
         source_file(&source_text, 0),
     );
     assert!(error_mentions(
@@ -1040,12 +907,12 @@ fn process_item_test_hook_covers_cancelled_and_error_paths() {
 
 #[test]
 fn process_item_test_hook_covers_conflict_emitter_and_apply_to_all() {
-    let fixture = tempfile::tempdir().expect("temp dir");
-    let dest = fixture.path().join("dest");
+    let fixture = TempTree::new();
+    let dest = fixture.root().join("dest");
     std::fs::create_dir_all(&dest).expect("dest");
 
     let emitted = Arc::new(Mutex::new(Vec::<ConflictInfo>::new()));
-    let source_emit = fixture.path().join("emit.txt");
+    let source_emit = fixture.root().join("emit.txt");
     write_conflicting_pair(
         contents_at(&source_emit, b"fresh"),
         contents_at(&dest.join("emit.txt"), b"existing"),
@@ -1066,7 +933,7 @@ fn process_item_test_hook_covers_conflict_emitter_and_apply_to_all() {
         b"fresh"
     );
 
-    let source_skip = fixture.path().join("blanket.txt");
+    let source_skip = fixture.root().join("blanket.txt");
     write_conflicting_pair(
         contents_at(&source_skip, b"skip"),
         contents_at(&dest.join("blanket.txt"), b"existing"),
@@ -1094,7 +961,9 @@ fn process_item_test_hook_covers_conflict_emitter_and_apply_to_all() {
 #[test]
 fn ops_test_hooks_cover_archive_name_fallback_paths() {
     let state = state();
-    let (shared_operation, _resolver, context) = worker_context(state);
+    let harness = WorkerHarness::new(state);
+    let shared_operation = &harness.shared_operation;
+    let context = harness.context();
 
     assert_eq!(
         archive_stem_for_item_for_tests(PathBuf::from("/").as_path()),
@@ -1131,8 +1000,8 @@ fn test_utils_run_is_a_safe_noop() {
 /// symlink correctly flagged) rather than the type staying dead scaffolding.
 #[test]
 fn copy_dir_recursive_populates_a_progressive_manifest_during_discovery() {
-    let fixture = tempfile::tempdir().expect("temp dir");
-    let root = fixture.path().join("source");
+    let fixture = TempTree::new();
+    let root = fixture.root().join("source");
     std::fs::create_dir_all(root.join("nested")).expect("source tree");
     std::fs::write(root.join("a.txt"), b"hello").expect("a.txt"); // 5 bytes
     std::fs::write(root.join("nested/b.txt"), b"worldly!").expect("b.txt"); // 8 bytes
@@ -1143,8 +1012,9 @@ fn copy_dir_recursive_populates_a_progressive_manifest_during_discovery() {
         symlink(root.join("a.txt"), root.join("nested/link.txt")).expect("symlink");
     }
 
-    let target = fixture.path().join("dest");
-    let (_shared_operation, _resolver, context) = worker_context(state());
+    let target = fixture.root().join("dest");
+    let harness = WorkerHarness::new(state());
+    let context = harness.context();
     // `copy_path_with_total_discovery` always canonicalizes the *walked*
     // source path itself before recursing (not just the `root` it passes
     // down), so mirror that here: on macOS the temp dir lives under a

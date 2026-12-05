@@ -12,14 +12,16 @@ use axopane_lib::native_menu::token_store::{IssuedInvocation, NativeMenuTokenSto
 use axopane_lib::native_menu::types::NativeMenuCanonicalActionKind;
 use axopane_lib::native_menu::unsupported::{self, UnsupportedNativeMenuProvider};
 
+use crate::common::native_menu::{FIXTURE_FILE, FIXTURE_FOLDER, file_request};
+
 fn fixture_folder_request(request_id: &str) -> LoadNativeMenuRequest {
     load_request(
         request_id,
         MenuTarget {
             kind: NativeMenuTargetKind::Folder,
-            target_path: Some("C:\\fixture"),
-            folder_path: Some("C:\\fixture"),
-            selected_paths: &["C:\\fixture"],
+            target_path: Some(FIXTURE_FOLDER),
+            folder_path: Some(FIXTURE_FOLDER),
+            selected_paths: &[FIXTURE_FOLDER],
         },
     )
 }
@@ -119,30 +121,30 @@ struct TargetMappingCase {
 const TARGET_MAPPING_CASES: [TargetMappingCase; 7] = [
     TargetMappingCase {
         kind: NativeMenuTargetKind::File,
-        target_path: Some("C:\\fixture\\report.txt"),
-        folder_path: "C:\\fixture",
-        selected_paths: &["C:\\fixture\\report.txt"],
+        target_path: Some(FIXTURE_FILE),
+        folder_path: FIXTURE_FOLDER,
+        selected_paths: &[FIXTURE_FILE],
         expected_first_id: "fixture-target-file",
     },
     TargetMappingCase {
         kind: NativeMenuTargetKind::Folder,
-        target_path: Some("C:\\fixture"),
-        folder_path: "C:\\fixture",
-        selected_paths: &["C:\\fixture"],
+        target_path: Some(FIXTURE_FOLDER),
+        folder_path: FIXTURE_FOLDER,
+        selected_paths: &[FIXTURE_FOLDER],
         expected_first_id: "fixture-target-folder",
     },
     TargetMappingCase {
         kind: NativeMenuTargetKind::Multi,
-        target_path: Some("C:\\fixture\\report.txt"),
-        folder_path: "C:\\fixture",
-        selected_paths: &["C:\\fixture\\report.txt", "C:\\fixture\\notes.txt"],
+        target_path: Some(FIXTURE_FILE),
+        folder_path: FIXTURE_FOLDER,
+        selected_paths: &[FIXTURE_FILE, "C:\\fixture\\notes.txt"],
         expected_first_id: "fixture-target-multi",
     },
     TargetMappingCase {
         kind: NativeMenuTargetKind::Mixed,
-        target_path: Some("C:\\fixture\\report.txt"),
-        folder_path: "C:\\fixture",
-        selected_paths: &["C:\\fixture\\report.txt", "C:\\fixture\\docs"],
+        target_path: Some(FIXTURE_FILE),
+        folder_path: FIXTURE_FOLDER,
+        selected_paths: &[FIXTURE_FILE, "C:\\fixture\\docs"],
         expected_first_id: "fixture-target-mixed",
     },
     TargetMappingCase {
@@ -155,15 +157,15 @@ const TARGET_MAPPING_CASES: [TargetMappingCase; 7] = [
     TargetMappingCase {
         kind: NativeMenuTargetKind::Background,
         target_path: None,
-        folder_path: "C:\\fixture",
+        folder_path: FIXTURE_FOLDER,
         selected_paths: &[],
         expected_first_id: "fixture-target-background",
     },
     TargetMappingCase {
         kind: NativeMenuTargetKind::Tree,
-        target_path: Some("C:\\fixture"),
-        folder_path: "C:\\fixture",
-        selected_paths: &["C:\\fixture"],
+        target_path: Some(FIXTURE_FOLDER),
+        folder_path: FIXTURE_FOLDER,
+        selected_paths: &[FIXTURE_FOLDER],
         expected_first_id: "fixture-target-tree",
     },
 ];
@@ -214,7 +216,7 @@ fn fake_provider_returns_an_empty_menu_for_tab_targets() {
             MenuTarget {
                 kind: NativeMenuTargetKind::Tab,
                 target_path: None,
-                folder_path: Some("C:\\fixture"),
+                folder_path: Some(FIXTURE_FOLDER),
                 selected_paths: &[],
             },
         ),
@@ -278,15 +280,7 @@ fn fake_provider_rejects_windows_shell_invocations_in_test_utils() {
 
     let status = provider.invoke(
         &ProviderInvocation::Windows {
-            request: load_request(
-                "req-windows",
-                MenuTarget {
-                    kind: NativeMenuTargetKind::File,
-                    target_path: Some("C:\\fixture\\report.txt"),
-                    folder_path: Some("C:\\fixture"),
-                    selected_paths: &["C:\\fixture\\report.txt"],
-                },
-            ),
+            request: file_request("req-windows", FIXTURE_FILE),
             command_path: vec![0, 1],
         },
         &executor,
@@ -308,15 +302,7 @@ fn fake_provider_rejects_modern_windows_invocations_in_test_utils() {
         &ProviderInvocation::WindowsModern {
             clsid: 0xB41DB860_64E4_11D2_9906_E49FADC173CA,
             packaged: true,
-            request: load_request(
-                "req-modern",
-                MenuTarget {
-                    kind: NativeMenuTargetKind::File,
-                    target_path: Some("C:\\fixture\\report.txt"),
-                    folder_path: Some("C:\\fixture"),
-                    selected_paths: &["C:\\fixture\\report.txt"],
-                },
-            ),
+            request: file_request("req-modern", FIXTURE_FILE),
             command_path: vec![0],
         },
         &executor,
@@ -334,18 +320,7 @@ fn unsupported_provider_returns_safe_statuses() {
     let provider = UnsupportedNativeMenuProvider;
     let executor = axopane_lib::native_menu::shell_executor::ShellExecutor::default();
 
-    let items = provider.load_menu(
-        &load_request(
-            "req-unsupported",
-            MenuTarget {
-                kind: NativeMenuTargetKind::File,
-                target_path: Some("C:\\fixture\\report.txt"),
-                folder_path: Some("C:\\fixture"),
-                selected_paths: &["C:\\fixture\\report.txt"],
-            },
-        ),
-        &executor,
-    );
+    let items = provider.load_menu(&file_request("req-unsupported", FIXTURE_FILE), &executor);
     assert!(items.is_empty());
 
     let invoke_status = provider.invoke(
@@ -357,11 +332,11 @@ fn unsupported_provider_returns_safe_statuses() {
     assert!(!invoke_status.handled);
     assert_eq!(invoke_status.message.as_deref(), Some("unsupported"));
 
-    let properties = unsupported::show_properties(&["C:\\fixture\\report.txt".to_string()]);
+    let properties = unsupported::show_properties(&[FIXTURE_FILE.to_string()]);
     assert!(!properties.handled);
     assert_eq!(properties.message.as_deref(), Some("unsupported"));
 
-    let open_with = unsupported::open_with("C:\\fixture\\report.txt");
+    let open_with = unsupported::open_with(FIXTURE_FILE);
     assert!(!open_with.handled);
     assert_eq!(open_with.message.as_deref(), Some("unsupported"));
 }

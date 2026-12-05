@@ -9,19 +9,18 @@ use axopane_lib::search::service::{
 use axopane_lib::search::source::FolderTreeSource;
 use axopane_lib::search::{SearchError, SearchScope};
 use axopane_lib::size::SizeService;
-use axopane_lib::size::everything::{
-    EverythingHandle, EverythingQuery, EverythingQueryResult, EverythingRow,
-};
+use axopane_lib::size::everything::{EverythingHandle, EverythingRow};
 use axopane_lib::size::index::IndexRead;
+use axopane_lib::size::index::names::FileNameStore;
 use axopane_lib::size::index::names::block::BLOCK_TARGET_BYTES;
 use axopane_lib::size::index::names::file::NAMES_FILE;
-use axopane_lib::size::index::names::{FileNameStore, PackedNames};
 use axopane_lib::size::index::segment::SegmentTarget;
 use axopane_lib::size::index::tree::{DirectoryListing, FolderSizeTree};
 use serde_json::json;
 use tempfile::tempdir;
 
-use crate::common::segment::{Compaction, compacted, index_over, paths_in};
+use crate::common::search::{UnsavedIndex, WINDOWS_HOME, everything_backend, everything_row};
+use crate::common::segment::{Compaction, compacted, index_over, packed, paths_in};
 
 const SEGMENT_TOKEN: u64 = 1;
 
@@ -32,24 +31,10 @@ struct RowKind {
 
 fn row(parent: &str, name: &str, kind: RowKind) -> EverythingRow {
     EverythingRow {
-        path: parent.to_owned(),
-        file_name: name.to_owned(),
         is_folder: kind.is_folder,
-        size: None,
         modified_filetime: kind.modified,
+        ..everything_row(parent, name)
     }
-}
-
-/// An Everything backend whose every query returns `rows`.
-fn everything(rows: Vec<EverythingRow>) -> SearchBackend {
-    SearchBackend::Everything(Arc::new(EverythingHandle::test_with_responder(Arc::new(
-        move |_: &EverythingQuery| {
-            Some(EverythingQueryResult {
-                rows: rows.clone(),
-                total: rows.len() as u32,
-            })
-        },
-    ))))
 }
 
 fn library() -> Vec<EverythingRow> {
@@ -66,7 +51,7 @@ fn library() -> Vec<EverythingRow> {
         })
         .collect();
     rows.push(row(
-        r"C:\Users\alex",
+        WINDOWS_HOME,
         "Invoices",
         RowKind {
             is_folder: true,
@@ -104,7 +89,7 @@ fn hit_named<'page>(page: &'page SearchPage, name: &str) -> &'page SearchHit {
 
 #[test]
 fn a_query_ranks_hits_and_serves_them_in_pages() {
-    let service = SearchService::new(everything(library()), Some(r"C:\Users\alex".into()));
+    let service = SearchService::new(everything_backend(library()), Some(WINDOWS_HOME.into()));
     let first = search(&service, "invoice").expect("page");
     assert_eq!(first.total, 61);
     assert_eq!(first.offset, 0);
@@ -136,7 +121,7 @@ fn a_query_ranks_hits_and_serves_them_in_pages() {
 
 #[test]
 fn newer_queries_and_closing_make_older_pages_stale() {
-    let service = SearchService::new(everything(library()), None);
+    let service = SearchService::new(everything_backend(library()), None);
     let first = search(&service, "invoice").expect("page");
     let older = service.begin();
     assert!(!older.cancellation.is_cancelled());
@@ -168,7 +153,7 @@ fn newer_queries_and_closing_make_older_pages_stale() {
 
 #[test]
 fn rejections_cover_short_queries_and_backend_states() {
-    let service = SearchService::new(everything(library()), None);
+    let service = SearchService::new(everything_backend(library()), None);
     assert_eq!(search(&service, "in"), Err(SearchRejection::TooShort));
     assert_eq!(
         service.run(
@@ -205,7 +190,7 @@ fn rejections_cover_short_queries_and_backend_states() {
 
 #[test]
 fn scope_filters_hits_and_a_spent_budget_returns_a_truncated_page() {
-    let service = SearchService::new(everything(library()), None);
+    let service = SearchService::new(everything_backend(library()), None);
     let ticket = service.begin();
     let folders = service
         .run(
@@ -229,7 +214,7 @@ fn scope_filters_hits_and_a_spent_budget_returns_a_truncated_page() {
         .expect("files");
     assert_eq!(files.total, 60);
 
-    let spent = SearchService::with_budget(everything(library()), None, Duration::ZERO);
+    let spent = SearchService::with_budget(everything_backend(library()), None, Duration::ZERO);
     let page = search(&spent, "invoice").expect("partial");
     assert!(page.truncated);
     assert_eq!(page.total, 0);
@@ -272,17 +257,10 @@ fn tree_at(root: &Path, children: &[&str]) -> Arc<Tree> {
     })
 }
 
-fn tree_with_files(root: &Path, files: &[&str]) -> Arc<Tree> {
-    let tree = folder_tree(root, &["documents"]);
-    let mut names = FileNameStore::new(root.join(NAMES_FILE));
-    let root_slot = tree.lookup(root).expect("root slot");
-    names.set_names(
-        root_slot,
-        PackedNames::from_names(files.iter().map(|file| file.as_bytes())),
-    );
+fn compacted_tree(root: &Path, unsaved: UnsavedIndex) -> Arc<Tree> {
     let segment = compacted(Compaction {
-        tree: &tree,
-        names: &names,
+        tree: &unsaved.tree,
+        names: &unsaved.names,
         target: SegmentTarget {
             paths: paths_in(root),
             token: SEGMENT_TOKEN,
@@ -295,6 +273,14 @@ fn tree_with_files(root: &Path, files: &[&str]) -> Arc<Tree> {
         names: index.names,
         during_read: Mutex::new(None),
     })
+}
+
+fn tree_with_files(root: &Path, files: &[&str]) -> Arc<Tree> {
+    let tree = folder_tree(root, &["documents"]);
+    let mut names = FileNameStore::new(root.join(NAMES_FILE));
+    let root_slot = tree.lookup(root).expect("root slot");
+    names.set_names(root_slot, packed(files));
+    compacted_tree(root, UnsavedIndex { tree, names })
 }
 
 #[test]
@@ -339,26 +325,9 @@ fn tree_with_hidden_files(root: &Path) -> Arc<Tree> {
     ];
     for (folder, files) in file_names {
         let slot = tree.lookup(&root.join(folder)).expect("folder slot");
-        names.set_names(
-            slot,
-            PackedNames::from_names(files.iter().map(|file| file.as_bytes())),
-        );
+        names.set_names(slot, packed(&files));
     }
-    let segment = compacted(Compaction {
-        tree: &tree,
-        names: &names,
-        target: SegmentTarget {
-            paths: paths_in(root),
-            token: SEGMENT_TOKEN,
-        },
-        block_target: BLOCK_TARGET_BYTES,
-    });
-    let index = index_over(segment, &root.join(NAMES_FILE));
-    Arc::new(Tree {
-        tree: index.tree,
-        names: index.names,
-        during_read: Mutex::new(None),
-    })
+    compacted_tree(root, UnsavedIndex { tree, names })
 }
 
 fn file_names_found(service: &SearchService, query: &SearchQueryRequest) -> Vec<String> {

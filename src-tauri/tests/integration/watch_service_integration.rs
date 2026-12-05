@@ -1,18 +1,21 @@
 use std::fs;
 use std::path::Path;
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
 
-use axopane_lib::fs::{self as app_fs, SortDirection, SortKey};
+use axopane_lib::fs as app_fs;
 use axopane_lib::watch::{
-    DirPatch, TabWatchArm, WatchEmitters, WatchService, WatchTarget, create_runtime,
+    TabWatchArm, WatchEmitters, WatchService, WatchTarget, create_runtime,
     forward_notify_result_with_before_lock_for_tests, insert_tab_for_tests, snapshot_for_target,
     tab_snapshot_for_tests, while_tabs_locked_for_tests,
 };
 use notify::event::CreateKind;
 use notify::{Event, EventKind};
-use tempfile::tempdir;
+
+use crate::common::fs_fixtures::TempTree;
+use crate::common::watch::{RecordingEmitters, noop_emitters, watch_target, watched_tab};
+use crate::common::{LEFT_TAB, RIGHT_TAB};
 
 fn canonical_display_path(path: &Path) -> String {
     app_fs::display_path_from_path(&std::fs::canonicalize(path).expect("canonical path"))
@@ -22,36 +25,22 @@ fn target(tab_id: &str, path: &Path) -> WatchTarget {
     WatchTarget {
         tab_id: tab_id.to_string(),
         path: canonical_display_path(path),
-        sort_key: SortKey::Name,
-        sort_direction: SortDirection::Asc,
-        filter: String::new(),
-        show_hidden: true,
-        include_item_counts: true,
+        ..watch_target(path)
     }
 }
 
 #[test]
 fn set_tab_watch_records_the_current_listing_as_the_tab_baseline() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
-    fs::write(root.join("alpha.txt"), "alpha").expect("alpha");
-    fs::write(root.join("beta.txt"), "beta").expect("beta");
+    let fixture = TempTree::new();
+    let root = fixture.root();
+    fixture.write("alpha.txt", "alpha");
+    fixture.write("beta.txt", "beta");
 
     let service = WatchService::default();
-    let watch_target = target("right-1", root);
+    let watch_target = target(RIGHT_TAB, root);
 
     service
-        .set_tab_watch(
-            TabWatchArm {
-                target: Some(watch_target.clone()),
-                listing_seed_entries: None,
-                entries: None,
-            },
-            WatchEmitters {
-                patch: Arc::new(|_| {}),
-                error: Arc::new(|_, _| {}),
-            },
-        )
+        .set_tab_watch(watched_tab(watch_target.clone()), noop_emitters())
         .expect("set watch");
 
     let baseline =
@@ -62,9 +51,9 @@ fn set_tab_watch_records_the_current_listing_as_the_tab_baseline() {
 
 #[test]
 fn replacing_a_same_pane_watch_discards_the_previous_tab_snapshot() {
-    let fixture = tempdir().expect("temp dir");
-    let left_a = fixture.path().join("left-a");
-    let left_b = fixture.path().join("left-b");
+    let fixture = TempTree::new();
+    let left_a = fixture.root().join("left-a");
+    let left_b = fixture.root().join("left-b");
     fs::create_dir_all(&left_a).expect("left a");
     fs::create_dir_all(&left_b).expect("left b");
     fs::write(left_a.join("stale.txt"), "stale").expect("stale");
@@ -73,34 +62,14 @@ fn replacing_a_same_pane_watch_discards_the_previous_tab_snapshot() {
     let service = WatchService::default();
 
     service
-        .set_tab_watch(
-            TabWatchArm {
-                target: Some(target("left-1", &left_a)),
-                listing_seed_entries: None,
-                entries: None,
-            },
-            WatchEmitters {
-                patch: Arc::new(|_| {}),
-                error: Arc::new(|_, _| {}),
-            },
-        )
+        .set_tab_watch(watched_tab(target(LEFT_TAB, &left_a)), noop_emitters())
         .expect("set first watch");
     service
-        .set_tab_watch(
-            TabWatchArm {
-                target: Some(target("left-2", &left_b)),
-                listing_seed_entries: None,
-                entries: None,
-            },
-            WatchEmitters {
-                patch: Arc::new(|_| {}),
-                error: Arc::new(|_, _| {}),
-            },
-        )
+        .set_tab_watch(watched_tab(target("left-2", &left_b)), noop_emitters())
         .expect("replace same pane watch");
 
     assert!(
-        tab_snapshot_for_tests(&service, "left-1").is_none(),
+        tab_snapshot_for_tests(&service, LEFT_TAB).is_none(),
         "the previous left-pane tab should be discarded when a new left-pane watch replaces it"
     );
 
@@ -111,36 +80,20 @@ fn replacing_a_same_pane_watch_discards_the_previous_tab_snapshot() {
 
 #[test]
 fn clearing_watches_removes_all_recorded_tab_snapshots() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
-    fs::write(root.join("keep.txt"), "keep").expect("keep");
+    let fixture = TempTree::new();
+    let root = fixture.root();
+    fixture.write("keep.txt", "keep");
 
     let service = WatchService::default();
-    let watch_target = target("left-1", root);
+    let watch_target = target(LEFT_TAB, root);
 
     service
-        .set_tab_watch(
-            TabWatchArm {
-                target: Some(watch_target.clone()),
-                listing_seed_entries: None,
-                entries: None,
-            },
-            WatchEmitters {
-                patch: Arc::new(|_| {}),
-                error: Arc::new(|_, _| {}),
-            },
-        )
+        .set_tab_watch(watched_tab(watch_target.clone()), noop_emitters())
         .expect("set watch");
     assert!(tab_snapshot_for_tests(&service, &watch_target.tab_id).is_some());
 
     service
-        .set_tab_watch(
-            TabWatchArm::disarm(),
-            WatchEmitters {
-                patch: Arc::new(|_| {}),
-                error: Arc::new(|_, _| {}),
-            },
-        )
+        .set_tab_watch(TabWatchArm::disarm(), noop_emitters())
         .expect("clear watches");
 
     assert!(tab_snapshot_for_tests(&service, &watch_target.tab_id).is_none());
@@ -148,59 +101,30 @@ fn clearing_watches_removes_all_recorded_tab_snapshots() {
 
 #[test]
 fn reconcile_emits_refresh_patch_for_missed_directory_changes() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
-    fs::write(root.join("old.txt"), "old").expect("old");
+    let fixture = TempTree::new();
+    let root = fixture.root();
+    fixture.write("old.txt", "old");
 
     let service = WatchService::default();
-    let watch_target = target("left-1", root);
+    let watch_target = target(LEFT_TAB, root);
 
     service
-        .set_tab_watch(
-            TabWatchArm {
-                target: Some(watch_target.clone()),
-                listing_seed_entries: None,
-                entries: None,
-            },
-            WatchEmitters {
-                patch: Arc::new(|_| {}),
-                error: Arc::new(|_, _| {}),
-            },
-        )
+        .set_tab_watch(watched_tab(watch_target.clone()), noop_emitters())
         .expect("set watch");
 
-    let patches = Arc::new(Mutex::new(Vec::<DirPatch>::new()));
-    let errors = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
+    let recording = RecordingEmitters::default();
 
-    service.reconcile(WatchEmitters {
-        patch: Arc::new({
-            let patches = Arc::clone(&patches);
-            move |patch| patches.lock().expect("patches lock").push(patch)
-        }),
-        error: Arc::new({
-            let errors = Arc::clone(&errors);
-            move |path, error| errors.lock().expect("errors lock").push((path, error))
-        }),
-    });
-    assert!(patches.lock().expect("patches lock").is_empty());
-    assert!(errors.lock().expect("errors lock").is_empty());
+    service.reconcile(recording.emitters());
+    assert!(recording.has_no_patches());
+    assert!(recording.has_no_errors());
 
     fs::remove_file(root.join("old.txt")).expect("remove old");
-    fs::create_dir(root.join("fresh")).expect("fresh dir");
+    fixture.dir("fresh");
 
-    service.reconcile(WatchEmitters {
-        patch: Arc::new({
-            let patches = Arc::clone(&patches);
-            move |patch| patches.lock().expect("patches lock").push(patch)
-        }),
-        error: Arc::new({
-            let errors = Arc::clone(&errors);
-            move |path, error| errors.lock().expect("errors lock").push((path, error))
-        }),
-    });
+    service.reconcile(recording.emitters());
 
-    assert!(errors.lock().expect("errors lock").is_empty());
-    let patches = patches.lock().expect("patches lock");
+    assert!(recording.has_no_errors());
+    let patches = recording.patches.lock().expect("patches lock");
     let patch = patches
         .iter()
         .find(|patch| patch.path == watch_target.path)
@@ -219,9 +143,9 @@ fn reconcile_emits_refresh_patch_for_missed_directory_changes() {
 
 #[test]
 fn notify_callback_recovers_a_mutation_after_tabs_lock_contention() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
-    let watch_target = target("left-1", root);
+    let fixture = TempTree::new();
+    let root = fixture.root();
+    let watch_target = target(LEFT_TAB, root);
     let (patch_sender, patch_receiver) = mpsc::channel();
     let mut runtime = create_runtime(WatchEmitters {
         patch: Arc::new(move |patch| patch_sender.send(patch).expect("patch receiver")),

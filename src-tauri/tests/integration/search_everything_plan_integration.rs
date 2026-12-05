@@ -1,28 +1,17 @@
 use std::time::{Duration, SystemTime};
 
+use axopane_lib::search::SearchOptions;
 use axopane_lib::search::everything_plan::{
     EverythingPass, browse_children_queries, passes, row_to_candidate,
 };
-use axopane_lib::search::path_style::PathStyle;
-use axopane_lib::search::query::{ParsedQuery, parse};
-use axopane_lib::search::{SearchOptions, SearchScope};
 use axopane_lib::size::everything::EverythingRow;
 
-const HIDDEN: SearchOptions = SearchOptions {
-    include_hidden: true,
-    scope: SearchScope::All,
+use crate::common::search::{
+    FOLDERS, VISIBLE, WITH_HIDDEN, WITH_HIDDEN_FILES, everything_row, parse_windows,
 };
-const VISIBLE: SearchOptions = SearchOptions {
-    include_hidden: false,
-    scope: SearchScope::All,
-};
-
-fn parsed(raw: &str) -> ParsedQuery {
-    parse(raw, PathStyle::Windows, Some(r"C:\Users\alex")).expect("query")
-}
 
 fn searches(raw: &str, options: &SearchOptions) -> Vec<(String, bool)> {
-    passes(&parsed(raw), options)
+    passes(&parse_windows(raw), options)
         .into_iter()
         .map(|EverythingPass { search, fuzzy }| (search, fuzzy))
         .collect()
@@ -35,7 +24,7 @@ fn expected_pass(search: &str, fuzzy: bool) -> (String, bool) {
 #[test]
 fn a_name_runs_prefix_contains_then_fuzzy_passes() {
     assert_eq!(
-        searches("Invoice", &HIDDEN),
+        searches("Invoice", &WITH_HIDDEN),
         [
             expected_pass(r#"startwith:"invoice""#, false),
             expected_pass(r#""invoice""#, false),
@@ -47,18 +36,18 @@ fn a_name_runs_prefix_contains_then_fuzzy_passes() {
 #[test]
 fn short_words_globs_and_phrases_skip_passes_that_add_nothing() {
     assert_eq!(
-        searches("q3 rep", &HIDDEN),
+        searches("q3 rep", &WITH_HIDDEN),
         [
             expected_pass(r#""q3" "rep""#, false),
             expected_pass(r#""q3" "*r*e*p*""#, true)
         ]
     );
     assert_eq!(
-        searches("inv*.pdf", &HIDDEN),
+        searches("inv*.pdf", &WITH_HIDDEN),
         [expected_pass(r#""inv*.pdf""#, false)]
     );
     assert_eq!(
-        searches("abc", &HIDDEN).last(),
+        searches("abc", &WITH_HIDDEN).last(),
         Some(&expected_pass(r#""*a*b*c*""#, true))
     );
 }
@@ -66,7 +55,7 @@ fn short_words_globs_and_phrases_skip_passes_that_add_nothing() {
 #[test]
 fn folder_segments_become_path_terms() {
     assert_eq!(
-        searches("alex/invoice", &HIDDEN),
+        searches("alex/invoice", &WITH_HIDDEN),
         [
             expected_pass(r#"startwith:"invoice" path:"alex""#, false),
             expected_pass(r#""invoice" path:"alex""#, false),
@@ -74,7 +63,7 @@ fn folder_segments_become_path_terms() {
         ]
     );
     assert_eq!(
-        searches("inv*/2026", &HIDDEN)[0],
+        searches("inv*/2026", &WITH_HIDDEN)[0],
         expected_pass(r#"startwith:"2026" path:"*\inv*\*""#, false)
     );
 }
@@ -82,39 +71,31 @@ fn folder_segments_become_path_terms() {
 #[test]
 fn anchors_restrict_the_path_prefix() {
     assert_eq!(
-        searches(r"~\inv", &HIDDEN)[0],
+        searches(r"~\inv", &WITH_HIDDEN)[0],
         expected_pass(r#"startwith:"inv" path:"C:\Users\alex\""#, false)
     );
     assert_eq!(
-        searches(r"C:\inv", &HIDDEN)[0],
+        searches(r"C:\inv", &WITH_HIDDEN)[0],
         expected_pass(r#"startwith:"inv" path:"C:\""#, false)
     );
 }
 
 #[test]
 fn scope_and_hidden_items_add_filters() {
-    let folders = SearchOptions {
-        scope: SearchScope::Folders,
-        ..VISIBLE
-    };
-    let files = SearchOptions {
-        scope: SearchScope::Files,
-        ..HIDDEN
-    };
     assert_eq!(
-        searches("abc", &folders)[0],
+        searches("abc", &FOLDERS)[0],
         expected_pass(r#"folder: !attrib:H startwith:"abc""#, false)
     );
     assert_eq!(
-        searches("abc", &files)[0],
+        searches("abc", &WITH_HIDDEN_FILES)[0],
         expected_pass(r#"file: startwith:"abc""#, false)
     );
-    assert!(passes(&parsed("alex/"), &HIDDEN).is_empty());
+    assert!(passes(&parse_windows("alex/"), &WITH_HIDDEN).is_empty());
 }
 
 #[test]
 fn browsing_finds_parents_then_lists_their_children() {
-    let parents = parsed("users/alex/").browse_parents();
+    let parents = parse_windows("users/alex/").browse_parents();
     assert!(!parents.browse && parents.anchor.is_none());
     assert_eq!(
         parents
@@ -134,18 +115,16 @@ fn browsing_finds_parents_then_lists_their_children() {
         r#"!attrib:H <parent:"C:\p64" | parent:"C:\p65" | parent:"C:\p66" | parent:"C:\p67" | parent:"C:\p68" | parent:"C:\p69">"#
     );
     assert_eq!(
-        browse_children_queries(&[r"C:\".to_owned(), r"\\nas\home".to_owned()], &HIDDEN),
+        browse_children_queries(&[r"C:\".to_owned(), r"\\nas\home".to_owned()], &WITH_HIDDEN),
         [r#"<parent:"C:" | parent:"C:\" | parent:"\\nas\home">"#]
     );
 }
 
 fn row(path: &str, name: &str, modified: Option<u64>) -> EverythingRow {
     EverythingRow {
-        path: path.to_owned(),
-        file_name: name.to_owned(),
         is_folder: name.ends_with('/'),
-        size: None,
         modified_filetime: modified,
+        ..everything_row(path, name)
     }
 }
 

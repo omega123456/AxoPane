@@ -10,14 +10,15 @@ use time::format_description::well_known::Rfc3339;
 use axopane_lib::ipc::types::ThumbnailQuality;
 use axopane_lib::resource_coordinator::ResourceCoordinator;
 use axopane_lib::thumbnails::provider::{ProviderCapability, ThumbnailProvider};
-use axopane_lib::thumbnails::scheduler::ThumbnailSubscriber;
 use axopane_lib::thumbnails::types::{ThumbnailCandidate, ThumbnailFingerprint, ThumbnailState};
 use axopane_lib::thumbnails::{
     MAX_RESULT_BYTES_PER_BATCH, MAX_RESULTS_PER_BATCH, ThumbnailService,
 };
 use tempfile::tempdir;
 
+use crate::common::thumbnail::subscriber;
 use crate::common::wait::{WAIT_TIMEOUT, wait_until};
+use crate::common::{LEFT_PANE, RIGHT_PANE};
 
 fn candidate(path: &Path) -> ThumbnailCandidate {
     let metadata = fs::metadata(path).expect("metadata");
@@ -36,14 +37,7 @@ fn candidate(path: &Path) -> ThumbnailCandidate {
     )
 }
 
-fn subscriber(tab: &str) -> ThumbnailSubscriber {
-    ThumbnailSubscriber {
-        pane_id: "left".into(),
-        tab_id: tab.into(),
-        path: "/folder".into(),
-        generation: 7,
-    }
-}
+const SERVICE_GENERATION: u64 = 7;
 
 #[test]
 fn fake_provider_emits_contextual_ready_and_negative_results_in_a_timed_batch() {
@@ -65,15 +59,15 @@ fn fake_provider_emits_contextual_ready_and_negative_results_in_a_timed_batch() 
     }));
     service.request(vec![
         (
-            subscriber("ready"),
+            subscriber("ready", SERVICE_GENERATION),
             candidate(&directory.path().join("image.png")),
         ),
         (
-            subscriber("none"),
+            subscriber("none", SERVICE_GENERATION),
             candidate(&directory.path().join("unavailable.png")),
         ),
         (
-            subscriber("bad"),
+            subscriber("bad", SERVICE_GENERATION),
             candidate(&directory.path().join("failed.png")),
         ),
     ]);
@@ -116,7 +110,10 @@ fn eight_results_flush_immediately_without_advancing_the_clock() {
         .map(|index| {
             let path = directory.path().join(format!("image-{index}.png"));
             fs::write(&path, b"data").expect("fixture");
-            (subscriber(&index.to_string()), candidate(&path))
+            (
+                subscriber(&index.to_string(), SERVICE_GENERATION),
+                candidate(&path),
+            )
         })
         .collect();
     service.request(requests);
@@ -174,7 +171,10 @@ fn progressive_provider_emits_low_then_high_quality() {
     service.set_emitter(Arc::new(move |batch| {
         received.lock().expect("events").extend(batch)
     }));
-    service.request(vec![(subscriber("tab"), candidate(&path))]);
+    service.request(vec![(
+        subscriber("tab", SERVICE_GENERATION),
+        candidate(&path),
+    )]);
     wait_until(WAIT_TIMEOUT, "both progressive provider results", || {
         *now.lock().expect("clock") += 16;
         service.flush_due();
@@ -253,8 +253,8 @@ fn immediate_progressive_results_respect_the_byte_batch_limit() {
         received.lock().expect("batches").push(batch)
     }));
     service.request(vec![
-        (subscriber("left"), candidate(&path)),
-        (subscriber("right"), candidate(&path)),
+        (subscriber(LEFT_PANE, SERVICE_GENERATION), candidate(&path)),
+        (subscriber(RIGHT_PANE, SERVICE_GENERATION), candidate(&path)),
     ]);
     started_receiver
         .recv_timeout(Duration::from_millis(200))

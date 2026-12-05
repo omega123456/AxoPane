@@ -1,18 +1,10 @@
-use std::path::Path;
-
 use axopane_lib::thumbnails::platform_provider;
 use axopane_lib::thumbnails::provider::ProviderCapability;
 use axopane_lib::thumbnails::types::{
-    MAX_PREVIEW_DIMENSION, ThumbnailCandidate, ThumbnailFingerprint, ThumbnailState,
-    is_within_preview_bounds,
+    MAX_PREVIEW_DIMENSION, ThumbnailCandidate, ThumbnailState, is_within_preview_bounds,
 };
 
-fn candidate(name: &str, is_directory: bool) -> ThumbnailCandidate {
-    ThumbnailCandidate::new(
-        ThumbnailFingerprint::from_metadata(Path::new(name), 1, 4),
-        is_directory,
-    )
-}
+use crate::common::thumbnail::fake_candidate;
 
 fn generate(
     provider: &dyn axopane_lib::thumbnails::provider::ThumbnailProvider,
@@ -26,7 +18,7 @@ fn test_utils_always_selects_the_safe_fake_provider() {
     let provider = platform_provider();
     assert_eq!(provider.capability(), ProviderCapability::Fake);
     assert_eq!(
-        generate(provider.as_ref(), &candidate("directory.png", true)),
+        generate(provider.as_ref(), &fake_candidate("directory.png", true)),
         ThumbnailState::Unavailable
     );
 }
@@ -35,22 +27,22 @@ fn test_utils_always_selects_the_safe_fake_provider() {
 fn fake_provider_has_deterministic_terminal_outcomes_without_native_calls() {
     let provider = platform_provider();
     assert!(matches!(
-        generate(provider.as_ref(), &candidate("preview.png", false)),
+        generate(provider.as_ref(), &fake_candidate("preview.png", false)),
         ThumbnailState::Ready { .. }
     ));
     assert_eq!(
-        generate(provider.as_ref(), &candidate("unavailable.png", false)),
+        generate(provider.as_ref(), &fake_candidate("unavailable.png", false)),
         ThumbnailState::Unavailable
     );
     assert_eq!(
-        generate(provider.as_ref(), &candidate("cancelled.png", false)),
+        generate(provider.as_ref(), &fake_candidate("cancelled.png", false)),
         ThumbnailState::Unavailable
     );
     assert_eq!(
-        generate(provider.as_ref(), &candidate("failed.png", false)),
+        generate(provider.as_ref(), &fake_candidate("failed.png", false)),
         ThumbnailState::Failed
     );
-    provider.cancel(&candidate("preview.png", false));
+    provider.cancel(&fake_candidate("preview.png", false));
     provider.shutdown();
 }
 

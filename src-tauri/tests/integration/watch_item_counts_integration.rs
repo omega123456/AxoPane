@@ -8,9 +8,10 @@
 //! - The debounce-driven resnapshot path must still honor the flag and produce
 //!   correct patches.
 
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use axopane_lib::fs::{self, DirectoryEntry, SortDirection, SortKey};
+use axopane_lib::fs;
 use axopane_lib::watch::{
     DirPatch, PatchLabel, TabWatchArm, WatchEmitters, WatchService, WatchTarget, create_runtime,
     diff_entries, handle_debounce_result_for_tests, insert_tab_for_tests, snapshot_for_target,
@@ -18,49 +19,31 @@ use axopane_lib::watch::{
 };
 use notify::Event;
 use notify::event::EventKind;
-use tempfile::tempdir;
+
+use crate::common::LEFT_TAB;
+use crate::common::fs_fixtures::{TempTree, directory_entry_fixture};
+use crate::common::watch::{noop_emitters, watch_target, watched_tab};
 
 fn base_target(tab_id: &str, path: &str, include_item_counts: bool) -> WatchTarget {
     WatchTarget {
         tab_id: tab_id.to_string(),
         path: path.to_string(),
-        sort_key: SortKey::Name,
-        sort_direction: SortDirection::Asc,
-        filter: String::new(),
-        show_hidden: true,
         include_item_counts,
-    }
-}
-
-fn phantom_entry(path: &str, name: &str) -> DirectoryEntry {
-    DirectoryEntry {
-        id: path.to_string(),
-        name: name.to_string(),
-        path: path.to_string(),
-        is_dir: false,
-        icon_data_url: None,
-        size_bytes: Some(1),
-        item_count: None,
-        type_label: "TXT file".to_string(),
-        modified_at: None,
-        created_at: None,
-        attributes: Vec::new(),
-        is_hidden: false,
-        is_system: false,
+        ..watch_target(Path::new(path))
     }
 }
 
 #[test]
 fn snapshot_for_target_skips_child_item_counts_when_disabled() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
+    let fixture = TempTree::new();
+    let root = fixture.root();
     let child = root.join("child-dir");
     std::fs::create_dir(&child).expect("child dir");
     std::fs::write(child.join("a.txt"), b"a").expect("a");
     std::fs::write(child.join("b.txt"), b"b").expect("b");
     std::fs::write(child.join("c.txt"), b"c").expect("c");
 
-    let disabled = base_target("left-1", &root.to_string_lossy(), false);
+    let disabled = base_target(LEFT_TAB, &root.to_string_lossy(), false);
     let snapshot = snapshot_for_target(&disabled).expect("snapshot without item counts");
     let child_entry = snapshot
         .values()
@@ -71,7 +54,7 @@ fn snapshot_for_target_skips_child_item_counts_when_disabled() {
         "item_count must stay unset when include_item_counts is false"
     );
 
-    let enabled = base_target("left-1", &root.to_string_lossy(), true);
+    let enabled = base_target(LEFT_TAB, &root.to_string_lossy(), true);
     let snapshot = snapshot_for_target(&enabled).expect("snapshot with item counts");
     let child_entry = snapshot
         .values()
@@ -86,17 +69,17 @@ fn snapshot_for_target_skips_child_item_counts_when_disabled() {
 
 #[test]
 fn set_tab_watch_seeds_baseline_from_supplied_entries_without_relisting() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
+    let fixture = TempTree::new();
+    let root = fixture.root();
     // The directory is empty on disk; the supplied entries describe a file that
     // does not exist. If `set_tab_watch` re-read the directory instead of using
     // the supplied entries, the baseline snapshot would be empty and no removal
     // would ever be observed for `phantom.txt`.
     let phantom_path = root.join("phantom.txt").to_string_lossy().into_owned();
-    let entries = vec![phantom_entry(&phantom_path, "phantom.txt")];
+    let entries = vec![directory_entry_fixture(&phantom_path, "phantom.txt")];
 
     let service = WatchService::default();
-    let target = base_target("left-1", &root.to_string_lossy(), true);
+    let target = base_target(LEFT_TAB, &root.to_string_lossy(), true);
 
     service
         .set_tab_watch(
@@ -105,10 +88,7 @@ fn set_tab_watch_seeds_baseline_from_supplied_entries_without_relisting() {
                 listing_seed_entries: None,
                 entries: Some(entries),
             },
-            WatchEmitters {
-                patch: Arc::new(|_| {}),
-                error: Arc::new(|_, _| {}),
-            },
+            noop_emitters(),
         )
         .expect("seed watch from supplied entries");
 
@@ -135,15 +115,15 @@ fn set_tab_watch_seeds_empty_first_diff_even_when_supplied_entries_carry_icon_da
     // resolved `iconDataUrl`. The baseline must still compare equal to the
     // very next `list_dir`-sourced snapshot so the first diff after arming is
     // empty (see `snapshot_from_entries`'s doc comment).
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
-    std::fs::write(root.join("real.txt"), b"real").expect("real file");
+    let fixture = TempTree::new();
+    let root = fixture.root();
+    fixture.write("real.txt", b"real");
 
     let real_path = fs::display_path_from_path(
         &std::fs::canonicalize(root.join("real.txt")).expect("canonical real file"),
     );
     let service = WatchService::default();
-    let target = base_target("left-1", &root.to_string_lossy(), true);
+    let target = base_target(LEFT_TAB, &root.to_string_lossy(), true);
 
     // Base the seeding entry on a real listing (matching every field a real
     // `list_dir` response would produce) except for `icon_data_url`, which the
@@ -163,10 +143,7 @@ fn set_tab_watch_seeds_empty_first_diff_even_when_supplied_entries_carry_icon_da
                 listing_seed_entries: None,
                 entries: Some(vec![icon_bearing_entry]),
             },
-            WatchEmitters {
-                patch: Arc::new(|_| {}),
-                error: Arc::new(|_, _| {}),
-            },
+            noop_emitters(),
         )
         .expect("seed watch from icon-bearing entries");
 
@@ -198,25 +175,15 @@ fn set_tab_watch_seeds_empty_first_diff_even_when_supplied_entries_carry_icon_da
 
 #[test]
 fn set_tab_watch_falls_back_to_listing_when_no_entries_supplied() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
-    std::fs::write(root.join("real.txt"), b"real").expect("real file");
+    let fixture = TempTree::new();
+    let root = fixture.root();
+    fixture.write("real.txt", b"real");
 
     let service = WatchService::default();
-    let target = base_target("left-1", &root.to_string_lossy(), true);
+    let target = base_target(LEFT_TAB, &root.to_string_lossy(), true);
 
     service
-        .set_tab_watch(
-            TabWatchArm {
-                target: Some(target.clone()),
-                listing_seed_entries: None,
-                entries: None,
-            },
-            WatchEmitters {
-                patch: Arc::new(|_| {}),
-                error: Arc::new(|_, _| {}),
-            },
-        )
+        .set_tab_watch(watched_tab(target.clone()), noop_emitters())
         .expect("set watch without seeded entries");
 
     let baseline = tab_snapshot_for_tests(&service, &target.tab_id).expect("tab baseline recorded");
@@ -230,20 +197,16 @@ fn set_tab_watch_falls_back_to_listing_when_no_entries_supplied() {
 
 #[test]
 fn debounce_resnapshot_honors_include_item_counts_flag() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
+    let fixture = TempTree::new();
+    let root = fixture.root();
     let child = root.join("child-dir");
     std::fs::create_dir(&child).expect("child dir");
     std::fs::write(child.join("only.txt"), b"only").expect("only");
     let watched_file = root.join("watched.txt");
     std::fs::write(&watched_file, b"seed").expect("seed watched file");
 
-    let mut runtime = create_runtime(WatchEmitters {
-        patch: Arc::new(|_| {}),
-        error: Arc::new(|_, _| {}),
-    })
-    .expect("runtime");
-    let target = base_target("left-1", &root.to_string_lossy(), false);
+    let mut runtime = create_runtime(noop_emitters()).expect("runtime");
+    let target = base_target(LEFT_TAB, &root.to_string_lossy(), false);
     insert_tab_for_tests(
         &mut runtime,
         target.clone(),

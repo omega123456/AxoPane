@@ -1,21 +1,23 @@
-use std::fs;
-
 use std::sync::Arc;
 
 use axopane_lib::directory_session::DirectorySessionService;
-use axopane_lib::fs::{SortDirection, SortKey};
+use axopane_lib::fs::SortDirection;
 use axopane_lib::ipc::commands;
 use axopane_lib::ipc::events;
 use axopane_lib::ipc::mock;
 use axopane_lib::ipc::types::{
     ActiveItemsSortRequest, ActiveItemsSortResponse, CreateEntryRequest, FileClipboardMode,
-    ItemCountRequestContext, ListDirRequest, ListTreeChildrenRequest, OpenPathRequest,
-    RenameEntryRequest, TrashEntriesRequest, VisibleItemCountsRequest, WriteFileClipboardRequest,
+    ItemCountRequestContext, ListTreeChildrenRequest, OpenPathRequest, RenameEntryRequest,
+    TrashEntriesRequest, VisibleItemCountsRequest, WriteFileClipboardRequest,
 };
 use axopane_lib::item_counts::ItemCountService;
-use tempfile::tempdir;
+use tauri::Manager;
+use tauri::test::mock_builder;
 
+use crate::common::fs_fixtures::{TempTree, path_text};
+use crate::common::ipc_harness::{build_mock_app, list_request};
 use crate::common::trash::isolated_fake_trash;
+use crate::common::{LEFT_PANE, LEFT_TAB};
 
 #[test]
 fn exposes_mock_contract_data() {
@@ -40,15 +42,11 @@ fn exposes_event_channel_names() {
     assert_eq!(events::THUMBNAIL_STATE, "thumbnail://state");
 }
 
-fn as_state<T: Send + Sync + 'static>(value: &T) -> tauri::State<'_, T> {
-    unsafe { std::mem::transmute::<&T, tauri::State<'_, T>>(value) }
-}
-
 #[test]
 fn create_rename_delete_commands_round_trip() {
     let _isolated_trash = isolated_fake_trash();
-    let fixture = tempdir().expect("temp dir");
-    let parent = fixture.path().to_string_lossy().into_owned();
+    let fixture = TempTree::new();
+    let parent = fixture.root_text();
 
     let folder = commands::create_folder(CreateEntryRequest {
         parent: parent.clone(),
@@ -75,15 +73,15 @@ fn create_rename_delete_commands_round_trip() {
         paths: vec![renamed.path.clone(), folder.path.clone()],
     })
     .expect("move to trash");
-    assert!(!fixture.path().join("done.txt").exists());
-    assert!(!fixture.path().join("Docs").exists());
+    assert!(!fixture.join("done.txt").exists());
+    assert!(!fixture.join("Docs").exists());
 }
 
 #[test]
 fn create_command_surfaces_errors_as_strings() {
-    let fixture = tempdir().expect("temp dir");
-    let parent = fixture.path().to_string_lossy().into_owned();
-    fs::create_dir(fixture.path().join("Taken")).expect("seed");
+    let fixture = TempTree::new();
+    let parent = fixture.root_text();
+    fixture.dir("Taken");
 
     let error = commands::create_folder(CreateEntryRequest {
         parent,
@@ -95,18 +93,10 @@ fn create_command_surfaces_errors_as_strings() {
 
 #[test]
 fn list_dir_command_surfaces_errors_as_strings() {
-    let fixture = tempdir().expect("temp dir");
-    let missing = fixture.path().join("missing");
+    let fixture = TempTree::new();
+    let missing = fixture.join("missing");
 
-    let error = commands::list_dir(ListDirRequest {
-        path: missing.to_string_lossy().into_owned(),
-        sort_key: SortKey::Name,
-        sort_direction: SortDirection::Asc,
-        filter: String::new(),
-        show_hidden: false,
-        include_item_counts: true,
-    })
-    .expect_err("missing directory");
+    let error = commands::list_dir(list_request(&missing, false)).expect_err("missing directory");
 
     assert!(error.contains("Failed to load"));
     assert!(error.contains("missing"));
@@ -114,13 +104,12 @@ fn list_dir_command_surfaces_errors_as_strings() {
 
 #[test]
 fn list_tree_children_command_returns_directories_only() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
-    fs::create_dir(root.join("Docs")).expect("docs");
-    fs::write(root.join("todo.txt"), "todo").expect("todo");
+    let fixture = TempTree::new();
+    fixture.dir("Docs");
+    fixture.write("todo.txt", "todo");
 
     let response = commands::list_tree_children(ListTreeChildrenRequest {
-        path: root.to_string_lossy().into_owned(),
+        path: fixture.root_text(),
         show_hidden: true,
     })
     .expect("tree children");
@@ -131,10 +120,10 @@ fn list_tree_children_command_returns_directories_only() {
 
 #[test]
 fn file_rename_and_delete_commands_surface_errors_as_strings() {
-    let fixture = tempdir().expect("temp dir");
-    let parent = fixture.path().to_string_lossy().into_owned();
-    fs::write(fixture.path().join("taken.txt"), "taken").expect("taken");
-    fs::write(fixture.path().join("source.txt"), "source").expect("source");
+    let fixture = TempTree::new();
+    let parent = fixture.root_text();
+    fixture.write("taken.txt", "taken");
+    let source = fixture.write("source.txt", "source");
 
     let create_error = commands::create_file(CreateEntryRequest {
         parent: parent.clone(),
@@ -144,24 +133,14 @@ fn file_rename_and_delete_commands_surface_errors_as_strings() {
     assert!(create_error.contains("Failed to create file"));
 
     let rename_error = commands::rename_entry(RenameEntryRequest {
-        path: fixture
-            .path()
-            .join("source.txt")
-            .to_string_lossy()
-            .into_owned(),
+        path: path_text(&source),
         new_name: "taken.txt".to_string(),
     })
     .expect_err("rename conflict");
     assert!(rename_error.contains("Failed to rename"));
 
     let delete_error = commands::move_to_trash(TrashEntriesRequest {
-        paths: vec![
-            fixture
-                .path()
-                .join("missing.txt")
-                .to_string_lossy()
-                .into_owned(),
-        ],
+        paths: vec![path_text(&fixture.join("missing.txt"))],
     })
     .expect_err("trash missing");
     assert!(delete_error.contains("Failed to move items to trash"));
@@ -170,12 +149,11 @@ fn file_rename_and_delete_commands_surface_errors_as_strings() {
 #[cfg(feature = "test-utils")]
 #[test]
 fn open_path_command_uses_safe_test_utils_fallback() {
-    let fixture = tempdir().expect("temp dir");
-    let file_path = fixture.path().join("report.txt");
-    fs::write(&file_path, b"report").expect("seed file");
+    let fixture = TempTree::new();
+    let file_path = fixture.write("report.txt", b"report");
 
     let error = commands::open_path(OpenPathRequest {
-        path: file_path.to_string_lossy().into_owned(),
+        path: path_text(&file_path),
     })
     .expect_err("test-utils should block real app launching");
 
@@ -255,11 +233,11 @@ fn file_clipboard_command_rejects_blank_paths_before_touching_os_apis() {
 
 #[test]
 fn open_path_command_reports_missing_path_before_launching() {
-    let fixture = tempdir().expect("temp dir");
-    let missing = fixture.path().join("missing.txt");
+    let fixture = TempTree::new();
+    let missing = fixture.join("missing.txt");
 
     let error = commands::open_path(OpenPathRequest {
-        path: missing.to_string_lossy().into_owned(),
+        path: path_text(&missing),
     })
     .expect_err("missing path");
 
@@ -268,11 +246,11 @@ fn open_path_command_reports_missing_path_before_launching() {
 
 #[test]
 fn list_tree_children_command_surfaces_errors_as_strings() {
-    let fixture = tempdir().expect("temp dir");
-    let missing = fixture.path().join("missing");
+    let fixture = TempTree::new();
+    let missing = fixture.join("missing");
 
     let error = commands::list_tree_children(ListTreeChildrenRequest {
-        path: missing.to_string_lossy().into_owned(),
+        path: path_text(&missing),
         show_hidden: false,
     })
     .expect_err("missing tree path");
@@ -282,29 +260,30 @@ fn list_tree_children_command_surfaces_errors_as_strings() {
 
 #[test]
 fn request_visible_item_counts_records_batched_events_under_test_utils() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
-    let child = root.join("child");
-    fs::create_dir(&child).expect("child dir");
-    fs::write(child.join("seed.txt"), b"x").expect("seed");
+    let fixture = TempTree::new();
+    let child = fixture.dir("child");
+    fixture.write("child/seed.txt", b"x");
 
-    let service = ItemCountService::default();
-    let session_service = Arc::new(DirectorySessionService::default());
+    let app = build_mock_app(
+        mock_builder()
+            .manage(ItemCountService::default())
+            .manage(Arc::new(DirectorySessionService::default())),
+    );
     commands::request_visible_item_counts(
         VisibleItemCountsRequest {
             context: ItemCountRequestContext {
-                pane_id: "left".to_string(),
-                tab_id: "left-1".to_string(),
+                pane_id: LEFT_PANE.to_string(),
+                tab_id: LEFT_TAB.to_string(),
                 request_id: 10,
-                path: root.to_string_lossy().into_owned(),
+                path: fixture.root_text(),
             },
-            paths: vec![child.to_string_lossy().into_owned()],
+            paths: vec![path_text(&child)],
         },
-        as_state(&service),
-        as_state(&session_service),
+        app.state::<ItemCountService>(),
+        app.state::<Arc<DirectorySessionService>>(),
     );
 
-    let events = service.take_test_events();
+    let events = app.state::<ItemCountService>().take_test_events();
     assert_eq!(events.len(), 1);
     assert!(events[0].done);
     assert_eq!(events[0].results[0].item_count, Some(1));
@@ -312,30 +291,30 @@ fn request_visible_item_counts_records_batched_events_under_test_utils() {
 
 #[test]
 fn sort_active_items_returns_ready_result_with_request_context() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
-    fs::create_dir(root.join("many")).expect("many");
-    fs::create_dir(root.join("few")).expect("few");
-    fs::write(root.join("many").join("a.txt"), b"a").expect("many child");
-    fs::write(root.join("many").join("b.txt"), b"b").expect("many child");
-    fs::write(root.join("few").join("a.txt"), b"a").expect("few child");
+    let fixture = TempTree::new();
+    fixture.write("many/a.txt", b"a");
+    fixture.write("many/b.txt", b"b");
+    fixture.write("few/a.txt", b"a");
 
-    let service = ItemCountService::default();
-    let session_service = Arc::new(DirectorySessionService::default());
+    let app = build_mock_app(
+        mock_builder()
+            .manage(ItemCountService::default())
+            .manage(Arc::new(DirectorySessionService::default())),
+    );
     let response = commands::sort_active_items(
         ActiveItemsSortRequest {
             context: ItemCountRequestContext {
-                pane_id: "left".to_string(),
-                tab_id: "left-1".to_string(),
+                pane_id: LEFT_PANE.to_string(),
+                tab_id: LEFT_TAB.to_string(),
                 request_id: 11,
-                path: root.to_string_lossy().into_owned(),
+                path: fixture.root_text(),
             },
             sort_direction: SortDirection::Desc,
             filter: String::new(),
             show_hidden: true,
         },
-        as_state(&service),
-        as_state(&session_service),
+        app.state::<ItemCountService>(),
+        app.state::<Arc<DirectorySessionService>>(),
     )
     .expect("sort active items");
 

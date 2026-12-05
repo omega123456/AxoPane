@@ -11,12 +11,12 @@ use axopane_lib::size::index::segment::{
 use tempfile::{TempDir, tempdir};
 
 use crate::common::segment::{
-    CHECKSUM_BYTES, FIRST_SEQUENCE, FIRST_TREE_FORMAT, TREE_VERSION_OFFSET, child_names, descend,
-    file_names_of, files_in, names_to, paths_in, put_u32_at, resealed_single_chunk,
+    CHECKSUM_BYTES, FIRST_SEQUENCE, FIRST_TREE_FORMAT, SEGMENT_HEADER_BYTES, TREE_VERSION_OFFSET,
+    child_names, descend, file_names_of, files_in, names_to, paths_in, put_u32_at,
+    resealed_single_chunk,
 };
 
 const TOKEN: u64 = 77;
-const HEADER_BYTES: usize = 48;
 const HIDDEN_RANGE_COUNT_OFFSET: usize = 32;
 const HIDDEN_RANGE_BYTES: usize = 8;
 const RANGE_BOUND_BYTES: usize = 4;
@@ -368,7 +368,7 @@ fn a_damaged_chunk_fails_only_the_reads_that_touch_it() {
     let tree = paths_in(directory.path()).tree;
     let file_len = fs::metadata(&tree).expect("metadata").len() as usize;
     assert!(file_len > 3 * CHUNK_BYTES, "spans several chunks");
-    flip_byte(&tree, HEADER_BYTES);
+    flip_byte(&tree, SEGMENT_HEADER_BYTES);
 
     let damaged = reopened(directory.path()).expect("header still valid");
     assert_eq!(damaged.row(0), Err(SegmentCorrupt));
@@ -391,14 +391,14 @@ fn a_damaged_header_or_checksum_table_refuses_to_open() {
     let tree = paths_in(directory.path()).tree;
     let original = fs::read(&tree).expect("read");
 
-    for offset in [0, 9, 13, HEADER_BYTES - 1, original.len() - 1] {
+    for offset in [0, 9, 13, SEGMENT_HEADER_BYTES - 1, original.len() - 1] {
         flip_byte(&tree, offset);
         assert!(reopened(directory.path()).is_none(), "offset {offset}");
         fs::write(&tree, &original).expect("restore");
     }
     fs::write(&tree, &original[..original.len() - 1]).expect("truncate");
     assert!(reopened(directory.path()).is_none());
-    fs::write(&tree, &original[..HEADER_BYTES / 2]).expect("truncate header");
+    fs::write(&tree, &original[..SEGMENT_HEADER_BYTES / 2]).expect("truncate header");
     assert!(reopened(directory.path()).is_none());
     fs::write(&tree, &original).expect("restore");
     assert!(reopened(directory.path()).is_some());

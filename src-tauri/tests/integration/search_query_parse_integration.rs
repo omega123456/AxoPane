@@ -2,8 +2,7 @@ use axopane_lib::search::matcher::{FoldedName, NameKind, Token};
 use axopane_lib::search::path_style::PathStyle;
 use axopane_lib::search::query::{MIN_QUERY_CHARS, ParseError, ParsedQuery, parse};
 
-const WIN: PathStyle = PathStyle::Windows;
-const POSIX: PathStyle = PathStyle::Posix;
+use crate::common::search::{POSIX, WIN};
 
 fn ok(raw: &str, style: PathStyle, home: Option<&str>) -> ParsedQuery {
     parse(raw, style, home).unwrap_or_else(|error| panic!("{raw:?}: {error:?}"))

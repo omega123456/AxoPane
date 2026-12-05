@@ -12,6 +12,8 @@ use axopane_lib::native_menu::modern_match::{
 };
 use axopane_lib::native_menu::types::{LoadNativeMenuRequest, NativeMenuTargetKind};
 
+use crate::common::fs_fixtures::{TempTree, path_text};
+
 const WINRAR_CLSID: u128 = 0xB41DB860_64E4_11D2_9906_E49FADC173CA;
 
 fn request(
@@ -95,8 +97,8 @@ fn drive_root_tokens_cover_drive_and_folder() {
 
 #[test]
 fn directory_tokens_cover_directory_and_folder() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let tokens = path_type_tokens(&dir.path().to_string_lossy());
+    let fixture = TempTree::new();
+    let tokens = path_type_tokens(&fixture.root_text());
     assert!(tokens.contains("directory"));
     assert!(tokens.contains("folder"));
     assert!(tokens.contains("allfilesystemobjects"));
@@ -105,10 +107,9 @@ fn directory_tokens_cover_directory_and_folder() {
 
 #[test]
 fn file_tokens_cover_wildcard_and_extension() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let file = dir.path().join("Report.TXT");
-    std::fs::write(&file, b"x").expect("write file");
-    let tokens = path_type_tokens(&file.to_string_lossy());
+    let fixture = TempTree::new();
+    let file = fixture.write("Report.TXT", b"x");
+    let tokens = path_type_tokens(&path_text(&file));
     assert!(tokens.contains("*"));
     assert!(tokens.contains("allfilesystemobjects"));
     assert!(tokens.contains(".txt"));
@@ -144,13 +145,13 @@ fn background_selection_uses_directory_background_token() {
 
 #[test]
 fn selection_type_tokens_maps_each_selected_path() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let file = dir.path().join("notes.md");
-    std::fs::write(&file, b"x").expect("write file");
+    let fixture = TempTree::new();
+    let file = fixture.write("notes.md", b"x");
+    let file_path = path_text(&file);
     let req = request(
         NativeMenuTargetKind::File,
-        Some(&file.to_string_lossy()),
-        &[&file.to_string_lossy()],
+        Some(&file_path),
+        &[file_path.as_str()],
     );
     let selection = selection_type_tokens(&req);
     assert_eq!(selection.len(), 1);

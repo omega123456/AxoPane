@@ -2,19 +2,19 @@ use std::fs;
 
 use std::path::Path;
 
+use crate::common::fs_fixtures::TempTree;
 use axopane_lib::launch::{
     FULL_DISK_ACCESS_SETTINGS_URL, OPEN_WITH_VERB, OpenPathError, RUNAS_VERB,
     elevation_failure_detail, launch_directory, launch_failure_detail,
     open_full_disk_access_settings, open_path, restart_as_admin, shell_execute_succeeded,
     should_prompt_open_with,
 };
-use tempfile::tempdir;
 
 #[cfg(feature = "test-utils")]
 #[test]
 fn open_path_uses_the_safe_test_fallback_for_existing_paths() {
-    let fixture = tempdir().expect("temp dir");
-    let path = fixture.path().join("report.txt");
+    let fixture = TempTree::new();
+    let path = fixture.root().join("report.txt");
     fs::write(&path, b"report").expect("seed");
 
     let error = open_path(&path).expect_err("test-utils blocks real shell launching");
@@ -28,8 +28,8 @@ fn open_path_uses_the_safe_test_fallback_for_existing_paths() {
 
 #[test]
 fn open_path_reports_io_errors_for_missing_paths() {
-    let fixture = tempdir().expect("temp dir");
-    let missing = fixture.path().join("missing.txt");
+    let fixture = TempTree::new();
+    let missing = fixture.root().join("missing.txt");
 
     let error = open_path(&missing).expect_err("missing path");
     match error {
@@ -43,10 +43,10 @@ fn open_path_reports_io_errors_for_missing_paths() {
 
 #[test]
 fn launch_directory_returns_the_paths_parent_folder() {
-    let fixture = tempdir().expect("temp dir");
-    let path = fixture.path().join("links.bat");
+    let fixture = TempTree::new();
+    let path = fixture.root().join("links.bat");
 
-    assert_eq!(launch_directory(&path).as_deref(), Some(fixture.path()));
+    assert_eq!(launch_directory(&path).as_deref(), Some(fixture.root()));
 }
 
 #[test]

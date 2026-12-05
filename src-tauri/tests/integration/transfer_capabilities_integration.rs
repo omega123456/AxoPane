@@ -3,9 +3,6 @@
 
 use std::io;
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
-use std::time::Instant;
 
 use axopane_lib::ops::manifest::{DiscoveredFile, ProgressiveManifest};
 use axopane_lib::ops::transfer::macos::MacosCapabilities;
@@ -15,81 +12,18 @@ use axopane_lib::ops::transfer::{
     AdapterSelection, PortableReason, TransferAdapter, TransferRequirements,
 };
 use axopane_lib::ops::worker::{TransferPaths, rename_or_cross_device, transfer_admission};
-use axopane_lib::ops::{
-    CurrentFileProgress, OpItem, OpKind, OpRuntime, OpState, WorkerContext,
-    adapter_selection_calls_for_tests, copy_path, move_path,
-};
+use axopane_lib::ops::{OpKind, OpState, adapter_selection_calls_for_tests, copy_path, move_path};
 use axopane_lib::resource_coordinator::JobClass;
 
-fn item(path: &str, name: &str) -> OpItem {
-    OpItem {
-        source_path: path.to_string(),
-        name: name.to_string(),
-        size_bytes: 10,
-    }
-}
+use crate::common::ops::{WorkerHarness, item, op_state};
 
 fn state() -> OpState {
     OpState {
-        id: "op-adapter".to_string(),
-        kind: OpKind::Copy,
         destination_dir: std::path::PathBuf::from("dest"),
         items: vec![item("source", "source")],
-        volumes: Default::default(),
-        status: axopane_lib::ops::OpStatus::Active,
         total_items: 1,
-        total_bytes: 0,
-        cancel: Arc::new(AtomicBool::new(false)),
-        pause: Arc::new(AtomicBool::new(false)),
-        skip: Arc::new(AtomicBool::new(false)),
-        runtime: OpRuntime {
-            completed_items: 0,
-            copied_bytes: 0,
-            bytes_per_second: 0,
-            eta_seconds: None,
-            sample_count: 0,
-            rate_sample: None,
-            current_file: CurrentFileProgress {
-                name: None,
-                copied: 0,
-                total: 0,
-            },
-            error_message: None,
-            completed_at: None,
-            conflict: None,
-            conflict_resolution: None,
-            apply_to_all: None,
-            rename_to: None,
-        },
+        ..op_state("op-adapter", OpKind::Copy)
     }
-}
-
-fn worker_context(
-    state: OpState,
-) -> (
-    Arc<Mutex<OpState>>,
-    Arc<std::sync::Condvar>,
-    WorkerContext<'static>,
-) {
-    let shared_operation = Arc::new(Mutex::new(state));
-    let resolver = Arc::new(std::sync::Condvar::new());
-    let progress: Option<Arc<dyn Fn(axopane_lib::ops::OpProgress) + Send + Sync>> = None;
-    let instant_now: Arc<dyn Fn() -> Instant + Send + Sync> = Arc::new(Instant::now);
-
-    let shared_operation_ref = Box::leak(Box::new(shared_operation.clone()));
-    let resolver_ref = Box::leak(Box::new(resolver.clone()));
-    let progress_ref = Box::leak(Box::new(progress));
-    let instant_now_ref = Box::leak(Box::new(instant_now));
-
-    let context = WorkerContext {
-        shared_operation: shared_operation_ref,
-        resolver: resolver_ref,
-        progress: progress_ref,
-        start: Instant::now(),
-        rate_window: std::time::Duration::from_secs(1),
-        instant_now: instant_now_ref,
-    };
-    (shared_operation, resolver, context)
 }
 
 #[test]
@@ -307,7 +241,8 @@ fn real_file_copy_invokes_capability_adapter_selection() {
     std::fs::write(&source, b"payload").expect("source file");
     let target = fixture.path().join("dest/a.txt");
 
-    let (_shared_operation, _resolver, context) = worker_context(state());
+    let harness = WorkerHarness::new(state());
+    let context = harness.context();
     let before = adapter_selection_calls_for_tests();
     copy_path(&source, &target, &context).expect("copy succeeds");
     let after = adapter_selection_calls_for_tests();
@@ -327,7 +262,8 @@ fn move_path_same_filesystem_uses_rename_first() {
     std::fs::write(&source, b"move-payload").expect("source file");
     let target = fixture.path().join("moved.txt");
 
-    let (_shared_operation, _resolver, context) = worker_context(state());
+    let harness = WorkerHarness::new(state());
+    let context = harness.context();
     move_path(&source, &target, &context).expect("move succeeds");
 
     assert!(!source.exists());

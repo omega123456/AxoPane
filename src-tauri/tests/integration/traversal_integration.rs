@@ -3,10 +3,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use crate::common::fs_fixtures::TempTree;
 use axopane_lib::traversal::{
     TraversalError, TraversalOptions, is_real_directory, safe_destination, walk, walk_without_links,
 };
-use tempfile::tempdir;
 
 fn walked_relative_paths(root: &Path) -> Vec<PathBuf> {
     walk(
@@ -28,11 +28,11 @@ fn walked_relative_paths(root: &Path) -> Vec<PathBuf> {
 
 #[test]
 fn serial_walk_includes_hidden_and_nested_files() {
-    let fixture = tempdir().expect("fixture");
-    let root = fixture.path();
+    let fixture = TempTree::new();
+    let root = fixture.root();
     let hidden_file = Path::new(".visible-to-axopane");
     let nested_file = Path::new("nested").join("file.txt");
-    fs::create_dir(root.join("nested")).expect("nested");
+    fixture.dir("nested");
     fs::write(root.join(hidden_file), b"hidden").expect("hidden");
     fs::write(root.join(&nested_file), b"file").expect("file");
 
@@ -45,10 +45,10 @@ fn serial_walk_includes_hidden_and_nested_files() {
 #[cfg(unix)]
 #[test]
 fn serial_walk_lists_a_directory_link_without_following_it() {
-    let fixture = tempdir().expect("fixture");
-    let root = fixture.path();
+    let fixture = TempTree::new();
+    let root = fixture.root();
     let cycle_link = Path::new("nested").join("cycle");
-    fs::create_dir(root.join("nested")).expect("nested");
+    fixture.dir("nested");
     std::os::unix::fs::symlink(root, root.join(&cycle_link)).expect("cycle link");
 
     let names = walked_relative_paths(root);
@@ -63,10 +63,10 @@ fn serial_walk_lists_a_directory_link_without_following_it() {
 
 #[test]
 fn cancelled_walk_stops_deterministically() {
-    let fixture = tempdir().expect("fixture");
-    fs::write(fixture.path().join("file"), b"file").expect("file");
+    let fixture = TempTree::new();
+    fixture.write("file", b"file");
     let cancel = Arc::new(AtomicBool::new(true));
-    let mut entries = walk(fixture.path(), TraversalOptions::default(), cancel).expect("walk");
+    let mut entries = walk(fixture.root(), TraversalOptions::default(), cancel).expect("walk");
     assert!(matches!(
         entries.next(),
         Some(Err(TraversalError::Cancelled))
@@ -75,8 +75,8 @@ fn cancelled_walk_stops_deterministically() {
 
 #[test]
 fn safe_destination_rejects_parent_and_existing_link_escapes() {
-    let fixture = tempdir().expect("fixture");
-    let root = fixture.path().join("destination");
+    let fixture = TempTree::new();
+    let root = fixture.root().join("destination");
     fs::create_dir(&root).expect("destination");
     assert!(matches!(
         safe_destination(&root, std::path::Path::new("../outside")),
@@ -89,7 +89,7 @@ fn safe_destination_rejects_parent_and_existing_link_escapes() {
 
     #[cfg(unix)]
     {
-        let outside = fixture.path().join("outside");
+        let outside = fixture.root().join("outside");
         fs::create_dir(&outside).expect("outside");
         std::os::unix::fs::symlink(&outside, root.join("linked")).expect("link");
         assert!(matches!(
@@ -101,10 +101,10 @@ fn safe_destination_rejects_parent_and_existing_link_escapes() {
 
 #[test]
 fn walk_without_links_serially_visits_the_tree_without_following_directory_links() {
-    let fixture = tempdir().expect("fixture");
-    let root = fixture.path();
-    fs::create_dir(root.join("nested")).expect("nested");
-    fs::write(root.join("nested/file.txt"), b"file").expect("file");
+    let fixture = TempTree::new();
+    let root = fixture.root();
+    fixture.dir("nested");
+    fixture.write("nested/file.txt", b"file");
 
     let cancel = Arc::new(AtomicBool::new(false));
     let names = walk_without_links(root, &cancel)
@@ -130,10 +130,10 @@ fn walk_without_links_serially_visits_the_tree_without_following_directory_links
 
 #[test]
 fn walk_without_links_honors_cancellation() {
-    let fixture = tempdir().expect("fixture");
-    fs::write(fixture.path().join("file"), b"file").expect("file");
+    let fixture = TempTree::new();
+    fixture.write("file", b"file");
     let cancel = Arc::new(AtomicBool::new(true));
-    let mut entries = walk_without_links(fixture.path(), &cancel).expect("walk");
+    let mut entries = walk_without_links(fixture.root(), &cancel).expect("walk");
     assert!(matches!(
         entries.next(),
         Some(Err(TraversalError::Cancelled))
@@ -142,8 +142,8 @@ fn walk_without_links_honors_cancellation() {
 
 #[test]
 fn missing_roots_map_to_a_path_aware_error() {
-    let fixture = tempdir().expect("fixture");
-    let missing = fixture.path().join("missing");
+    let fixture = TempTree::new();
+    let missing = fixture.root().join("missing");
     assert!(
         matches!(walk(&missing, TraversalOptions::default(), Arc::new(AtomicBool::new(false))), Err(TraversalError::Io(path, _)) if path == missing)
     );
@@ -151,10 +151,10 @@ fn missing_roots_map_to_a_path_aware_error() {
 
 #[test]
 fn real_directories_exclude_files_and_directory_links() {
-    let fixture = tempdir().expect("fixture");
-    let root = fixture.path();
-    fs::create_dir(root.join("folder")).expect("folder");
-    fs::write(root.join("file.txt"), b"file").expect("file");
+    let fixture = TempTree::new();
+    let root = fixture.root();
+    fixture.dir("folder");
+    fixture.write("file.txt", b"file");
 
     let folder = fs::symlink_metadata(root.join("folder")).expect("folder metadata");
     let file = fs::symlink_metadata(root.join("file.txt")).expect("file metadata");

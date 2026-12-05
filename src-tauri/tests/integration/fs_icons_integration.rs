@@ -1,13 +1,13 @@
 use std::fs;
 use std::path::Path;
 
+use crate::common::fs_fixtures::TempTree;
 use axopane_lib::file_icons::{icon_data_url_for_path, icon_pool, resolve_icon};
-use tempfile::tempdir;
 
 #[test]
 fn native_icon_lookup_never_touches_the_shell_under_test_utils() {
-    let fixture = tempdir().expect("temp dir");
-    let exe_path = fixture.path().join("installer.exe");
+    let fixture = TempTree::new();
+    let exe_path = fixture.root().join("installer.exe");
     fs::write(&exe_path, "binary").expect("exe");
 
     assert_eq!(icon_data_url_for_path(&exe_path, false), None);
@@ -18,10 +18,10 @@ fn native_icon_lookup_never_touches_the_shell_under_test_utils() {
 
 #[test]
 fn resolve_icon_skips_directories_and_non_executable_extensions() {
-    let fixture = tempdir().expect("temp dir");
-    let dir_path = fixture.path().join("subdir");
+    let fixture = TempTree::new();
+    let dir_path = fixture.root().join("subdir");
     fs::create_dir(&dir_path).expect("subdir");
-    let text_path = fixture.path().join("readme.txt");
+    let text_path = fixture.root().join("readme.txt");
     fs::write(&text_path, "text").expect("readme");
 
     assert_eq!(resolve_icon(&dir_path, true), None);

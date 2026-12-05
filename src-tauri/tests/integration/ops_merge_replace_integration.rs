@@ -1,85 +1,37 @@
-use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant};
 
-use axopane_lib::ops::{
-    ConflictResolution, CurrentFileProgress, OpItem, OpKind, OpProgress, OpRuntime, OpState,
-    OpStatus, WorkerContext, process_item_for_tests,
-};
+use axopane_lib::ops::{ConflictResolution, OpKind, OpRuntime, OpState, process_item_for_tests};
+
+use crate::common::fs_fixtures::{TempTree, write_file};
+use crate::common::ops::{WorkerHarness, item_at, op_state};
 
 fn replace_all_state(kind: OpKind, destination_dir: &Path, source: &Path) -> OpState {
     OpState {
-        id: "merge-op".to_string(),
-        kind,
         destination_dir: destination_dir.to_path_buf(),
-        items: vec![OpItem {
-            source_path: source.to_string_lossy().into_owned(),
-            name: source.file_name().unwrap().to_string_lossy().into_owned(),
-            size_bytes: 0,
-        }],
-        volumes: HashSet::new(),
-        status: OpStatus::Active,
+        items: vec![item_at(source, 0)],
         total_items: 1,
-        total_bytes: 0,
-        cancel: Arc::new(AtomicBool::new(false)),
-        pause: Arc::new(AtomicBool::new(false)),
-        skip: Arc::new(AtomicBool::new(false)),
         runtime: OpRuntime {
-            completed_items: 0,
-            copied_bytes: 0,
-            bytes_per_second: 0,
-            eta_seconds: None,
-            sample_count: 0,
-            rate_sample: None,
-            current_file: CurrentFileProgress {
-                name: None,
-                copied: 0,
-                total: 0,
-            },
-            error_message: None,
-            completed_at: None,
-            conflict: None,
-            conflict_resolution: None,
             apply_to_all: Some(ConflictResolution::Replace),
-            rename_to: None,
+            ..OpRuntime::default()
         },
+        ..op_state("merge-op", kind)
     }
 }
 
-/// Run the single item of `state` through the worker with Replace preset;
-/// returns the recorded error and completed-item count.
-fn run(state: OpState) -> (Option<String>, u64) {
-    let shared_operation: &'static Arc<Mutex<OpState>> =
-        Box::leak(Box::new(Arc::new(Mutex::new(state))));
-    let resolver: &'static Arc<Condvar> = Box::leak(Box::new(Arc::new(Condvar::new())));
-    let progress: &'static Option<Arc<dyn Fn(OpProgress) + Send + Sync>> =
-        Box::leak(Box::new(None));
-    let instant_now: &'static Arc<dyn Fn() -> Instant + Send + Sync> = Box::leak(Box::new(
-        Arc::new(Instant::now) as Arc<dyn Fn() -> Instant + Send + Sync>,
-    ));
-    let context = WorkerContext {
-        shared_operation,
-        resolver,
-        progress,
-        start: Instant::now(),
-        rate_window: Duration::from_secs(1),
-        instant_now,
-    };
-    let item = shared_operation.lock().unwrap().items[0].clone();
-    process_item_for_tests(&context, &item, None);
-    let guard = shared_operation.lock().unwrap();
-    (
-        guard.runtime.error_message.clone(),
-        guard.runtime.completed_items,
-    )
+struct ItemOutcome {
+    error_message: Option<String>,
+    completed_items: u64,
 }
 
-fn write(path: &Path, contents: &str) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, contents).unwrap();
+fn run(state: OpState) -> ItemOutcome {
+    let harness = WorkerHarness::new(state);
+    process_item_for_tests(&harness.context(), &harness.first_item(), None);
+    let operation = harness.shared_operation.lock().unwrap();
+    ItemOutcome {
+        error_message: operation.runtime.error_message.clone(),
+        completed_items: operation.runtime.completed_items,
+    }
 }
 
 fn read(path: &Path) -> String {
@@ -90,19 +42,19 @@ fn read(path: &Path) -> String {
 /// dst/A/{keep.txt, top.txt, x/{shared.txt, only.txt, y/{deep.txt, keep_deep.txt}}}
 fn deep_fixture(root: &Path) -> (PathBuf, PathBuf) {
     let source = root.join("src").join("A");
-    write(&source.join("top.txt"), "src-top");
-    write(&source.join("x/shared.txt"), "src-shared");
-    write(&source.join("x/new.txt"), "src-new");
-    write(&source.join("x/y/deep.txt"), "src-deep");
+    write_file(&source.join("top.txt"), b"src-top");
+    write_file(&source.join("x/shared.txt"), b"src-shared");
+    write_file(&source.join("x/new.txt"), b"src-new");
+    write_file(&source.join("x/y/deep.txt"), b"src-deep");
 
     let destination_dir = root.join("dst");
     let target = destination_dir.join("A");
-    write(&target.join("keep.txt"), "dst-keep");
-    write(&target.join("top.txt"), "dst-top");
-    write(&target.join("x/shared.txt"), "dst-shared");
-    write(&target.join("x/only.txt"), "dst-only");
-    write(&target.join("x/y/deep.txt"), "dst-deep");
-    write(&target.join("x/y/keep_deep.txt"), "dst-keep-deep");
+    write_file(&target.join("keep.txt"), b"dst-keep");
+    write_file(&target.join("top.txt"), b"dst-top");
+    write_file(&target.join("x/shared.txt"), b"dst-shared");
+    write_file(&target.join("x/only.txt"), b"dst-only");
+    write_file(&target.join("x/y/deep.txt"), b"dst-deep");
+    write_file(&target.join("x/y/keep_deep.txt"), b"dst-keep-deep");
     (source, destination_dir)
 }
 
@@ -118,26 +70,32 @@ fn assert_deep_merged(target: &Path) {
 
 #[test]
 fn replace_copy_of_folder_merges_nested_contents() {
-    let fixture = tempfile::tempdir().unwrap();
-    let (source, destination_dir) = deep_fixture(fixture.path());
+    let fixture = TempTree::new();
+    let (source, destination_dir) = deep_fixture(fixture.root());
 
-    let (error, completed) = run(replace_all_state(OpKind::Copy, &destination_dir, &source));
+    let ItemOutcome {
+        error_message,
+        completed_items,
+    } = run(replace_all_state(OpKind::Copy, &destination_dir, &source));
 
-    assert_eq!(error, None);
-    assert_eq!(completed, 1);
+    assert_eq!(error_message, None);
+    assert_eq!(completed_items, 1);
     assert_deep_merged(&destination_dir.join("A"));
     assert_eq!(read(&source.join("x/y/deep.txt")), "src-deep");
 }
 
 #[test]
 fn replace_move_of_folder_merges_nested_contents_and_removes_source() {
-    let fixture = tempfile::tempdir().unwrap();
-    let (source, destination_dir) = deep_fixture(fixture.path());
+    let fixture = TempTree::new();
+    let (source, destination_dir) = deep_fixture(fixture.root());
 
-    let (error, completed) = run(replace_all_state(OpKind::Move, &destination_dir, &source));
+    let ItemOutcome {
+        error_message,
+        completed_items,
+    } = run(replace_all_state(OpKind::Move, &destination_dir, &source));
 
-    assert_eq!(error, None);
-    assert_eq!(completed, 1);
+    assert_eq!(error_message, None);
+    assert_eq!(completed_items, 1);
     assert_deep_merged(&destination_dir.join("A"));
     assert!(!source.exists());
 }
@@ -145,18 +103,18 @@ fn replace_move_of_folder_merges_nested_contents_and_removes_source() {
 #[test]
 fn replace_merge_lets_source_win_file_and_folder_type_clashes() {
     for kind in [OpKind::Copy, OpKind::Move] {
-        let fixture = tempfile::tempdir().unwrap();
-        let source = fixture.path().join("src").join("A");
-        write(&source.join("was_dir"), "src-file");
-        write(&source.join("was_file/inner.txt"), "src-inner");
-        let destination_dir = fixture.path().join("dst");
+        let fixture = TempTree::new();
+        let source = fixture.root().join("src").join("A");
+        write_file(&source.join("was_dir"), b"src-file");
+        write_file(&source.join("was_file/inner.txt"), b"src-inner");
+        let destination_dir = fixture.root().join("dst");
         let target = destination_dir.join("A");
-        write(&target.join("was_dir/old.txt"), "dst-old");
-        write(&target.join("was_file"), "dst-file");
+        write_file(&target.join("was_dir/old.txt"), b"dst-old");
+        write_file(&target.join("was_file"), b"dst-file");
 
-        let (error, _) = run(replace_all_state(kind, &destination_dir, &source));
+        let outcome = run(replace_all_state(kind, &destination_dir, &source));
 
-        assert_eq!(error, None, "{kind:?}");
+        assert_eq!(outcome.error_message, None, "{kind:?}");
         assert_eq!(read(&target.join("was_dir")), "src-file");
         assert_eq!(read(&target.join("was_file/inner.txt")), "src-inner");
     }
@@ -164,33 +122,36 @@ fn replace_merge_lets_source_win_file_and_folder_type_clashes() {
 
 #[test]
 fn replace_folder_with_itself_keeps_source_intact() {
-    let fixture = tempfile::tempdir().unwrap();
-    let source = fixture.path().join("A");
-    write(&source.join("x/file.txt"), "keep");
+    let fixture = TempTree::new();
+    let source = fixture.root().join("A");
+    write_file(&source.join("x/file.txt"), b"keep");
 
-    let (error, completed) = run(replace_all_state(OpKind::Copy, fixture.path(), &source));
+    let ItemOutcome {
+        error_message,
+        completed_items,
+    } = run(replace_all_state(OpKind::Copy, fixture.root(), &source));
 
-    assert_eq!(error, None);
-    assert_eq!(completed, 1);
+    assert_eq!(error_message, None);
+    assert_eq!(completed_items, 1);
     assert_eq!(read(&source.join("x/file.txt")), "keep");
 }
 
 #[cfg(unix)]
 #[test]
 fn replace_merge_replaces_nested_symlink_without_writing_through_it() {
-    let fixture = tempfile::tempdir().unwrap();
-    let outside = fixture.path().join("outside.txt");
-    write(&outside, "outside");
-    let source = fixture.path().join("src").join("A");
-    write(&source.join("link.txt"), "src-link");
-    let destination_dir = fixture.path().join("dst");
+    let fixture = TempTree::new();
+    let outside = fixture.root().join("outside.txt");
+    write_file(&outside, b"outside");
+    let source = fixture.root().join("src").join("A");
+    write_file(&source.join("link.txt"), b"src-link");
+    let destination_dir = fixture.root().join("dst");
     let target = destination_dir.join("A");
     fs::create_dir_all(&target).unwrap();
     std::os::unix::fs::symlink(&outside, target.join("link.txt")).unwrap();
 
-    let (error, _) = run(replace_all_state(OpKind::Copy, &destination_dir, &source));
+    let outcome = run(replace_all_state(OpKind::Copy, &destination_dir, &source));
 
-    assert_eq!(error, None);
+    assert_eq!(outcome.error_message, None);
     assert_eq!(read(&outside), "outside");
     assert!(
         !fs::symlink_metadata(target.join("link.txt"))

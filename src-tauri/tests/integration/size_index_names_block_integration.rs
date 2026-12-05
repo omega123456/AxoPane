@@ -2,12 +2,10 @@ use axopane_lib::size::index::names::block::{
     BLOCK_TARGET_BYTES, BlockBuilder, BlockFolder, BlockSpan, BlockView, BuiltBlock, NamesCorrupt,
     StoredBlock, checksum,
 };
+use axopane_lib::size::index::names::names_in;
 use axopane_lib::size::index::names::signature::signature_of;
-use axopane_lib::size::index::names::{PackedNames, names_in};
 
-fn packed(names: &[&str]) -> PackedNames {
-    PackedNames::from_names(names.iter().map(|name| name.as_bytes()))
-}
+use crate::common::segment::packed;
 
 /// Folders 10..16 where 11, 13 and 15 hold no files.
 fn sample_block() -> BuiltBlock {

@@ -1,106 +1,19 @@
 use std::cell::Cell;
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use axopane_lib::search::path_style::PathStyle;
-use axopane_lib::search::query::{ParsedQuery, parse};
+use axopane_lib::search::query::ParsedQuery;
 use axopane_lib::search::results::{CANDIDATE_CAP, rank_candidates};
 use axopane_lib::search::source::FolderTreeSource;
 use axopane_lib::search::tree_scan::{
     SLOTS_PER_READ, TreeSearchRun, candidates, candidates_in_chunks,
 };
-use axopane_lib::search::{CandidateBatch, Control, SearchError, SearchOptions, SearchScope};
-use axopane_lib::size::index::IndexRead;
-use axopane_lib::size::index::names::FileNameStore;
+use axopane_lib::search::{Control, SearchError};
 use axopane_lib::size::index::tree::{DirectoryListing, FolderSizeTree};
 
-const NO_NAMES_FILE: &str = "no-file-names.bin";
-
-/// A folder tree and its file names behind the source trait, counting reads.
-pub(crate) struct Source {
-    pub(crate) tree: Mutex<FolderSizeTree>,
-    pub(crate) names: Mutex<FileNameStore>,
-    pub(crate) blocked: Vec<PathBuf>,
-    reads: AtomicUsize,
-    pub(crate) fail: Option<SearchError>,
-    pub(crate) compactions_after_reads: Vec<usize>,
-}
-
-impl Source {
-    fn new(folders: &[&str]) -> Self {
-        Self::from_tree(build(folders))
-    }
-
-    fn from_tree(tree: FolderSizeTree) -> Self {
-        Self::with_names(tree, FileNameStore::new(PathBuf::from(NO_NAMES_FILE)))
-    }
-
-    pub(crate) fn with_names(tree: FolderSizeTree, names: FileNameStore) -> Self {
-        Self {
-            tree: Mutex::new(tree),
-            names: Mutex::new(names),
-            blocked: Vec::new(),
-            reads: AtomicUsize::new(0),
-            fail: None,
-            compactions_after_reads: Vec::new(),
-        }
-    }
-
-    pub(crate) fn reads(&self) -> usize {
-        self.reads.load(Ordering::SeqCst)
-    }
-}
-
-impl FolderTreeSource for Source {
-    fn read(&self, read: &mut dyn FnMut(IndexRead<'_>)) -> Result<(), SearchError> {
-        if let Some(error) = &self.fail {
-            return Err(error.clone());
-        }
-        let read_number = self.reads.fetch_add(1, Ordering::SeqCst) + 1;
-        let compactions_so_far = self
-            .compactions_after_reads
-            .iter()
-            .filter(|&&after| after < read_number)
-            .count();
-        let tree = self.tree.lock().unwrap();
-        let names = self.names.lock().unwrap();
-        read(IndexRead {
-            tree: &tree,
-            names: &names,
-            blocked: &self.blocked,
-            generation: compactions_so_far as u64,
-        });
-        Ok(())
-    }
-}
-
-/// A tree rooted at `/` holding every listed folder (and its ancestors).
-pub(crate) fn build(folders: &[&str]) -> FolderSizeTree {
-    let mut children: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    children.entry("/".to_owned()).or_default();
-    for folder in folders {
-        let mut parent = "/".to_owned();
-        for name in folder.trim_start_matches('/').split('/') {
-            children
-                .entry(parent.clone())
-                .or_default()
-                .push(name.to_owned());
-            parent = PathStyle::Posix.join(&parent, name);
-            children.entry(parent.clone()).or_default();
-        }
-    }
-    let mut tree = FolderSizeTree::default();
-    assert!(tree.add_root(Path::new("/")));
-    for (parent, names) in &children {
-        assert!(
-            tree.merge_record(Path::new(parent), DirectoryListing::scanned(0, names)),
-            "{parent}"
-        );
-    }
-    tree
-}
+use crate::common::search::{
+    FILES, Source, VISIBLE, WITH_HIDDEN, build, never, never_control, parse_posix, run, sorted,
+};
 
 const LIBRARY: &[&str] = &[
     "/Users/alex/Desktop",
@@ -112,45 +25,6 @@ const LIBRARY: &[&str] = &[
     "/Users/alexios/Invoices",
     "/Applications",
 ];
-
-pub(crate) const VISIBLE: SearchOptions = SearchOptions {
-    include_hidden: false,
-    scope: SearchScope::All,
-};
-
-pub(crate) fn parsed(raw: &str) -> ParsedQuery {
-    parse(raw, PathStyle::Posix, Some("/Users/alex")).expect("query")
-}
-
-pub(crate) fn never() -> bool {
-    false
-}
-
-pub(crate) fn run(source: &Source, raw: &str, options: &SearchOptions) -> CandidateBatch {
-    let control = Control {
-        cancelled: &never,
-        expired: &never,
-    };
-    candidates(
-        &TreeSearchRun {
-            source,
-            options,
-            control: &control,
-        },
-        &parsed(raw),
-    )
-    .expect("batch")
-}
-
-pub(crate) fn sorted(batch: &CandidateBatch) -> Vec<&str> {
-    let mut paths: Vec<&str> = batch
-        .candidates
-        .iter()
-        .map(|candidate| candidate.path.as_str())
-        .collect();
-    paths.sort_unstable();
-    paths
-}
 
 #[test]
 fn name_scans_return_matching_folders_as_posix_paths() {
@@ -216,11 +90,7 @@ fn folder_signatures_keep_non_ascii_and_case_folded_names_matchable() {
 #[test]
 fn hidden_folders_follow_the_option() {
     let source = Source::new(LIBRARY);
-    let with_hidden = SearchOptions {
-        include_hidden: true,
-        ..VISIBLE
-    };
-    assert!(sorted(&run(&source, "inv", &with_hidden)).contains(&"/Users/alex/.config/invoices"));
+    assert!(sorted(&run(&source, "inv", &WITH_HIDDEN)).contains(&"/Users/alex/.config/invoices"));
     assert!(!sorted(&run(&source, "config", &VISIBLE)).contains(&"/Users/alex/.config"));
 }
 
@@ -240,11 +110,7 @@ fn blocked_protected_roots_hide_their_contents_only() {
 #[test]
 fn file_scope_finds_nothing_without_file_names() {
     let source = Source::new(LIBRARY);
-    let files = SearchOptions {
-        scope: SearchScope::Files,
-        ..VISIBLE
-    };
-    let batch = run(&source, "inv", &files);
+    let batch = run(&source, "inv", &FILES);
     assert!(batch.candidates.is_empty());
     assert!(!batch.truncated);
     assert_eq!(source.reads(), 1, "only the names availability check reads");
@@ -255,7 +121,7 @@ fn file_scope_finds_nothing_without_file_names() {
 fn browsing_lists_children_of_the_best_matching_folders() {
     let source = Source::new(LIBRARY);
     let batch = run(&source, "alex/", &VISIBLE);
-    let hits = rank_candidates(batch.candidates, &parsed("alex/"), PathStyle::Posix);
+    let hits = rank_candidates(batch.candidates, &parse_posix("alex/"), PathStyle::Posix);
     let paths: Vec<&str> = hits.iter().map(|hit| hit.path.as_str()).collect();
     assert_eq!(
         &paths[..4],
@@ -284,7 +150,7 @@ fn anchored_queries_list_or_scan_inside_the_anchor() {
     let scanned = run(&source, "~/Documents/inv", &VISIBLE);
     let hits = rank_candidates(
         scanned.candidates,
-        &parsed("~/Documents/inv"),
+        &parse_posix("~/Documents/inv"),
         PathStyle::Posix,
     );
     let paths: Vec<&str> = hits.iter().map(|hit| hit.path.as_str()).collect();
@@ -300,17 +166,14 @@ fn anchored_queries_list_or_scan_inside_the_anchor() {
 #[test]
 fn scans_read_in_chunks_and_honour_cancellation_and_budget() {
     let source = Source::new(LIBRARY);
-    let control = Control {
-        cancelled: &never,
-        expired: &never,
-    };
+    let control = never_control();
     let chunked = candidates_in_chunks(
         &TreeSearchRun {
             source: &source,
             options: &VISIBLE,
             control: &control,
         },
-        &parsed("inv"),
+        &parse_posix("inv"),
         4,
     )
     .expect("batch");
@@ -329,7 +192,7 @@ fn scans_read_in_chunks_and_honour_cancellation_and_budget() {
                 options: &VISIBLE,
                 control: &cancelled
             },
-            &parsed("inv")
+            &parse_posix("inv")
         ),
         Err(SearchError::Cancelled)
     );
@@ -349,7 +212,7 @@ fn scans_read_in_chunks_and_honour_cancellation_and_budget() {
             options: &VISIBLE,
             control: &expiring,
         },
-        &parsed("inv"),
+        &parse_posix("inv"),
         1,
     )
     .expect("partial");
@@ -380,10 +243,7 @@ fn freed_slots_are_skipped_and_reused_slots_reported() {
 fn read_errors_propagate() {
     let mut source = Source::new(LIBRARY);
     source.fail = Some(SearchError::NotReady);
-    let control = Control {
-        cancelled: &never,
-        expired: &never,
-    };
+    let control = never_control();
     assert_eq!(
         candidates(
             &TreeSearchRun {
@@ -391,7 +251,7 @@ fn read_errors_propagate() {
                 options: &VISIBLE,
                 control: &control
             },
-            &parsed("inv")
+            &parse_posix("inv")
         ),
         Err(SearchError::NotReady)
     );
@@ -402,7 +262,7 @@ fn read_errors_propagate() {
                 options: &VISIBLE,
                 control: &control
             },
-            &parsed("~/")
+            &parse_posix("~/")
         ),
         Err(SearchError::NotReady)
     );
@@ -417,10 +277,7 @@ fn a_query_with_nothing_to_match_finds_nothing() {
         name_seg: None,
         browse: true,
     };
-    let control = Control {
-        cancelled: &never,
-        expired: &never,
-    };
+    let control = never_control();
     assert!(
         candidates(
             &TreeSearchRun {
@@ -449,10 +306,7 @@ fn bulk(count: usize, exact: usize) -> Source {
 
 #[test]
 fn broad_scans_keep_the_best_tiers_up_to_the_cap() {
-    let control = Control {
-        cancelled: &never,
-        expired: &never,
-    };
+    let control = never_control();
     for count in [2 * CANDIDATE_CAP + 500, CANDIDATE_CAP + 500] {
         let source = bulk(count, 0);
         let batch = candidates_in_chunks(
@@ -461,7 +315,7 @@ fn broad_scans_keep_the_best_tiers_up_to_the_cap() {
                 options: &VISIBLE,
                 control: &control,
             },
-            &parsed("inv"),
+            &parse_posix("inv"),
             1_000,
         )
         .expect("batch");

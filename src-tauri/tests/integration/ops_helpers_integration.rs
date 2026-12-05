@@ -7,24 +7,14 @@ use axopane_lib::ops::{
     parent_dir, remove_source, remove_target, requested_pop, split_name, unique_name,
     volume_root_for,
 };
-use axopane_lib::volumes::VolumeInfo;
-use tempfile::tempdir;
+
+use crate::common::fs_fixtures::TempTree;
+use crate::common::ops::volume;
 
 fn file_name_parts(stem: &str, extension: &str) -> FileNameParts {
     FileNameParts {
         stem: stem.to_string(),
         extension: extension.to_string(),
-    }
-}
-
-fn volume(mount_root: &str) -> VolumeInfo {
-    VolumeInfo {
-        mount_root: mount_root.to_string(),
-        label: mount_root.to_string(),
-        total_bytes: 1,
-        free_bytes: 1,
-        is_network: false,
-        is_removable: false,
     }
 }
 
@@ -80,8 +70,8 @@ fn path_helpers_cover_name_root_and_component_logic() {
 
 #[test]
 fn filesystem_helpers_cover_measurement_cleanup_and_auto_names() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
+    let fixture = TempTree::new();
+    let root = fixture.root();
     let nested = root.join("nested");
     fs::create_dir(&nested).expect("nested");
     fs::write(root.join("alpha.bin"), vec![0_u8; 4]).expect("alpha");
@@ -90,8 +80,8 @@ fn filesystem_helpers_cover_measurement_cleanup_and_auto_names() {
     let cancel = Arc::new(AtomicBool::new(false));
     assert_eq!(measure_tree_size(root, &cancel, false), 10);
 
-    fs::write(root.join("report.txt"), b"old").expect("report");
-    fs::write(root.join("report (1).txt"), b"older").expect("report copy");
+    fixture.write("report.txt", b"old");
+    fixture.write("report (1).txt", b"older");
     assert_eq!(unique_name(root, "report.txt"), "report (2).txt");
     assert_eq!(unique_name(root, "Makefile"), "Makefile (1)");
 
@@ -120,12 +110,12 @@ fn filesystem_helpers_cover_measurement_cleanup_and_auto_names() {
 
 #[test]
 fn filesystem_helpers_surface_cleanup_errors() {
-    let fixture = tempdir().expect("temp dir");
-    let missing_target = fixture.path().join("missing-target.txt");
+    let fixture = TempTree::new();
+    let missing_target = fixture.root().join("missing-target.txt");
     let target_error = remove_target(&missing_target).expect_err("remove missing target");
     assert!(!target_error.is_empty());
 
-    let missing_source = fixture.path().join("missing-source.txt");
+    let missing_source = fixture.root().join("missing-source.txt");
     let source_error = remove_source(&missing_source).expect_err("remove missing source");
     assert!(!source_error.is_empty());
 }
@@ -139,8 +129,8 @@ fn filesystem_helpers_surface_cleanup_errors() {
 fn filesystem_helpers_surface_remove_dir_all_errors_for_directories() {
     use std::os::unix::fs::PermissionsExt;
 
-    let fixture = tempdir().expect("temp dir");
-    let locked_parent = fixture.path().join("locked-parent");
+    let fixture = TempTree::new();
+    let locked_parent = fixture.root().join("locked-parent");
     fs::create_dir_all(&locked_parent).expect("locked parent");
 
     let target_dir = locked_parent.join("target-dir");
@@ -176,8 +166,8 @@ fn filesystem_helpers_surface_remove_dir_all_errors_for_directories() {
 fn measure_tree_size_follows_symlinks_only_when_asked() {
     use std::os::unix::fs::symlink;
 
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
+    let fixture = TempTree::new();
+    let root = fixture.root();
     let real_dir = root.join("real");
     fs::create_dir(&real_dir).expect("real dir");
     fs::write(real_dir.join("inside.bin"), vec![0_u8; 12]).expect("real file");
@@ -210,8 +200,8 @@ fn measure_tree_size_follows_symlinks_only_when_asked() {
 fn measure_tree_size_guards_against_symlink_cycles_when_following() {
     use std::os::unix::fs::symlink;
 
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
+    let fixture = TempTree::new();
+    let root = fixture.root();
     let nested = root.join("nested");
     fs::create_dir(&nested).expect("nested dir");
     fs::write(nested.join("inside.bin"), vec![0_u8; 3]).expect("nested file");

@@ -1,9 +1,8 @@
-use axopane_lib::fs::{SortDirection, SortKey};
 use axopane_lib::watch::coordinator::{CompactedBatch, MutationKind, WatchId};
 use axopane_lib::watch::{
-    DirPatch, WatchEmitters, WatchRuntime, WatchTarget, add_watch, canonical_dir_for_tests,
-    create_runtime, first_error_path_for_tests, handle_debounce_result_for_tests,
-    insert_tab_for_tests, noop_watch_error_for_tests, process_compacted_batch_for_tests,
+    WatchRuntime, WatchTarget, add_watch, canonical_dir_for_tests, create_runtime,
+    first_error_path_for_tests, handle_debounce_result_for_tests, insert_tab_for_tests,
+    noop_watch_error_for_tests, process_compacted_batch_for_tests,
     raw_mutations_for_event_for_tests, remove_watch, snapshot_for_target,
 };
 use notify::Event;
@@ -11,18 +10,16 @@ use notify::event::{
     AccessKind, CreateKind, DataChange, EventKind, ModifyKind, RemoveKind, RenameMode,
 };
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use tempfile::tempdir;
+
+use crate::common::fs_fixtures::TempTree;
+use crate::common::watch::{RecordingEmitters, noop_emitters, watch_target};
+use crate::common::{LEFT_TAB, RIGHT_TAB};
 
 #[test]
 fn watch_runtime_tracks_reference_counts_for_paths() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
-    let mut runtime = create_runtime(WatchEmitters {
-        patch: Arc::new(|_| {}),
-        error: Arc::new(|_, _| {}),
-    })
-    .expect("runtime");
+    let fixture = TempTree::new();
+    let root = fixture.root();
+    let mut runtime = create_runtime(noop_emitters()).expect("runtime");
 
     add_watch(&mut runtime, root).expect("first add");
     add_watch(&mut runtime, root).expect("second add");
@@ -39,30 +36,19 @@ fn watch_runtime_tracks_reference_counts_for_paths() {
 
 type WatchResults = Vec<Result<Event, notify::Error>>;
 
-#[derive(Clone, Default)]
+#[derive(Default)]
 struct WatchRecorder {
-    patches: Arc<Mutex<Vec<DirPatch>>>,
-    errors: Arc<Mutex<Vec<(String, String)>>>,
+    recording: RecordingEmitters,
 }
 
 impl WatchRecorder {
     fn deliver(&self, runtime: &WatchRuntime, results: WatchResults) {
-        let patches = self.patches.clone();
-        let errors = self.errors.clone();
-        handle_debounce_result_for_tests(
-            runtime,
-            results,
-            WatchEmitters {
-                patch: Arc::new(move |patch| patches.lock().expect("patches lock").push(patch)),
-                error: Arc::new(move |path, error| {
-                    errors.lock().expect("errors lock").push((path, error));
-                }),
-            },
-        );
+        handle_debounce_result_for_tests(runtime, results, self.recording.emitters());
     }
 
     fn removed_any(&self, suffix: &str) -> bool {
-        self.patches
+        self.recording
+            .patches
             .lock()
             .expect("patches lock")
             .iter()
@@ -70,7 +56,8 @@ impl WatchRecorder {
     }
 
     fn changed_any(&self, suffix: &str) -> bool {
-        self.patches
+        self.recording
+            .patches
             .lock()
             .expect("patches lock")
             .iter()
@@ -83,28 +70,25 @@ impl WatchRecorder {
     }
 
     fn has_no_patches(&self) -> bool {
-        self.patches.lock().expect("patches lock").is_empty()
+        self.recording.has_no_patches()
     }
 
     fn has_error(&self, predicate: impl Fn(&str, &str) -> bool) -> bool {
-        self.errors
+        self.recording
+            .errors
             .lock()
             .expect("errors lock")
             .iter()
-            .any(|(path, error)| predicate(path, error))
+            .any(|error| predicate(&error.path, &error.message))
     }
 
     fn has_no_errors(&self) -> bool {
-        self.errors.lock().expect("errors lock").is_empty()
+        self.recording.has_no_errors()
     }
 }
 
 fn runtime_watching(target: &WatchTarget, snapshot_target: &WatchTarget) -> WatchRuntime {
-    let mut runtime = create_runtime(WatchEmitters {
-        patch: Arc::new(|_| {}),
-        error: Arc::new(|_, _| {}),
-    })
-    .expect("runtime");
+    let mut runtime = create_runtime(noop_emitters()).expect("runtime");
     insert_tab_for_tests(
         &mut runtime,
         target.clone(),
@@ -116,7 +100,6 @@ fn runtime_watching(target: &WatchTarget, snapshot_target: &WatchTarget) -> Watc
 fn counting_target(root: &Path, tab_id: &str) -> WatchTarget {
     WatchTarget {
         tab_id: tab_id.to_string(),
-        include_item_counts: true,
         ..watch_target(root)
     }
 }
@@ -127,11 +110,11 @@ fn event_at(kind: EventKind, path: &Path) -> Result<Event, notify::Error> {
 
 #[test]
 fn watch_runtime_test_hooks_drive_targeted_and_rescan_callbacks() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
+    let fixture = TempTree::new();
+    let root = fixture.root();
     let before = root.join("before.txt");
     std::fs::write(&before, b"before").expect("before");
-    let target = counting_target(root, "left-1");
+    let target = counting_target(root, LEFT_TAB);
     let runtime = runtime_watching(&target, &target);
     let recorder = WatchRecorder::default();
 
@@ -145,7 +128,7 @@ fn watch_runtime_test_hooks_drive_targeted_and_rescan_callbacks() {
     assert!(recorder.has_no_errors());
 
     std::fs::remove_file(&before).expect("remove before");
-    std::fs::write(root.join("after.txt"), b"after").expect("after");
+    fixture.write("after.txt", b"after");
     recorder.deliver(&runtime, vec![event_at(EventKind::Any, &before)]);
     assert!(recorder.removed_any("before.txt"));
     assert!(recorder.changed_any("after.txt"));
@@ -153,11 +136,11 @@ fn watch_runtime_test_hooks_drive_targeted_and_rescan_callbacks() {
 
 #[test]
 fn watch_runtime_test_hook_surfaces_errors_and_removals() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
+    let fixture = TempTree::new();
+    let root = fixture.root();
     let doomed = root.join("doomed.txt");
     std::fs::write(&doomed, b"gone").expect("doomed");
-    let target = counting_target(root, "right-1");
+    let target = counting_target(root, RIGHT_TAB);
     let runtime = runtime_watching(&target, &target);
     let recorder = WatchRecorder::default();
 
@@ -177,8 +160,8 @@ fn watch_runtime_test_hook_surfaces_errors_and_removals() {
 
 #[test]
 fn watch_runtime_test_hook_covers_modify_and_rename_filters() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
+    let fixture = TempTree::new();
+    let root = fixture.root();
     let drop = root.join("drop.txt");
     let old = root.join("old.txt");
     let new = root.join("new.txt");
@@ -214,13 +197,13 @@ fn watch_runtime_test_hook_covers_modify_and_rename_filters() {
 
 #[test]
 fn watch_runtime_test_hooks_ignore_siblings_and_drop_hidden_entries() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
-    let sibling = fixture.path().join("sibling");
+    let fixture = TempTree::new();
+    let root = fixture.root();
+    let sibling = fixture.root().join("sibling");
     std::fs::create_dir(&sibling).expect("sibling");
     let visible = root.join("visible.txt");
     std::fs::write(&visible, b"visible").expect("visible");
-    std::fs::write(root.join(".hidden.txt"), b"hidden").expect("hidden");
+    fixture.write(".hidden.txt", b"hidden");
 
     let showing_hidden = counting_target(root, "left-branches");
     let target = WatchTarget {
@@ -251,8 +234,8 @@ fn watch_runtime_test_hooks_ignore_siblings_and_drop_hidden_entries() {
 
 #[test]
 fn watch_runtime_test_hooks_report_missing_directories_and_plain_errors() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path().join("watched");
+    let fixture = TempTree::new();
+    let root = fixture.root().join("watched");
     std::fs::create_dir(&root).expect("watched");
     let target = counting_target(&root, "left-errors");
     let runtime = runtime_watching(&target, &target);
@@ -269,8 +252,8 @@ fn watch_runtime_test_hooks_report_missing_directories_and_plain_errors() {
 
 #[test]
 fn watch_runtime_error_helpers_cover_paths_and_missing_targets() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
+    let fixture = TempTree::new();
+    let root = fixture.root();
     let visible = root.join("visible.txt");
 
     noop_watch_error_for_tests(String::new(), String::new());
@@ -288,26 +271,21 @@ fn watch_runtime_error_helpers_cover_paths_and_missing_targets() {
     let missing_target = WatchTarget {
         tab_id: "missing".to_string(),
         include_item_counts: true,
-        ..watch_target(&root.join("missing-again"))
+        ..uncounted_target(&root.join("missing-again"))
     };
     assert!(snapshot_for_target(&missing_target).is_err());
 }
 
-fn watch_target(root: &Path) -> WatchTarget {
+fn uncounted_target(root: &Path) -> WatchTarget {
     WatchTarget {
-        tab_id: "left-1".to_string(),
-        path: root.to_string_lossy().into_owned(),
-        sort_key: SortKey::Name,
-        sort_direction: SortDirection::Asc,
-        filter: String::new(),
-        show_hidden: true,
         include_item_counts: false,
+        ..watch_target(root)
     }
 }
 
 #[test]
 fn raw_mutations_for_event_classifies_every_kind_through_the_public_test_hook() {
-    let target = watch_target(Path::new("/watched"));
+    let target = uncounted_target(Path::new("/watched"));
     let watch_id = WatchId(123);
 
     let access = Event::new(EventKind::Access(AccessKind::Read));
@@ -338,10 +316,10 @@ fn raw_mutations_for_event_classifies_every_kind_through_the_public_test_hook() 
 
 #[test]
 fn watched_directory_events_force_an_authoritative_resnapshot() {
-    let fixture = tempdir().expect("temp dir");
-    let target = watch_target(fixture.path());
+    let fixture = TempTree::new();
+    let target = uncounted_target(fixture.root());
     let root_event = Event::new(EventKind::Modify(ModifyKind::Data(DataChange::Content)))
-        .add_path(fixture.path().to_path_buf());
+        .add_path(fixture.root().to_path_buf());
 
     let mutations = raw_mutations_for_event_for_tests(&root_event, WatchId(11), target);
 
@@ -352,18 +330,11 @@ fn watched_directory_events_force_an_authoritative_resnapshot() {
 
 #[test]
 fn process_compacted_batch_ignores_unknown_watch_ids_through_the_public_test_hook() {
-    let mut runtime = create_runtime(WatchEmitters {
-        patch: Arc::new(|_| {}),
-        error: Arc::new(|_, _| {}),
-    })
-    .expect("runtime");
-    let patches = Arc::new(Mutex::new(Vec::<DirPatch>::new()));
-    let errors = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
-    let patches_for_emit = patches.clone();
-    let errors_for_emit = errors.clone();
+    let mut runtime = create_runtime(noop_emitters()).expect("runtime");
+    let recording = RecordingEmitters::default();
 
-    let fixture = tempdir().expect("temp dir");
-    let target = watch_target(fixture.path());
+    let fixture = TempTree::new();
+    let target = uncounted_target(fixture.root());
     insert_tab_for_tests(&mut runtime, target, Default::default());
 
     process_compacted_batch_for_tests(
@@ -373,40 +344,25 @@ fn process_compacted_batch_ignores_unknown_watch_ids_through_the_public_test_hoo
             changed: Vec::new(),
             removed: Vec::new(),
         },
-        WatchEmitters {
-            patch: Arc::new(move |patch| {
-                patches_for_emit.lock().expect("patches lock").push(patch)
-            }),
-            error: Arc::new(move |path, error| {
-                errors_for_emit
-                    .lock()
-                    .expect("errors lock")
-                    .push((path, error))
-            }),
-        },
+        recording.emitters(),
     );
 
-    assert!(patches.lock().expect("patches lock").is_empty());
-    assert!(errors.lock().expect("errors lock").is_empty());
+    assert!(recording.has_no_patches());
+    assert!(recording.has_no_errors());
 }
 
 #[test]
 fn process_compacted_batch_applies_targeted_and_dirty_batches_through_the_public_test_hook() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
+    let fixture = TempTree::new();
+    let root = fixture.root();
     let new_file = root.join("new.txt");
     std::fs::write(&new_file, b"new").expect("write new file");
 
-    let mut runtime = create_runtime(WatchEmitters {
-        patch: Arc::new(|_| {}),
-        error: Arc::new(|_, _| {}),
-    })
-    .expect("runtime");
-    let target = watch_target(root);
+    let mut runtime = create_runtime(noop_emitters()).expect("runtime");
+    let target = uncounted_target(root);
     let watch_id = insert_tab_for_tests(&mut runtime, target, Default::default());
 
-    let patches = Arc::new(Mutex::new(Vec::<DirPatch>::new()));
-    let patches_for_emit = patches.clone();
+    let targeted = RecordingEmitters::default();
     process_compacted_batch_for_tests(
         &runtime,
         CompactedBatch::Targeted {
@@ -414,42 +370,35 @@ fn process_compacted_batch_applies_targeted_and_dirty_batches_through_the_public
             changed: vec![new_file.clone()],
             removed: Vec::new(),
         },
-        WatchEmitters {
-            patch: Arc::new(move |patch| {
-                patches_for_emit.lock().expect("patches lock").push(patch)
-            }),
-            error: Arc::new(|_, _| {}),
-        },
+        targeted.emitters(),
     );
-    assert!(patches.lock().expect("patches lock").iter().any(|patch| {
-        patch
-            .changed
+    assert!(
+        targeted
+            .patches
+            .lock()
+            .expect("patches lock")
             .iter()
-            .any(|item| item.path.ends_with("new.txt"))
-    }));
+            .any(|patch| {
+                patch
+                    .changed
+                    .iter()
+                    .any(|item| item.path.ends_with("new.txt"))
+            })
+    );
 
     // A dirty batch forces an authoritative resnapshot from disk.
-    let dirty_patches = Arc::new(Mutex::new(Vec::<DirPatch>::new()));
-    let dirty_patches_for_emit = dirty_patches.clone();
+    let dirty = RecordingEmitters::default();
     process_compacted_batch_for_tests(
         &runtime,
         CompactedBatch::Dirty {
             watch_id,
             generation: 1,
         },
-        WatchEmitters {
-            patch: Arc::new(move |patch| {
-                dirty_patches_for_emit
-                    .lock()
-                    .expect("dirty patches lock")
-                    .push(patch)
-            }),
-            error: Arc::new(|_, _| {}),
-        },
+        dirty.emitters(),
     );
     // The resnapshot reflects the same file already folded in by the
     // targeted batch, so no new changes to report is an acceptable and
     // deterministic outcome — the call completing without panicking is
     // what's covered here.
-    assert!(dirty_patches.lock().expect("dirty patches lock").len() <= 1);
+    assert!(dirty.patches.lock().expect("dirty patches lock").len() <= 1);
 }

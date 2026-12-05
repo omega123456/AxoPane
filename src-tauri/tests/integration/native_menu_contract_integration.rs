@@ -1,27 +1,21 @@
 use axopane_lib::ipc::commands;
 use axopane_lib::ipc::types::{
-    InvokeNativeMenuRequest, LoadNativeMenuRequest, NativeMenuIconKind, NativeMenuTargetKind,
-    OpenWithRequest, ShowPropertiesRequest,
+    InvokeNativeMenuRequest, NativeMenuIconKind, OpenWithRequest, ShowPropertiesRequest,
 };
 use axopane_lib::native_menu::NativeMenuService;
+use tauri::Manager;
+use tauri::test::mock_builder;
 
-fn as_state<'a, T: Send + Sync + 'static>(value: &'a T) -> tauri::State<'a, T> {
-    unsafe { std::mem::transmute::<&'a T, tauri::State<'a, T>>(value) }
-}
+use crate::common::ipc_harness::build_mock_app;
+use crate::common::native_menu::{FIXTURE_FILE, file_request};
 
 #[test]
 fn command_contracts_return_safe_test_utils_behavior() {
-    let service = NativeMenuService::default();
+    let app = build_mock_app(mock_builder().manage(NativeMenuService::default()));
 
     let response = commands::load_native_menu(
-        LoadNativeMenuRequest {
-            request_id: "req-contract".to_string(),
-            target_kind: NativeMenuTargetKind::File,
-            target_path: Some("C:\\fixture\\report.txt".to_string()),
-            folder_path: Some("C:\\fixture".to_string()),
-            selected_paths: vec!["C:\\fixture\\report.txt".to_string()],
-        },
-        as_state(&service),
+        file_request("req-contract", FIXTURE_FILE),
+        app.state::<NativeMenuService>(),
     );
 
     assert_eq!(response.request_id, "req-contract");
@@ -40,7 +34,7 @@ fn command_contracts_return_safe_test_utils_behavior() {
         InvokeNativeMenuRequest {
             token: invoke_token,
         },
-        as_state(&service),
+        app.state::<NativeMenuService>(),
     );
     assert!(invoke_result.handled);
     assert_eq!(
@@ -52,25 +46,25 @@ fn command_contracts_return_safe_test_utils_behavior() {
         InvokeNativeMenuRequest {
             token: "native:req-contract:9999".to_string(),
         },
-        as_state(&service),
+        app.state::<NativeMenuService>(),
     );
     assert!(!stale.handled);
     assert_eq!(stale.message.as_deref(), Some("stale-or-unknown-token"));
 
     let properties = commands::show_properties(
         ShowPropertiesRequest {
-            paths: vec!["C:\\fixture\\report.txt".to_string()],
+            paths: vec![FIXTURE_FILE.to_string()],
         },
-        as_state(&service),
+        app.state::<NativeMenuService>(),
     );
     assert!(!properties.handled);
     assert_eq!(properties.message.as_deref(), Some("unsupported"));
 
     let open_with = commands::open_with(
         OpenWithRequest {
-            path: "C:\\fixture\\report.txt".to_string(),
+            path: FIXTURE_FILE.to_string(),
         },
-        as_state(&service),
+        app.state::<NativeMenuService>(),
     );
     assert!(!open_with.handled);
     assert_eq!(open_with.message.as_deref(), Some("unsupported"));

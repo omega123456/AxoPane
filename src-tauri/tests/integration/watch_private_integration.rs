@@ -16,28 +16,15 @@ mod tests {
     use std::path::{Path, PathBuf};
     use tempfile::tempdir;
 
-    fn entry(path: &str, name: &str) -> DirectoryEntry {
-        DirectoryEntry {
-            id: path.to_string(),
-            name: name.to_string(),
-            path: path.to_string(),
-            is_dir: false,
-            icon_data_url: None,
-            size_bytes: Some(1),
-            item_count: None,
-            type_label: "TXT file".to_string(),
-            modified_at: None,
-            created_at: None,
-            attributes: Vec::new(),
-            is_hidden: false,
-            is_system: false,
-        }
-    }
+    use crate::common::fs_fixtures::directory_entry_fixture;
+    use crate::common::{LEFT_PANE, LEFT_TAB, RIGHT_PANE};
+
+    crate::common::watch::watch_fixtures!();
 
     #[test]
     fn pane_scope_uses_prefix_before_dash() {
-        assert_eq!(pane_scope("left-1"), "left");
-        assert_eq!(pane_scope("right"), "right");
+        assert_eq!(pane_scope(LEFT_TAB), LEFT_PANE);
+        assert_eq!(pane_scope(RIGHT_PANE), RIGHT_PANE);
     }
 
     #[test]
@@ -45,28 +32,34 @@ mod tests {
         let previous = HashMap::from([
             (
                 "C:/before.txt".to_string(),
-                entry("C:/before.txt", "before.txt"),
+                directory_entry_fixture("C:/before.txt", "before.txt"),
             ),
-            ("C:/same.txt".to_string(), entry("C:/same.txt", "same.txt")),
+            (
+                "C:/same.txt".to_string(),
+                directory_entry_fixture("C:/same.txt", "same.txt"),
+            ),
         ]);
         let next = HashMap::from([
-            ("C:/same.txt".to_string(), entry("C:/same.txt", "same.txt")),
+            (
+                "C:/same.txt".to_string(),
+                directory_entry_fixture("C:/same.txt", "same.txt"),
+            ),
             (
                 "C:/after.txt".to_string(),
-                entry("C:/after.txt", "after.txt"),
+                directory_entry_fixture("C:/after.txt", "after.txt"),
             ),
         ]);
 
         let patch = diff_entries(
             PatchLabel {
-                tab_id: "left-1",
+                tab_id: LEFT_TAB,
                 path: "C:/",
                 reason: "refresh",
             },
             &previous,
             &next,
         );
-        assert_eq!(patch.tab_id, "left-1");
+        assert_eq!(patch.tab_id, LEFT_TAB);
         assert_eq!(patch.reason, "refresh");
         assert!(
             patch
@@ -100,27 +93,33 @@ mod tests {
                 changed_path.clone(),
                 DirectoryEntry {
                     size_bytes: Some(1),
-                    ..entry(&changed_path, "changed.txt")
+                    ..directory_entry_fixture(&changed_path, "changed.txt")
                 },
             ),
-            (removed_path.clone(), entry(&removed_path, "removed.txt")),
+            (
+                removed_path.clone(),
+                directory_entry_fixture(&removed_path, "removed.txt"),
+            ),
             (
                 unchanged_path.clone(),
-                entry(&unchanged_path, "unchanged.txt"),
+                directory_entry_fixture(&unchanged_path, "unchanged.txt"),
             ),
         ]);
         let next = HashMap::from([
-            (added_path.clone(), entry(&added_path, "added.txt")),
+            (
+                added_path.clone(),
+                directory_entry_fixture(&added_path, "added.txt"),
+            ),
             (
                 changed_path.clone(),
                 DirectoryEntry {
                     size_bytes: Some(2),
-                    ..entry(&changed_path, "changed.txt")
+                    ..directory_entry_fixture(&changed_path, "changed.txt")
                 },
             ),
             (
                 unchanged_path.clone(),
-                entry(&unchanged_path, "unchanged.txt"),
+                directory_entry_fixture(&unchanged_path, "unchanged.txt"),
             ),
         ]);
 
@@ -157,28 +156,15 @@ mod tests {
         std::fs::write(root.join(".secret"), b"s").expect("secret");
 
         let filtered = snapshot_for_target(&WatchTarget {
-            tab_id: "left-1".to_string(),
-            path: root.to_string_lossy().into_owned(),
-            sort_key: SortKey::Name,
-            sort_direction: SortDirection::Asc,
             filter: "alpha".to_string(),
             show_hidden: false,
-            include_item_counts: true,
+            ..watch_target(root)
         })
         .expect("filtered snapshot");
         assert_eq!(filtered.len(), 1);
         assert!(filtered.keys().any(|path| path.ends_with("alpha.txt")));
 
-        let with_hidden = snapshot_for_target(&WatchTarget {
-            tab_id: "left-1".to_string(),
-            path: root.to_string_lossy().into_owned(),
-            sort_key: SortKey::Name,
-            sort_direction: SortDirection::Asc,
-            filter: String::new(),
-            show_hidden: true,
-            include_item_counts: true,
-        })
-        .expect("hidden snapshot");
+        let with_hidden = snapshot_for_target(&watch_target(root)).expect("hidden snapshot");
         assert!(with_hidden.keys().any(|path| path.ends_with(".secret")));
     }
 
@@ -186,15 +172,7 @@ mod tests {
     fn targeted_events_patch_snapshot_without_rescanning() {
         let fixture = tempdir().expect("temp dir");
         let root = fixture.path();
-        let target = WatchTarget {
-            tab_id: "left-1".to_string(),
-            path: root.to_string_lossy().into_owned(),
-            sort_key: SortKey::Name,
-            sort_direction: SortDirection::Asc,
-            filter: String::new(),
-            show_hidden: true,
-            include_item_counts: true,
-        };
+        let target = watch_target(root);
         let alpha = root.join("alpha.txt");
         std::fs::write(&alpha, b"a").expect("alpha");
 
@@ -225,13 +203,8 @@ mod tests {
 
     fn filtered_target(root: &Path, filter: &str) -> WatchTarget {
         WatchTarget {
-            tab_id: "left-1".to_string(),
-            path: root.to_string_lossy().into_owned(),
-            sort_key: SortKey::Name,
-            sort_direction: SortDirection::Asc,
             filter: filter.to_string(),
-            show_hidden: true,
-            include_item_counts: true,
+            ..watch_target(root)
         }
     }
 
@@ -268,7 +241,7 @@ mod tests {
 
         let hidden = DirectoryEntry {
             is_hidden: true,
-            ..entry("C:/hidden.txt", "hidden.txt")
+            ..directory_entry_fixture("C:/hidden.txt", "hidden.txt")
         };
         assert!(!matches_target_filter(
             &hidden,
@@ -311,15 +284,7 @@ mod tests {
     #[test]
     fn ambiguous_watch_events_request_full_resnapshot() {
         let fixture = tempdir().expect("temp dir");
-        let target = WatchTarget {
-            tab_id: "left-1".to_string(),
-            path: fixture.path().to_string_lossy().into_owned(),
-            sort_key: SortKey::Name,
-            sort_direction: SortDirection::Asc,
-            filter: String::new(),
-            show_hidden: true,
-            include_item_counts: true,
-        };
+        let target = watch_target(fixture.path());
         let one_sided_rename = Event::new(EventKind::Modify(ModifyKind::Name(RenameMode::From)))
             .add_path(fixture.path().join("old.txt"));
         assert!(matches!(
@@ -349,38 +314,14 @@ mod tests {
     #[test]
     fn included_watch_service_methods_are_exercised() {
         let fixture = tempdir().expect("temp dir");
-        let target = WatchTarget {
-            tab_id: "left-1".to_string(),
-            path: fixture.path().to_string_lossy().into_owned(),
-            sort_key: SortKey::Name,
-            sort_direction: SortDirection::Asc,
-            filter: String::new(),
-            show_hidden: true,
-            include_item_counts: true,
-        };
+        let target = watch_target(fixture.path());
         let service = WatchService::default();
 
         service
-            .set_tab_watch(
-                TabWatchArm {
-                    target: Some(target.clone()),
-                    listing_seed_entries: None,
-                    entries: None,
-                },
-                WatchEmitters {
-                    patch: Arc::new(|_| {}),
-                    error: Arc::new(|_, _| {}),
-                },
-            )
+            .set_tab_watch(watched_tab(target.clone()), noop_emitters())
             .expect("set watch");
         service
-            .set_tab_watch(
-                TabWatchArm::disarm(),
-                WatchEmitters {
-                    patch: Arc::new(|_| {}),
-                    error: Arc::new(|_, _| {}),
-                },
-            )
+            .set_tab_watch(TabWatchArm::disarm(), noop_emitters())
             .expect("clear watch");
     }
 
@@ -391,29 +332,11 @@ mod tests {
         let old_path = root.join("old.txt");
         std::fs::write(&old_path, b"old").expect("old");
 
-        let target = WatchTarget {
-            tab_id: "left-1".to_string(),
-            path: root.to_string_lossy().into_owned(),
-            sort_key: SortKey::Name,
-            sort_direction: SortDirection::Asc,
-            filter: String::new(),
-            show_hidden: true,
-            include_item_counts: true,
-        };
+        let target = watch_target(root);
         let service = WatchService::default();
 
         service
-            .set_tab_watch(
-                TabWatchArm {
-                    target: Some(target.clone()),
-                    listing_seed_entries: None,
-                    entries: None,
-                },
-                WatchEmitters {
-                    patch: Arc::new(|_| {}),
-                    error: Arc::new(|_, _| {}),
-                },
-            )
+            .set_tab_watch(watched_tab(target.clone()), noop_emitters())
             .expect("set watch");
 
         let patches = Arc::new(Mutex::new(Vec::<DirPatch>::new()));
@@ -453,11 +376,7 @@ mod tests {
     fn add_and_remove_watch_updates_reference_counts() {
         let fixture = tempdir().expect("temp dir");
         let root = fixture.path();
-        let mut runtime = create_runtime(WatchEmitters {
-            patch: Arc::new(|_| {}),
-            error: Arc::new(|_, _| {}),
-        })
-        .expect("runtime");
+        let mut runtime = create_runtime(noop_emitters()).expect("runtime");
 
         add_watch(&mut runtime, root).expect("first add");
         add_watch(&mut runtime, root).expect("second add");
@@ -474,17 +393,7 @@ mod tests {
 
     fn watch_quietly(service: &WatchService, target: WatchTarget) {
         service
-            .set_tab_watch(
-                TabWatchArm {
-                    target: Some(target),
-                    listing_seed_entries: None,
-                    entries: None,
-                },
-                WatchEmitters {
-                    patch: Arc::new(|_| {}),
-                    error: Arc::new(|_, _| {}),
-                },
-            )
+            .set_tab_watch(watched_tab(target), noop_emitters())
             .expect("set tab watch");
     }
 
@@ -547,13 +456,9 @@ mod tests {
         std::fs::write(&hidden, b"hidden").expect("hidden");
 
         let target = WatchTarget {
-            tab_id: "left-1".to_string(),
-            path: root.to_string_lossy().into_owned(),
-            sort_key: SortKey::Name,
-            sort_direction: SortDirection::Asc,
             filter: "visible".to_string(),
             show_hidden: false,
-            include_item_counts: true,
+            ..watch_target(root)
         };
 
         let mut draft = SnapshotDraft::from_previous(&HashMap::new());
@@ -601,15 +506,7 @@ mod tests {
         std::fs::create_dir(&child).expect("child dir");
         std::fs::write(child.join("nested.txt"), b"nested").expect("nested");
 
-        let target = WatchTarget {
-            tab_id: "left-1".to_string(),
-            path: root.to_string_lossy().into_owned(),
-            sort_key: SortKey::Name,
-            sort_direction: SortDirection::Asc,
-            filter: String::new(),
-            show_hidden: true,
-            include_item_counts: true,
-        };
+        let target = watch_target(root);
 
         let mut draft = SnapshotDraft::from_previous(&HashMap::new());
         draft
@@ -634,7 +531,7 @@ mod tests {
         std::fs::write(child.join("nested.txt"), b"nested").expect("nested");
 
         let target = WatchTarget {
-            tab_id: "left-1".to_string(),
+            tab_id: LEFT_TAB.to_string(),
             path: root.to_string_lossy().into_owned(),
             sort_key: SortKey::Items,
             sort_direction: SortDirection::Desc,
@@ -645,17 +542,7 @@ mod tests {
         let service = WatchService::default();
 
         service
-            .set_tab_watch(
-                TabWatchArm {
-                    target: Some(target.clone()),
-                    listing_seed_entries: None,
-                    entries: None,
-                },
-                WatchEmitters {
-                    patch: Arc::new(|_| {}),
-                    error: Arc::new(|_, _| {}),
-                },
-            )
+            .set_tab_watch(watched_tab(target.clone()), noop_emitters())
             .expect("set items watch");
 
         let baseline = tab_snapshot_for_tests(&service, &target.tab_id).expect("baseline");
@@ -675,13 +562,8 @@ mod tests {
         let watched = WatchedTab {
             watch_id: WatchId(7),
             target: WatchTarget {
-                tab_id: "left-1".to_string(),
-                path: watched_root.to_string_lossy().into_owned(),
-                sort_key: SortKey::Name,
-                sort_direction: SortDirection::Asc,
-                filter: String::new(),
-                show_hidden: true,
                 include_item_counts: false,
+                ..watch_target(&watched_root)
             },
             snapshot: HashMap::new(),
         };
@@ -737,13 +619,8 @@ mod tests {
         let watched = WatchedTab {
             watch_id: WatchId(9),
             target: WatchTarget {
-                tab_id: "left-1".to_string(),
-                path: watched_root.to_string_lossy().into_owned(),
-                sort_key: SortKey::Name,
-                sort_direction: SortDirection::Asc,
-                filter: String::new(),
-                show_hidden: true,
                 include_item_counts: false,
+                ..watch_target(&watched_root)
             },
             snapshot: HashMap::new(),
         };
@@ -794,13 +671,8 @@ mod tests {
         std::fs::write(&new_file, b"new").expect("write new file");
 
         let target = WatchTarget {
-            tab_id: "left-1".to_string(),
-            path: root.to_string_lossy().into_owned(),
-            sort_key: SortKey::Name,
-            sort_direction: SortDirection::Asc,
-            filter: String::new(),
-            show_hidden: true,
             include_item_counts: false,
+            ..watch_target(root)
         };
         let watch_id = WatchId(1);
         let tabs = Arc::new(Mutex::new(HashMap::from([(
@@ -851,13 +723,8 @@ mod tests {
         std::fs::write(root.join("existing.txt"), b"x").expect("existing file");
 
         let target = WatchTarget {
-            tab_id: "left-1".to_string(),
-            path: root.to_string_lossy().into_owned(),
-            sort_key: SortKey::Name,
-            sort_direction: SortDirection::Asc,
-            filter: String::new(),
-            show_hidden: true,
             include_item_counts: false,
+            ..watch_target(root)
         };
         let watch_id = WatchId(2);
         let tabs = Arc::new(Mutex::new(HashMap::from([(
@@ -900,7 +767,7 @@ mod tests {
         DirectoryEntry {
             id: missing.to_string_lossy().into_owned(),
             size_bytes: Some(0),
-            ..entry(&fs::display_path_from_path(missing), "never-existed.txt")
+            ..directory_entry_fixture(&fs::display_path_from_path(missing), "never-existed.txt")
         }
     }
 
@@ -909,13 +776,8 @@ mod tests {
         let fixture = tempdir().expect("temp dir");
         let root = fixture.path();
         let target = WatchTarget {
-            tab_id: "left-1".to_string(),
-            path: root.to_string_lossy().into_owned(),
-            sort_key: SortKey::Name,
-            sort_direction: SortDirection::Asc,
-            filter: String::new(),
-            show_hidden: true,
             include_item_counts: false,
+            ..watch_target(root)
         };
         let watch_id = WatchId(3);
         let missing = root.join("never-existed.txt");

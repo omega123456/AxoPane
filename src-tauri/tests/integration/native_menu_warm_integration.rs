@@ -1,10 +1,14 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use tauri::Manager;
+use tauri::test::mock_builder;
+
+use crate::common::ipc_harness::build_mock_app;
+use crate::common::native_menu::{file_request, folder_request};
 use axopane_lib::ipc::commands;
 use axopane_lib::ipc::types::{
-    InvokeNativeMenuRequest, LoadNativeMenuRequest, MenuActionStatus, NativeMenuTargetKind,
-    WarmNativeMenusRequest,
+    InvokeNativeMenuRequest, LoadNativeMenuRequest, MenuActionStatus, WarmNativeMenusRequest,
 };
 use axopane_lib::native_menu::NativeMenuService;
 use axopane_lib::native_menu::provider::{
@@ -55,38 +59,6 @@ impl NativeMenuProvider for RecordingProvider {
             }
             _ => MenuActionStatus::unsupported("recording-provider-does-not-run-windows-shell"),
         }
-    }
-}
-
-fn as_state<'a, T: Send + Sync + 'static>(value: &'a T) -> tauri::State<'a, T> {
-    unsafe { std::mem::transmute::<&'a T, tauri::State<'a, T>>(value) }
-}
-
-fn file_request(request_id: &str, path: &str) -> LoadNativeMenuRequest {
-    let folder = path
-        .rsplit_once('\\')
-        .map(|(parent, _)| parent.to_string())
-        .unwrap_or_default();
-    LoadNativeMenuRequest {
-        request_id: request_id.to_string(),
-        target_kind: NativeMenuTargetKind::File,
-        target_path: Some(path.to_string()),
-        folder_path: Some(folder),
-        selected_paths: vec![path.to_string()],
-    }
-}
-
-fn folder_request(request_id: &str, path: &str) -> LoadNativeMenuRequest {
-    let folder = path
-        .rsplit_once('\\')
-        .map(|(parent, _)| parent.to_string())
-        .unwrap_or_default();
-    LoadNativeMenuRequest {
-        request_id: request_id.to_string(),
-        target_kind: NativeMenuTargetKind::Folder,
-        target_path: Some(path.to_string()),
-        folder_path: Some(folder),
-        selected_paths: vec![path.to_string()],
     }
 }
 
@@ -168,7 +140,7 @@ fn warming_an_already_interactively_loaded_type_is_a_cache_hit() {
 
 #[test]
 fn test_utils_warm_command_warms_through_the_shared_handle_and_dedupes_batch() {
-    let service = NativeMenuService::default();
+    let app = build_mock_app(mock_builder().manage(NativeMenuService::default()));
 
     let response = commands::warm_native_menus(
         WarmNativeMenusRequest {
@@ -178,7 +150,7 @@ fn test_utils_warm_command_warms_through_the_shared_handle_and_dedupes_batch() {
                 folder_request("warm-c", "C:\\docs\\Archive.old"),
             ],
         },
-        as_state(&service),
+        app.state::<NativeMenuService>(),
     );
 
     assert_eq!(
@@ -194,7 +166,7 @@ fn test_utils_warm_command_warms_through_the_shared_handle_and_dedupes_batch() {
                 folder_request("warm-c-again", "C:\\docs\\Archive.old"),
             ],
         },
-        as_state(&service),
+        app.state::<NativeMenuService>(),
     );
     assert!(repeat.warmed_keys.is_empty());
 
@@ -203,7 +175,7 @@ fn test_utils_warm_command_warms_through_the_shared_handle_and_dedupes_batch() {
     // reads (same fixture item count as an uncached load would produce).
     let loaded = commands::load_native_menu(
         file_request("interactive", "C:\\docs\\gamma.txt"),
-        as_state(&service),
+        app.state::<NativeMenuService>(),
     );
     assert_eq!(loaded.items[0].id, "fixture-target-file");
 }

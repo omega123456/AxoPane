@@ -1,20 +1,18 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::Ordering;
 
 use axopane_lib::size::index::HEAP_BATCH_RECORDS;
 use axopane_lib::size::index::persist::{self, ChangeFlags};
-use axopane_lib::size::index::platform::{PowerSignal, RawEvent};
 use axopane_lib::size::{IndexState, RequestMode, SizeStateKind};
 
-use crate::size_index_names_service_integration::{
-    barrier, base_segment, blur, create_more_folders_than_a_small_overlay_holds, files_on_disk,
-    finish_replay, indexed_names, indexing_runs, owned, relaunch, saved, scan_and_save,
+use crate::common::size_index::{
+    Harness, LOW_POWER, NORMAL_POWER, barrier, base_segment, blur,
+    create_more_folders_than_a_small_overlay_holds, files_on_disk, fresh_total, indexed_names,
+    indexing_runs, owned, saved, scan_and_save, terminal,
 };
-use crate::size_index_service_integration::{
-    Harness, WAIT_TIMEOUT, fresh_total, terminal, wait_until,
-};
+use crate::common::wait::{WAIT_TIMEOUT, wait_until};
 
 const SPILL_EVERY_SECOND_FOLDER: usize = 1;
 const EVENT_ID: u64 = 500;
@@ -30,20 +28,6 @@ fn deep_harness() -> Harness {
     fs::write(index.path("a/b/c/d/d.bin"), vec![0; 40]).unwrap();
     index.batching.heap_records = SPILL_EVERY_SECOND_FOLDER;
     index
-}
-
-fn cache_directory(index: &Harness) -> PathBuf {
-    index
-        .snapshot
-        .parent()
-        .expect("cache directory")
-        .to_path_buf()
-}
-
-fn refreshed_size(index: &Harness, relative: &str) -> (SizeStateKind, Option<u64>) {
-    let key = index.key(relative);
-    let update = terminal(&index.request(&[relative], RequestMode::Refresh), &key);
-    (update.state, update.size_bytes)
 }
 
 fn times_opened(index: &Harness, relative: &str) -> usize {
@@ -73,9 +57,9 @@ fn a_first_scan_grafts_subtrees_larger_than_the_heap_batch() {
             "{relative}"
         );
     }
-    let (state, bytes) = refreshed_size(&index, "a");
-    assert_eq!(state, SizeStateKind::Ready);
-    assert_eq!(bytes, Some(fresh_total(&index.path("a"))));
+    let answer = index.answer_for("a", RequestMode::Refresh);
+    assert_eq!(answer.state, SizeStateKind::Ready);
+    assert_eq!(answer.size_bytes, Some(fresh_total(&index.path("a"))));
     assert!(!saved(&index).meta.full_scan_running);
 }
 
@@ -87,9 +71,9 @@ fn a_large_refresh_is_grafted_kept_in_the_manifest_and_survives_a_relaunch() {
     let base = base_segment(&index);
     fs::write(index.path("a/b/c/d/new.bin"), vec![0; 10]).unwrap();
 
-    let (state, bytes) = refreshed_size(&index, "a/b/c");
-    assert_eq!(state, SizeStateKind::Ready);
-    assert_eq!(bytes, Some(fresh_total(&index.path("a/b/c"))));
+    let answer = index.answer_for("a/b/c", RequestMode::Refresh);
+    assert_eq!(answer.state, SizeStateKind::Ready);
+    assert_eq!(answer.size_bytes, Some(fresh_total(&index.path("a/b/c"))));
     assert_eq!(
         indexed_names(&index, "a/b/c/d"),
         owned(&["d.bin", "new.bin"])
@@ -99,9 +83,9 @@ fn a_large_refresh_is_grafted_kept_in_the_manifest_and_survives_a_relaunch() {
     assert_eq!(segments.len(), 2, "the base plus the graft");
     assert_eq!(segments[0], base);
 
-    relaunch(&mut index);
+    index.relaunch();
     assert_eq!(index.platform.stream_starts().last(), Some(&Some(EVENT_ID)));
-    finish_replay(&index);
+    index.finish_replay();
     index.wait_state(IndexState::UpToDate);
     assert_eq!(indexing_runs(&index), 0, "no rescan");
     assert_eq!(
@@ -122,7 +106,7 @@ fn a_large_refresh_is_grafted_kept_in_the_manifest_and_survives_a_relaunch() {
 fn an_event_inside_a_running_walk_is_applied_again_after_the_graft() {
     let mut index = deep_harness();
     scan_and_save(&mut index);
-    index.opened.lock().unwrap().clear();
+    index.forget_opened_folders();
     index.blocker.block(&index.path("a/b/c/d"));
     let updates = index.request(&["a/b/c"], RequestMode::Refresh);
     wait_until(WAIT_TIMEOUT, "the walk lists c and reaches d", || {
@@ -147,7 +131,7 @@ fn an_event_inside_a_running_walk_is_applied_again_after_the_graft() {
 fn too_many_events_inside_a_running_walk_requeue_the_walk() {
     let mut index = deep_harness();
     scan_and_save(&mut index);
-    index.opened.lock().unwrap().clear();
+    index.forget_opened_folders();
     index.blocker.block(&index.path("a/b/c/d"));
     let updates = index.request(&["a/b/c"], RequestMode::Refresh);
     wait_until(WAIT_TIMEOUT, "the walk reaches d", || {
@@ -155,12 +139,7 @@ fn too_many_events_inside_a_running_walk_requeue_the_walk() {
     });
 
     let events = (0..MORE_EVENTS_THAN_A_WALK_LOGS)
-        .map(|number| RawEvent {
-            path: index.path(&format!("a/b/c/gone-{number}")),
-            id: EVENT_ID,
-            flags: ChangeFlags::default(),
-            history_done: false,
-        })
+        .map(|number| index.raw_event(&format!("a/b/c/gone-{number}"), EVENT_ID))
         .collect();
     assert!(index.platform.emit(events));
     barrier(&index);
@@ -180,17 +159,17 @@ fn a_graft_that_cannot_be_written_reports_an_error_and_keeps_the_index() {
     let mut index = deep_harness();
     scan_and_save(&mut index);
     let before = indexed_names(&index, "a/b/c/d");
-    let cache = cache_directory(&index);
+    let cache = index.cache_directory();
 
     set_mode(&cache, READ_ONLY);
-    let (failed, _) = refreshed_size(&index, "a/b/c");
+    let failed = index.answer_for("a/b/c", RequestMode::Refresh).state;
     set_mode(&cache, WRITABLE);
 
     assert_eq!(failed, SizeStateKind::Error);
     assert_eq!(indexed_names(&index, "a/b/c/d"), before);
-    let (state, bytes) = refreshed_size(&index, "a/b/c");
-    assert_eq!(state, SizeStateKind::Ready);
-    assert_eq!(bytes, Some(fresh_total(&index.path("a/b/c"))));
+    let answer = index.answer_for("a/b/c", RequestMode::Refresh);
+    assert_eq!(answer.state, SizeStateKind::Ready);
+    assert_eq!(answer.size_bytes, Some(fresh_total(&index.path("a/b/c"))));
 }
 
 #[test]
@@ -203,10 +182,7 @@ fn a_quit_mid_scan_resumes_only_the_unscanned_subtrees() {
     wait_until(WAIT_TIMEOUT, "the scan reaches the subtree c", || {
         index.opened("a/b/c")
     });
-    index.platform.signal(PowerSignal::Conditions {
-        low_power: true,
-        thermal_pressure: false,
-    });
+    index.signal_power(LOW_POWER);
     index.wait_state(IndexState::Paused);
     index.blocker.release(&index.path("a/b/c"));
     wait_until(WAIT_TIMEOUT, "walk parked", || {
@@ -214,15 +190,12 @@ fn a_quit_mid_scan_resumes_only_the_unscanned_subtrees() {
     });
     index.service().flush_index();
     assert!(saved(&index).meta.full_scan_running);
-    fs::write(cache_directory(&index).join(ORPHAN_WALK_SPILL), b"run").unwrap();
+    fs::write(index.cache_directory().join(ORPHAN_WALK_SPILL), b"run").unwrap();
 
-    relaunch(&mut index);
-    assert!(!cache_directory(&index).join(ORPHAN_WALK_SPILL).exists());
-    index.platform.signal(PowerSignal::Conditions {
-        low_power: false,
-        thermal_pressure: false,
-    });
-    finish_replay(&index);
+    index.relaunch();
+    assert!(!index.cache_directory().join(ORPHAN_WALK_SPILL).exists());
+    index.signal_power(NORMAL_POWER);
+    index.finish_replay();
     wait_until(WAIT_TIMEOUT, "the resumed scan finished", || {
         indexing_runs(&index) == 1 && index.state() == IndexState::UpToDate
     });
@@ -238,10 +211,7 @@ fn a_quit_mid_scan_resumes_only_the_unscanned_subtrees() {
 fn a_boost_on_an_unindexed_folder_grafts_it_and_keeps_its_indexed_children() {
     let mut index = deep_harness();
     scan_and_save(&mut index);
-    index.platform.signal(PowerSignal::Conditions {
-        low_power: true,
-        thermal_pressure: false,
-    });
+    index.signal_power(LOW_POWER);
     fs::create_dir_all(index.path("p/kept")).unwrap();
     fs::create_dir_all(index.path("p/q/r")).unwrap();
     fs::write(index.path("p/kept/kept.bin"), vec![0; 3]).unwrap();
@@ -250,13 +220,13 @@ fn a_boost_on_an_unindexed_folder_grafts_it_and_keeps_its_indexed_children() {
     index.event("", ChangeFlags::default());
     barrier(&index);
 
-    let (kept_state, _) = auto_size(&index, "p/kept");
+    let kept_state = index.answer_for("p/kept", RequestMode::Auto).state;
     assert_eq!(kept_state, SizeStateKind::Ready);
-    index.opened.lock().unwrap().clear();
-    let (state, bytes) = auto_size(&index, "p");
+    index.forget_opened_folders();
+    let answer = index.answer_for("p", RequestMode::Auto);
 
-    assert_eq!(state, SizeStateKind::Ready);
-    assert_eq!(bytes, Some(fresh_total(&index.path("p"))));
+    assert_eq!(answer.state, SizeStateKind::Ready);
+    assert_eq!(answer.size_bytes, Some(fresh_total(&index.path("p"))));
     assert!(
         !index.opened("p/kept"),
         "the indexed child is not walked again"
@@ -265,23 +235,14 @@ fn a_boost_on_an_unindexed_folder_grafts_it_and_keeps_its_indexed_children() {
     assert_eq!(indexed_names(&index, "p/q/r"), owned(&["r.bin"]));
     blur(&index);
     assert!(saved(&index).segments.len() > 1, "the walk of p is a graft");
-    index.platform.signal(PowerSignal::Conditions {
-        low_power: false,
-        thermal_pressure: false,
-    });
-}
-
-fn auto_size(index: &Harness, relative: &str) -> (SizeStateKind, Option<u64>) {
-    let key = index.key(relative);
-    let update = terminal(&index.request(&[relative], RequestMode::Auto), &key);
-    (update.state, update.size_bytes)
+    index.signal_power(NORMAL_POWER);
 }
 
 #[test]
 fn a_full_scan_batch_that_cannot_be_written_is_walked_again() {
     let mut index = deep_harness();
     index.batching.heap_records = HEAP_BATCH_RECORDS;
-    let cache = cache_directory(&index);
+    let cache = index.cache_directory();
     fs::create_dir_all(&cache).unwrap();
     set_mode(&cache, READ_ONLY);
     index.start();
@@ -294,9 +255,9 @@ fn a_full_scan_batch_that_cannot_be_written_is_walked_again() {
         "the subtree is walked again"
     );
     assert_eq!(indexed_names(&index, "a/b/c/d"), owned(&["d.bin"]));
-    let (state, bytes) = auto_size(&index, "a");
-    assert_eq!(state, SizeStateKind::Ready);
-    assert_eq!(bytes, Some(fresh_total(&index.path("a"))));
+    let answer = index.answer_for("a", RequestMode::Auto);
+    assert_eq!(answer.state, SizeStateKind::Ready);
+    assert_eq!(answer.size_bytes, Some(fresh_total(&index.path("a"))));
 }
 
 const ONE_FOLDER_PER_FOREST: u64 = 1;
@@ -312,10 +273,10 @@ fn a_full_scan_flushes_a_forest_whenever_the_batch_is_full() {
     assert_eq!(indexed_names(&index, "a/b/c/d"), owned(&["d.bin"]));
     assert_eq!(indexed_names(&index, "s/t/u"), owned(&["u.bin"]));
     for relative in ["a", "s"] {
-        let (state, bytes) = auto_size(&index, relative);
-        assert_eq!(state, SizeStateKind::Ready, "{relative}");
+        let answer = index.answer_for(relative, RequestMode::Auto);
+        assert_eq!(answer.state, SizeStateKind::Ready, "{relative}");
         assert_eq!(
-            bytes,
+            answer.size_bytes,
             Some(fresh_total(&index.path(relative))),
             "{relative}"
         );

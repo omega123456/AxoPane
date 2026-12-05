@@ -14,9 +14,11 @@ pub const CHECKSUM_BYTES: usize = 8;
 pub const TREE_VERSION_OFFSET: usize = 8;
 pub const FIRST_TREE_FORMAT: u32 = 1;
 
-const TREE_HEADER_BYTES: usize = 48;
-const TREE_HEADER_FIELD_BYTES: usize = TREE_HEADER_BYTES - CHECKSUM_BYTES;
+pub const SEGMENT_HEADER_BYTES: usize = 48;
+const TREE_HEADER_FIELD_BYTES: usize = SEGMENT_HEADER_BYTES - CHECKSUM_BYTES;
 const U32_BYTES: usize = 4;
+const CORRUPTION: [u8; 4] = [0xEE; 4];
+const INDEX_ROOT: &str = "idx";
 
 const WALK_SPILL_FILE: &str = "walk.spill";
 
@@ -37,6 +39,27 @@ pub fn walked(path: PathBuf, direct: u64) -> Walked {
         subdirs: Vec::new(),
         files: Vec::new(),
     }
+}
+
+pub fn path_of(parts: &[&str]) -> PathBuf {
+    std::iter::once(INDEX_ROOT)
+        .chain(parts.iter().copied())
+        .collect()
+}
+
+pub fn sorted(mut paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    paths.sort();
+    paths
+}
+
+pub fn packed<Name: AsRef<str>>(names: &[Name]) -> PackedNames {
+    PackedNames::from_names(names.iter().map(|name| name.as_ref().as_bytes()))
+}
+
+pub fn corrupt_byte_at(path: &Path, offset: usize) {
+    let mut bytes = std::fs::read(path).expect("read file to corrupt");
+    bytes[offset..offset + CORRUPTION.len()].copy_from_slice(&CORRUPTION);
+    std::fs::write(path, bytes).expect("write corrupted file");
 }
 
 pub fn strings(names: &[&str]) -> Vec<String> {
@@ -61,7 +84,7 @@ pub fn heap_of(root: &Path, records: &[Walked]) -> FolderSizeTree {
 }
 
 pub fn append(spill: &mut WalkSpill, record: &Walked) -> Result<(), BuildError> {
-    let files = PackedNames::from_names(&record.files);
+    let files = packed(&record.files);
     spill.append(SpillRecord {
         path: &record.path,
         listing: listing(record),
@@ -215,12 +238,12 @@ pub fn put_u32_at(bytes: &mut [u8], offset: usize, value: u32) {
 
 pub fn resealed_single_chunk(mut bytes: Vec<u8>) -> Vec<u8> {
     let table_start = bytes.len() - CHECKSUM_BYTES;
-    let chunk_checksum = checksum(&bytes[TREE_HEADER_BYTES..table_start]);
+    let chunk_checksum = checksum(&bytes[SEGMENT_HEADER_BYTES..table_start]);
     bytes[table_start..].copy_from_slice(&chunk_checksum.to_le_bytes());
     let mut covered = bytes[..TREE_HEADER_FIELD_BYTES].to_vec();
     covered.extend_from_slice(&bytes[table_start..]);
     let header_checksum = checksum(&covered);
-    bytes[TREE_HEADER_FIELD_BYTES..TREE_HEADER_BYTES]
+    bytes[TREE_HEADER_FIELD_BYTES..SEGMENT_HEADER_BYTES]
         .copy_from_slice(&header_checksum.to_le_bytes());
     bytes
 }

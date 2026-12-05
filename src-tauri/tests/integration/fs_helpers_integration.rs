@@ -2,12 +2,12 @@ use std::cmp::Ordering;
 use std::fs;
 use std::time::SystemTime;
 
+use crate::common::fs_fixtures::TempTree;
 use axopane_lib::fs::{
     DirectoryEntry, SortDirection, SortKey, SortOrder, collect_attributes, compare_entries,
     compare_optional_string, compare_optional_u64, directory_entry_from_path, infer_type_label,
     natural_name_compare, platform_root, read_item_count, system_time_to_rfc3339, validate_name,
 };
-use tempfile::tempdir;
 
 fn entry(name: &str, is_dir: bool) -> DirectoryEntry {
     DirectoryEntry {
@@ -196,11 +196,11 @@ fn helper_compare_entries_breaks_equal_keys_by_name() {
 
 #[test]
 fn helper_metadata_collects_attributes_and_item_counts() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
+    let fixture = TempTree::new();
+    let root = fixture.root();
     let nested = root.join("nested");
     fs::create_dir(&nested).expect("nested");
-    fs::write(root.join(".hidden.txt"), b"hello").expect("hidden file");
+    fixture.write(".hidden.txt", b"hello");
     fs::write(nested.join("child.txt"), b"x").expect("child");
 
     let hidden = root.join(".hidden.txt");

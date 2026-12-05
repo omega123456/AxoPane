@@ -1,4 +1,5 @@
 use std::fs;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use axopane_lib::directory_session::{
@@ -13,21 +14,30 @@ use axopane_lib::item_counts::{
     ItemCountRequestContext, ItemCountService, MAX_AUTOMATIC_ITEM_COUNT_QUEUE,
     VisibleItemCountsRequest,
 };
-use tempfile::tempdir;
 
-fn context(path: &str) -> ItemCountRequestContext {
+use crate::common::fs_fixtures::{TempTree, child_dirs, path_text};
+use crate::common::{LEFT_PANE, LEFT_TAB, RIGHT_PANE, RIGHT_TAB};
+
+const CONTEXT_REQUEST_ID: u64 = 7;
+const NEWER_REQUEST_ID: u64 = 8;
+
+fn request_context(root: &Path, request_id: u64) -> ItemCountRequestContext {
     ItemCountRequestContext {
-        pane_id: "left".to_string(),
-        tab_id: "left-1".to_string(),
-        request_id: 7,
-        path: path.to_string(),
+        pane_id: LEFT_PANE.to_string(),
+        tab_id: LEFT_TAB.to_string(),
+        request_id,
+        path: path_text(root),
     }
+}
+
+fn context(root: &Path) -> ItemCountRequestContext {
+    request_context(root, CONTEXT_REQUEST_ID)
 }
 
 #[test]
 fn automatic_requests_are_bounded_and_batched() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
+    let fixture = TempTree::new();
+    let root = fixture.root();
     let mut paths = Vec::new();
     for index in 0..(AUTO_ITEM_COUNT_LIMIT + 25) {
         let child = root.join(format!("dir-{index:03}"));
@@ -38,7 +48,7 @@ fn automatic_requests_are_bounded_and_batched() {
 
     let service = ItemCountService::default();
     let request = VisibleItemCountsRequest {
-        context: context(&root.to_string_lossy()),
+        context: context(root),
         paths,
     };
     let plan = service.plan_automatic_request(&request);
@@ -71,8 +81,8 @@ fn automatic_requests_are_bounded_and_batched() {
 
 #[test]
 fn automatic_requests_cancel_only_the_stale_scope() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
+    let fixture = TempTree::new();
+    let root = fixture.root();
     for index in 0..80 {
         let child = root.join(format!("dir-{index}"));
         fs::create_dir(&child).expect("child dir");
@@ -81,7 +91,7 @@ fn automatic_requests_cancel_only_the_stale_scope() {
 
     let service = ItemCountService::default();
     let stale_request = VisibleItemCountsRequest {
-        context: context(&root.to_string_lossy()),
+        context: context(root),
         paths: (0..80)
             .map(|index| {
                 root.join(format!("dir-{index}"))
@@ -97,10 +107,7 @@ fn automatic_requests_cancel_only_the_stale_scope() {
         stale_events.push(event);
         if !stale_cancelled.swap(true, Ordering::SeqCst) {
             let newer_request = VisibleItemCountsRequest {
-                context: ItemCountRequestContext {
-                    request_id: 8,
-                    ..context(&root.to_string_lossy())
-                },
+                context: request_context(root, NEWER_REQUEST_ID),
                 paths: vec![root.join("dir-0").to_string_lossy().into_owned()],
             };
             let _ = service.plan_automatic_request(&newer_request);
@@ -119,8 +126,8 @@ fn automatic_requests_cancel_only_the_stale_scope() {
 
     let other_request = VisibleItemCountsRequest {
         context: ItemCountRequestContext {
-            pane_id: "right".to_string(),
-            tab_id: "right-1".to_string(),
+            pane_id: RIGHT_PANE.to_string(),
+            tab_id: RIGHT_TAB.to_string(),
             request_id: 1,
             path: root.to_string_lossy().into_owned(),
         },
@@ -136,8 +143,8 @@ fn automatic_requests_cancel_only_the_stale_scope() {
 
 #[test]
 fn cancelled_automatic_paths_are_released_for_a_later_retry() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
+    let fixture = TempTree::new();
+    let root = fixture.root();
     for index in 0..65 {
         let child = root.join(format!("dir-{index}"));
         fs::create_dir(&child).expect("child dir");
@@ -152,25 +159,19 @@ fn cancelled_automatic_paths_are_released_for_a_later_retry() {
         })
         .collect::<Vec<_>>();
     let stale = service.plan_automatic_request(&VisibleItemCountsRequest {
-        context: context(&root.to_string_lossy()),
+        context: context(root),
         paths: paths.clone(),
     });
 
     service.process_automatic_request(stale, |_| {
         let _ = service.plan_automatic_request(&VisibleItemCountsRequest {
-            context: ItemCountRequestContext {
-                request_id: 8,
-                ..context(&root.to_string_lossy())
-            },
+            context: request_context(root, NEWER_REQUEST_ID),
             paths: vec![paths[0].clone()],
         });
     });
 
     let retry = service.plan_automatic_request(&VisibleItemCountsRequest {
-        context: ItemCountRequestContext {
-            request_id: 8,
-            ..context(&root.to_string_lossy())
-        },
+        context: request_context(root, NEWER_REQUEST_ID),
         paths: vec![paths[64].clone()],
     });
     assert!(
@@ -181,21 +182,19 @@ fn cancelled_automatic_paths_are_released_for_a_later_retry() {
 
 #[test]
 fn queued_automatic_work_is_coalesced_bounded_and_keeps_latest_paths() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
-    for name in ["first", "latest"] {
-        let child = root.join(name);
-        fs::create_dir(&child).expect("child");
+    let fixture = TempTree::new();
+    let root = fixture.root();
+    for child in child_dirs(root, &["first", "latest"]) {
         fs::write(child.join("entry"), b"x").expect("entry");
     }
     let service = ItemCountService::default();
     let first = service.plan_automatic_request(&VisibleItemCountsRequest {
-        context: context(&root.to_string_lossy()),
+        context: context(root),
         paths: vec![root.join("first").to_string_lossy().into_owned()],
     });
     assert!(service.enqueue_automatic_request(first));
     let latest = service.plan_automatic_request(&VisibleItemCountsRequest {
-        context: context(&root.to_string_lossy()),
+        context: context(root),
         paths: vec![root.join("latest").to_string_lossy().into_owned()],
     });
     let _ = service.enqueue_automatic_request(latest);
@@ -214,7 +213,7 @@ fn queued_automatic_work_is_coalesced_bounded_and_keeps_latest_paths() {
         let plan = service.plan_automatic_request(&VisibleItemCountsRequest {
             context: ItemCountRequestContext {
                 pane_id: format!("pane-{index}"),
-                ..context(&root.to_string_lossy())
+                ..context(root)
             },
             paths: vec![root.join("latest").to_string_lossy().into_owned()],
         });
@@ -225,11 +224,11 @@ fn queued_automatic_work_is_coalesced_bounded_and_keeps_latest_paths() {
 
 #[test]
 fn unreadable_or_missing_directories_return_unknown_counts() {
-    let fixture = tempdir().expect("temp dir");
-    let missing = fixture.path().join("missing-dir");
+    let fixture = TempTree::new();
+    let missing = fixture.root().join("missing-dir");
     let service = ItemCountService::default();
     let request = VisibleItemCountsRequest {
-        context: context(&fixture.path().to_string_lossy()),
+        context: context(fixture.root()),
         paths: vec![missing.to_string_lossy().into_owned()],
     };
 
@@ -245,8 +244,8 @@ fn unreadable_or_missing_directories_return_unknown_counts() {
 
 #[test]
 fn explicit_items_sort_returns_stable_backend_order_and_unknowns() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
+    let fixture = TempTree::new();
+    let root = fixture.root();
     let alpha = root.join("alpha");
     let beta = root.join("beta");
     let gamma = root.join("gamma");
@@ -261,7 +260,7 @@ fn explicit_items_sort_returns_stable_backend_order_and_unknowns() {
     let service = ItemCountService::default();
     let response = service
         .sort_active_items(&ActiveItemsSortRequest {
-            context: context(&root.to_string_lossy()),
+            context: context(root),
             sort_direction: SortDirection::Desc,
             filter: String::new(),
             show_hidden: true,
@@ -287,7 +286,7 @@ fn explicit_items_sort_returns_stable_backend_order_and_unknowns() {
     );
 
     let unknown_request = VisibleItemCountsRequest {
-        context: context(&root.to_string_lossy()),
+        context: context(root),
         paths: vec![missing_path.to_string_lossy().into_owned()],
     };
     let plan = service.plan_automatic_request(&unknown_request);
@@ -307,20 +306,20 @@ fn seed_count_fixture(root: &std::path::Path) {
 
 #[test]
 fn automatic_plans_are_case_fallback_safe() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
+    let fixture = TempTree::new();
+    let root = fixture.root();
     seed_count_fixture(root);
 
     let service = ItemCountService::default();
     let mixed_case = root.to_string_lossy().to_string().to_uppercase();
     let first = service.plan_automatic_request(&VisibleItemCountsRequest {
-        context: context(&root.to_string_lossy()),
+        context: context(root),
         paths: vec![root.join("dir-a").to_string_lossy().into_owned()],
     });
     let second = service.plan_automatic_request(&VisibleItemCountsRequest {
         context: ItemCountRequestContext {
             path: mixed_case,
-            ..context(&root.to_string_lossy())
+            ..context(root)
         },
         paths: vec![root.join("dir-a").to_string_lossy().into_owned()],
     });
@@ -333,8 +332,8 @@ fn automatic_plans_are_case_fallback_safe() {
 
 #[test]
 fn explicit_items_sort_serves_full_relisting() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
+    let fixture = TempTree::new();
+    let root = fixture.root();
     seed_count_fixture(root);
 
     let service = ItemCountService::default();
@@ -342,7 +341,7 @@ fn explicit_items_sort_serves_full_relisting() {
         .sort_active_items(&ActiveItemsSortRequest {
             context: ItemCountRequestContext {
                 path: root.to_string_lossy().into_owned(),
-                ..context(&root.to_string_lossy())
+                ..context(root)
             },
             sort_direction: SortDirection::Asc,
             filter: String::new(),
@@ -374,17 +373,17 @@ fn explicit_items_sort_serves_full_relisting() {
 
 #[test]
 fn automatic_context_keeps_pane_and_tab_ids_exact() {
-    let fixture = tempdir().expect("temp dir");
-    let child = fixture.path().join("child");
+    let fixture = TempTree::new();
+    let child = fixture.root().join("child");
     fs::create_dir(&child).expect("child dir");
     let service = ItemCountService::default();
     let path = child.to_string_lossy().into_owned();
 
-    let lowercase_context = context(&fixture.path().to_string_lossy());
+    let lowercase_context = context(fixture.root());
     let uppercase_context = ItemCountRequestContext {
         pane_id: "Left".to_string(),
         tab_id: "LEFT-1".to_string(),
-        ..context(&fixture.path().to_string_lossy())
+        ..context(fixture.root())
     };
     let first = service.plan_automatic_request(&VisibleItemCountsRequest {
         context: lowercase_context.clone(),
@@ -408,22 +407,22 @@ fn automatic_context_keeps_pane_and_tab_ids_exact() {
 
 #[test]
 fn cancel_tab_drops_queued_and_active_work_for_that_tab_only() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
-    fs::create_dir(root.join("child")).expect("child");
+    let fixture = TempTree::new();
+    let root = fixture.root();
+    fixture.dir("child");
     fs::write(root.join("child").join("a"), b"a").expect("seed");
     let service = ItemCountService::default();
 
     // Populate the automatic map (active context for tab left-1) and the queue.
     let plan = service.plan_automatic_request(&VisibleItemCountsRequest {
-        context: context(&root.to_string_lossy()),
+        context: context(root),
         paths: vec![root.join("child").to_string_lossy().into_owned()],
     });
     assert!(service.enqueue_automatic_request(plan));
     // Populate the explicit map with an active context for the same tab.
     let _ = service
         .sort_active_items(&ActiveItemsSortRequest {
-            context: context(&root.to_string_lossy()),
+            context: context(root),
             sort_direction: SortDirection::Asc,
             filter: String::new(),
             show_hidden: true,
@@ -436,34 +435,30 @@ fn cancel_tab_drops_queued_and_active_work_for_that_tab_only() {
     assert_eq!(service.automatic_queue_len(), 1);
 
     // Cancelling the owning tab drops its queued plan and active contexts.
-    service.cancel_tab("left-1");
+    service.cancel_tab(LEFT_TAB);
     assert_eq!(service.automatic_queue_len(), 0);
 }
 
 #[test]
 fn invalidate_directory_generation_makes_a_counted_directory_recountable() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
-    fs::create_dir(root.join("child")).expect("child");
+    let fixture = TempTree::new();
+    let root = fixture.root();
+    fixture.dir("child");
     fs::write(root.join("child").join("a"), b"a").expect("seed");
     let service = ItemCountService::default();
     let child = root.join("child").to_string_lossy().into_owned();
 
-    // request_id 7 (from `context`) is the cache generation for the count.
     let plan = service.plan_automatic_request(&VisibleItemCountsRequest {
-        context: context(&root.to_string_lossy()),
+        context: context(root),
         paths: vec![child.clone()],
     });
     service.process_automatic_request(plan, |_| {});
     assert_eq!(service.cache_len(), 1);
 
-    service.invalidate_directory_generation(&child, 7);
+    service.invalidate_directory_generation(&child, CONTEXT_REQUEST_ID);
 
     let replan = service.plan_automatic_request(&VisibleItemCountsRequest {
-        context: ItemCountRequestContext {
-            request_id: 7,
-            ..context(&root.to_string_lossy())
-        },
+        context: request_context(root, CONTEXT_REQUEST_ID),
         paths: vec![child],
     });
     assert!(
@@ -514,8 +509,8 @@ fn started_left_session(path: &str) -> DirectorySessionService {
     sessions
         .begin_navigation(
             BeginNavigationRequest {
-                pane_id: "left".to_string(),
-                tab_id: "left-1".to_string(),
+                pane_id: LEFT_PANE.to_string(),
+                tab_id: LEFT_TAB.to_string(),
                 path: path.to_string(),
                 view: ViewParams {
                     sort_key: SortKey::Name,
@@ -533,8 +528,8 @@ fn started_left_session(path: &str) -> DirectorySessionService {
 
 #[test]
 fn items_sort_reuses_active_session_snapshot_and_viewport_count_cache() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
+    let fixture = TempTree::new();
+    let root = fixture.root();
     let alpha = root.join("alpha");
     let beta = root.join("beta");
     fs::create_dir(&alpha).expect("alpha");
@@ -548,11 +543,11 @@ fn items_sort_reuses_active_session_snapshot_and_viewport_count_cache() {
 
     let service = ItemCountService::default();
     let generation = sessions
-        .watch_revision_for_pane_path(&"left".to_string(), &path)
+        .watch_revision_for_pane_path(&LEFT_PANE.to_string(), &path)
         .expect("active session generation");
     let plan = service.plan_automatic_request_with_generation(
         &VisibleItemCountsRequest {
-            context: context(&path),
+            context: context(root),
             paths: vec![
                 alpha.to_string_lossy().into_owned(),
                 beta.to_string_lossy().into_owned(),
@@ -567,7 +562,7 @@ fn items_sort_reuses_active_session_snapshot_and_viewport_count_cache() {
     let response = service
         .sort_active_items_with_session(
             &ActiveItemsSortRequest {
-                context: context(&path),
+                context: context(root),
                 sort_direction: SortDirection::Desc,
                 filter: String::new(),
                 show_hidden: true,

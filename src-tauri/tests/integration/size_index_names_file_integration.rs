@@ -1,22 +1,18 @@
-use std::fs::{self, OpenOptions};
-use std::io::{Seek, SeekFrom, Write};
+use std::fs;
 use std::path::{Path, PathBuf};
 
-use axopane_lib::size::index::names::PackedNames;
 use axopane_lib::size::index::names::block::{BlockBuilder, BuiltBlock, checksum};
 use axopane_lib::size::index::names::file::{
     MappedNames, NAMES_FILE, NAMES_FORMAT_VERSION, NamesFileWriter, NamesHeader, SPILL_SUFFIX,
     remove_if_present, spill_path,
 };
 use axopane_lib::size::index::persist::temp_path;
-use tempfile::{TempDir, tempdir};
 
-const HEADER_BYTES: usize = 48;
+use crate::common::fs_fixtures::TempTree;
+use crate::common::segment::{SEGMENT_HEADER_BYTES, corrupt_byte_at, packed};
+
 const DIRECTORY_ENTRY_BYTES: usize = 32;
-
-fn packed(names: &[&str]) -> PackedNames {
-    PackedNames::from_names(names.iter().map(|name| name.as_bytes()))
-}
+const CACHE_DIRECTORY: &str = "cache";
 
 /// One block per folder range: 0..2, 2..5, 5..6.
 fn blocks() -> Vec<BuiltBlock> {
@@ -37,15 +33,12 @@ const HEADER: NamesHeader = NamesHeader {
     folder_count: 6,
 };
 
-struct Fixture {
-    _dir: TempDir,
-    path: PathBuf,
+fn fixture() -> TempTree {
+    TempTree::with_root(CACHE_DIRECTORY)
 }
 
-fn fixture() -> Fixture {
-    let dir = tempdir().expect("temp dir");
-    let path = dir.path().join("cache").join(NAMES_FILE);
-    Fixture { _dir: dir, path }
+fn names_path(fixture: &TempTree) -> PathBuf {
+    fixture.join(NAMES_FILE)
 }
 
 fn write_file(path: &Path, blocks: &[BuiltBlock], header: NamesHeader) {
@@ -69,11 +62,11 @@ fn names_at(file: &MappedNames, ordinal: u32) -> Option<Vec<u8>> {
 #[test]
 fn a_written_file_maps_and_locates_blocks_by_folder_range() {
     let fixture = fixture();
-    write_file(&fixture.path, &blocks(), HEADER);
-    let bytes = fs::read(&fixture.path).expect("written");
+    write_file(&names_path(&fixture), &blocks(), HEADER);
+    let bytes = fs::read(names_path(&fixture)).expect("written");
     let version = u32::from_le_bytes(bytes[8..12].try_into().expect("version field"));
     assert_eq!(version, 3, "format 3 on disk");
-    let file = MappedNames::open(&fixture.path).expect("opens");
+    let file = MappedNames::open(&names_path(&fixture)).expect("opens");
     assert_eq!(file.header(), HEADER);
     assert_eq!(file.block_count(), 3);
     assert_eq!(file.span(1).map(|span| span.ordinals()), Some(2..5));
@@ -100,7 +93,7 @@ fn a_written_file_maps_and_locates_blocks_by_folder_range() {
         Some(packed(&["deep.rs"]).as_bytes().to_vec())
     );
     assert_eq!(names_at(&file, 3), None);
-    assert!(!temp_path(&fixture.path).exists());
+    assert!(!temp_path(&names_path(&fixture)).exists());
 }
 
 #[test]
@@ -110,61 +103,61 @@ fn an_empty_file_is_valid_and_missing_or_foreign_files_are_not() {
         folder_count: 0,
         ..HEADER
     };
-    write_file(&fixture.path, &[], empty);
-    let file = MappedNames::open(&fixture.path).expect("opens");
+    write_file(&names_path(&fixture), &[], empty);
+    let file = MappedNames::open(&names_path(&fixture)).expect("opens");
     assert_eq!(file.block_count(), 0);
     assert_eq!(file.blocks_covering(0..10), 0..0);
     drop(file);
 
-    assert!(MappedNames::open(&fixture.path.with_file_name("missing.bin")).is_none());
-    assert!(MappedNames::open(fixture.path.parent().expect("dir")).is_none());
-    fs::write(&fixture.path, b"").expect("empty file");
-    assert!(MappedNames::open(&fixture.path).is_none());
-    fs::write(&fixture.path, b"not a names file at all, just text").expect("text");
-    assert!(MappedNames::open(&fixture.path).is_none());
+    assert!(MappedNames::open(&names_path(&fixture).with_file_name("missing.bin")).is_none());
+    assert!(MappedNames::open(fixture.root()).is_none());
+    fs::write(names_path(&fixture), b"").expect("empty file");
+    assert!(MappedNames::open(&names_path(&fixture)).is_none());
+    fs::write(names_path(&fixture), b"not a names file at all, just text").expect("text");
+    assert!(MappedNames::open(&names_path(&fixture)).is_none());
 }
 
 #[test]
 fn any_header_or_directory_corruption_rejects_the_file() {
     let fixture = fixture();
-    write_file(&fixture.path, &blocks(), HEADER);
-    let bytes = fs::read(&fixture.path).expect("written");
+    write_file(&names_path(&fixture), &blocks(), HEADER);
+    let bytes = fs::read(names_path(&fixture)).expect("written");
     let blocks_len: usize = blocks().iter().map(|block| block.bytes.len()).sum();
-    let directory_start = HEADER_BYTES + blocks_len;
-    let covered = (0..HEADER_BYTES).chain(directory_start..bytes.len());
+    let directory_start = SEGMENT_HEADER_BYTES + blocks_len;
+    let covered = (0..SEGMENT_HEADER_BYTES).chain(directory_start..bytes.len());
     for at in covered {
         let mut corrupt = bytes.clone();
         corrupt[at] ^= 0x41;
-        fs::write(&fixture.path, &corrupt).expect("corrupt");
-        assert!(MappedNames::open(&fixture.path).is_none(), "flip at {at}");
-    }
-    for len in [0, HEADER_BYTES - 1, HEADER_BYTES, bytes.len() - 1] {
-        fs::write(&fixture.path, &bytes[..len]).expect("truncated");
+        fs::write(names_path(&fixture), &corrupt).expect("corrupt");
         assert!(
-            MappedNames::open(&fixture.path).is_none(),
+            MappedNames::open(&names_path(&fixture)).is_none(),
+            "flip at {at}"
+        );
+    }
+    for len in [
+        0,
+        SEGMENT_HEADER_BYTES - 1,
+        SEGMENT_HEADER_BYTES,
+        bytes.len() - 1,
+    ] {
+        fs::write(names_path(&fixture), &bytes[..len]).expect("truncated");
+        assert!(
+            MappedNames::open(&names_path(&fixture)).is_none(),
             "truncated to {len}"
         );
     }
     let mut longer = bytes.clone();
     longer.push(0);
-    fs::write(&fixture.path, &longer).expect("longer");
-    assert!(MappedNames::open(&fixture.path).is_none());
+    fs::write(names_path(&fixture), &longer).expect("longer");
+    assert!(MappedNames::open(&names_path(&fixture)).is_none());
 }
 
 #[test]
 fn a_corrupt_block_still_maps_but_fails_its_own_checksum() {
     let fixture = fixture();
-    write_file(&fixture.path, &blocks(), HEADER);
-    let mut file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(&fixture.path)
-        .expect("open");
-    file.seek(SeekFrom::Start(HEADER_BYTES as u64))
-        .expect("seek");
-    file.write_all(&[0xEE]).expect("corrupt block byte");
-    drop(file);
-    let mapped = MappedNames::open(&fixture.path).expect("header still valid");
+    write_file(&names_path(&fixture), &blocks(), HEADER);
+    corrupt_byte_at(&names_path(&fixture), SEGMENT_HEADER_BYTES);
+    let mapped = MappedNames::open(&names_path(&fixture)).expect("header still valid");
     assert!(mapped.touch_block(0).is_err());
     assert!(
         mapped.touch_block(0).is_err(),
@@ -184,10 +177,10 @@ fn a_corrupt_block_still_maps_but_fails_its_own_checksum() {
 #[test]
 fn a_fresh_mapping_verifies_its_blocks_again() {
     let fixture = fixture();
-    write_file(&fixture.path, &blocks(), HEADER);
-    let first = MappedNames::open(&fixture.path).expect("opens");
+    write_file(&names_path(&fixture), &blocks(), HEADER);
+    let first = MappedNames::open(&names_path(&fixture)).expect("opens");
     assert!(first.touch_block(2).expect("verifies").newly_verified);
-    let second = MappedNames::open(&fixture.path).expect("opens");
+    let second = MappedNames::open(&names_path(&fixture)).expect("opens");
     assert!(second.touch_block(2).expect("verifies").newly_verified);
     assert!(!first.touch_block(2).expect("trusted").newly_verified);
 }
@@ -223,7 +216,7 @@ fn valid_crafted() -> Crafted {
         folder_count: 2,
         directory_offset: None,
         entries: vec![CraftedEntry {
-            offset: HEADER_BYTES as u64,
+            offset: SEGMENT_HEADER_BYTES as u64,
             byte_len: block.bytes.len() as u32,
             first: 0,
             count: 2,
@@ -235,7 +228,7 @@ fn valid_crafted() -> Crafted {
 /// Lays out a names file by hand with a correct header checksum.
 fn crafted_bytes(crafted: &Crafted) -> Vec<u8> {
     let block = one_block();
-    let natural_offset = (HEADER_BYTES + block.bytes.len()) as u64;
+    let natural_offset = (SEGMENT_HEADER_BYTES + block.bytes.len()) as u64;
     let mut header = crafted.magic.to_vec();
     header.extend_from_slice(&crafted.version.to_le_bytes());
     header.extend_from_slice(&crafted.folder_count.to_le_bytes());
@@ -269,9 +262,9 @@ fn crafted_bytes(crafted: &Crafted) -> Vec<u8> {
 
 fn crafted_opens(crafted: &Crafted) -> bool {
     let fixture = fixture();
-    fs::create_dir_all(fixture.path.parent().expect("dir")).expect("cache dir");
-    fs::write(&fixture.path, crafted_bytes(crafted)).expect("crafted");
-    MappedNames::open(&fixture.path).is_some()
+    fs::create_dir_all(fixture.root()).expect("cache dir");
+    fs::write(names_path(&fixture), crafted_bytes(crafted)).expect("crafted");
+    MappedNames::open(&names_path(&fixture)).is_some()
 }
 
 fn with_entry(edit: impl FnOnce(&mut CraftedEntry)) -> Crafted {
@@ -366,7 +359,7 @@ fn a_gap_between_blocks_is_rejected() {
     let mut crafted = valid_crafted();
     crafted.folder_count = 5;
     crafted.entries.push(CraftedEntry {
-        offset: HEADER_BYTES as u64,
+        offset: SEGMENT_HEADER_BYTES as u64,
         byte_len: block.bytes.len() as u32,
         first: 3,
         count: 2,
@@ -381,15 +374,15 @@ fn a_gap_between_blocks_is_rejected() {
 #[test]
 fn a_discarded_writer_leaves_no_temp_file() {
     let fixture = fixture();
-    let mut writer = NamesFileWriter::create(&fixture.path).expect("writer");
+    let mut writer = NamesFileWriter::create(&names_path(&fixture)).expect("writer");
     let block = one_block();
     writer.append(block.stored(), 0).expect("append");
-    assert!(temp_path(&fixture.path).exists());
+    assert!(temp_path(&names_path(&fixture)).exists());
     writer.discard();
-    assert!(!temp_path(&fixture.path).exists());
-    assert!(!fixture.path.exists());
+    assert!(!temp_path(&names_path(&fixture)).exists());
+    assert!(!names_path(&fixture).exists());
 
-    let blocked = fixture.path.parent().expect("dir").join("file");
+    let blocked = fixture.root().join("file");
     fs::write(&blocked, b"x").expect("file");
     assert!(NamesFileWriter::create(&blocked.join(NAMES_FILE)).is_err());
 }
@@ -397,7 +390,7 @@ fn a_discarded_writer_leaves_no_temp_file() {
 #[test]
 fn the_legacy_spill_sits_beside_the_names_file_and_removal_tolerates_absence() {
     let fixture = fixture();
-    let path = spill_path(&fixture.path);
+    let path = spill_path(&names_path(&fixture));
     assert!(path.to_string_lossy().ends_with(SPILL_SUFFIX));
     assert_eq!(
         path.file_name().and_then(|name| name.to_str()),
@@ -408,5 +401,5 @@ fn the_legacy_spill_sits_beside_the_names_file_and_removal_tolerates_absence() {
     remove_if_present(&path).expect("removed");
     assert!(!path.exists());
     remove_if_present(&path).expect("already gone is fine");
-    assert!(remove_if_present(fixture.path.parent().expect("dir")).is_err());
+    assert!(remove_if_present(fixture.root()).is_err());
 }

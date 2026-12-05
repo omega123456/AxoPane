@@ -3,47 +3,28 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::common::fs_fixtures::{path_text, write_file};
+use crate::common::ipc_harness::{
+    QueueClient, QueueFixture, as_state, customised_config, list_request, queue_fixture,
+    refresh_log_request, start_pending_copy,
+};
+use crate::common::ops::{item_at, op_item};
 use crate::common::trash::isolated_fake_trash;
 use crate::common::wait::{WAIT_TIMEOUT, wait_for_value};
+use crate::common::watch::{set_watch, watch_target};
 
-use axopane_lib::fs::{SortDirection, SortKey};
+use crate::common::LEFT_PANE;
 use axopane_lib::ipc::commands;
 use axopane_lib::ipc::types::{
     AddIndexExclusionRequest, CancelSizeRequest, CancelSizesRequest, CreateEntryRequest,
-    IndexCommandError, LogFrontendRequest, OpIdRequest, OpenPathRequest,
-    RemoveIndexExclusionRequest, ReorderOpsRequest, ResolveConflictRequest, SaveConfigRequest,
-    SaveSessionRequest, SetTabWatchRequest, TrashEntriesRequest,
+    IndexCommandError, OpIdRequest, OpenPathRequest, RemoveIndexExclusionRequest,
+    ReorderOpsRequest, ResolveConflictRequest, SaveConfigRequest, SaveSessionRequest,
+    TrashEntriesRequest,
 };
-use axopane_lib::ops::{ConflictResolution, OpItem, OpKind, OpStatus, OpsService, StartOpRequest};
+use axopane_lib::ops::{ConflictResolution, OpStatus, OpsService};
 use axopane_lib::persist::{Config, PersistenceState, Session};
 use axopane_lib::size::{SizeService, size_path_from_string};
 use tempfile::tempdir;
-
-fn op_item(path: &Path) -> OpItem {
-    let metadata = fs::metadata(path).expect("metadata");
-    OpItem {
-        source_path: path.to_string_lossy().into_owned(),
-        name: path
-            .file_name()
-            .expect("file name")
-            .to_string_lossy()
-            .into_owned(),
-        size_bytes: metadata.len(),
-    }
-}
-
-fn write_file(path: &Path, contents: &[u8]) {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).expect("parent");
-    }
-    fs::write(path, contents).expect("write");
-}
-
-pub(crate) fn as_state<'a, T: Send + Sync + 'static>(value: &'a T) -> tauri::State<'a, T> {
-    // Safety: tauri::State is a transparent wrapper over an immutable reference
-    // and these tests keep the borrowed values alive for the full call.
-    unsafe { std::mem::transmute::<&'a T, tauri::State<'a, T>>(value) }
-}
 
 fn wait_for_op(service: &OpsService, id: &str, predicate: impl Fn(OpStatus) -> bool) -> OpStatus {
     wait_for_value(WAIT_TIMEOUT, &format!("op {id}"), || {
@@ -55,30 +36,10 @@ fn wait_for_op(service: &OpsService, id: &str, predicate: impl Fn(OpStatus) -> b
     })
 }
 
-fn path_text(path: &Path) -> String {
-    path.to_string_lossy().into_owned()
-}
-
-fn list_request(path: &Path, show_hidden: bool) -> axopane_lib::ipc::types::ListDirRequest {
-    axopane_lib::ipc::types::ListDirRequest {
-        path: path_text(path),
-        sort_key: SortKey::Name,
-        sort_direction: SortDirection::Asc,
-        filter: String::new(),
-        show_hidden,
-        include_item_counts: true,
-    }
-}
-
-fn customised_config(initial: &Config, root: &Path) -> Config {
+fn customised_config_with_favourite(initial: &Config, root: &Path) -> Config {
     Config {
-        theme: "dark".to_string(),
-        show_hidden_files: true,
-        dismissed_everything_banner: true,
-        update_check_interval: "12h".to_string(),
-        log_level: "debug".to_string(),
         favourites: vec![path_text(&root.join("favourite"))],
-        ..initial.clone()
+        ..customised_config(initial)
     }
 }
 
@@ -94,7 +55,7 @@ fn commands_round_trip_config_through_persistence() {
     let initial_config = commands::load_config(as_state(&persistence));
     assert_eq!(initial_config.theme, "system");
 
-    let saved_config = customised_config(&initial_config, fixture.path());
+    let saved_config = customised_config_with_favourite(&initial_config, fixture.path());
     let request = SaveConfigRequest {
         config: saved_config.clone(),
     };
@@ -274,7 +235,7 @@ fn commands_report_an_unavailable_size_index() {
     assert_eq!(status.state, axopane_lib::size::IndexState::Unavailable);
     commands::set_size_subscriptions(
         axopane_lib::ipc::types::SizeSubscriptionsRequest {
-            pane_id: "left".to_string(),
+            pane_id: LEFT_PANE.to_string(),
             current_path: None,
             folder_paths: Vec::new(),
         },
@@ -389,7 +350,7 @@ fn commands_request_and_cancel_thumbnails() {
     )));
     commands::request_thumbnails(
         axopane_lib::ipc::types::RequestThumbnailsRequest {
-            pane_id: "left".into(),
+            pane_id: LEFT_PANE.into(),
             tab_id: "tab".into(),
             path: path_text(&size_root),
             generation: 1,
@@ -401,7 +362,7 @@ fn commands_request_and_cancel_thumbnails() {
     .expect("request thumbnails");
     commands::cancel_thumbnails(
         axopane_lib::ipc::types::CancelThumbnailsRequest {
-            pane_id: "left".into(),
+            pane_id: LEFT_PANE.into(),
             tab_id: "tab".into(),
             path: path_text(&size_root),
             generation: 1,
@@ -422,40 +383,14 @@ fn commands_format_and_record_frontend_logs() {
         commands::format_frontend_log(None, "refresh issued", None),
         "[frontend] refresh issued"
     );
-    commands::log_frontend(LogFrontendRequest {
-        level: "trace".to_string(),
-        message: "refresh issued".to_string(),
-        category: Some("ipc".to_string()),
-        details: Some("{\"path\":\"left\"}".to_string()),
-    });
-}
-
-fn set_watch(
-    watch_service: &Arc<axopane_lib::watch::WatchService>,
-    target: Option<axopane_lib::watch::WatchTarget>,
-) -> Result<(), String> {
-    commands::set_tab_watch(
-        SetTabWatchRequest {
-            target,
-            entries: None,
-        },
-        as_state(watch_service),
-    )
+    commands::log_frontend(refresh_log_request());
 }
 
 #[test]
 fn commands_reseed_and_clear_tab_watches() {
     let watch_service = Arc::new(axopane_lib::watch::WatchService::default());
     let fixture = tempdir().expect("temp dir");
-    let watch_target = axopane_lib::watch::WatchTarget {
-        tab_id: "left-1".to_string(),
-        path: path_text(fixture.path()),
-        sort_key: SortKey::Name,
-        sort_direction: SortDirection::Asc,
-        filter: String::new(),
-        show_hidden: true,
-        include_item_counts: true,
-    };
+    let watch_target = watch_target(fixture.path());
     set_watch(&watch_service, Some(watch_target.clone())).expect("set tab watch");
     write_file(&fixture.path().join("watch.txt"), b"watch");
     set_watch(&watch_service, Some(watch_target.clone()))
@@ -466,23 +401,8 @@ fn commands_reseed_and_clear_tab_watches() {
     set_watch(&watch_service, None).expect("clear tab watch");
 }
 
-fn start_copy(service: &OpsService, destination: &Path, item: OpItem) -> String {
-    commands::start_op(
-        StartOpRequest {
-            kind: OpKind::Copy,
-            destination_dir: path_text(destination),
-            items: vec![item],
-        },
-        as_state(service),
-    )
-}
-
 fn op_request(id: &str) -> OpIdRequest {
     OpIdRequest { id: id.to_string() }
-}
-
-fn wait_for_status(service: &OpsService, id: &str, expected: OpStatus) -> OpStatus {
-    wait_for_op(service, id, |status| status == expected)
 }
 
 fn queue_position(service: &OpsService, id: &str) -> usize {
@@ -492,53 +412,15 @@ fn queue_position(service: &OpsService, id: &str) -> usize {
         .expect("operation queued")
 }
 
-fn missing_item(root: &Path) -> OpItem {
-    OpItem {
-        source_path: path_text(&root.join("missing.txt")),
-        name: "missing.txt".to_string(),
-        size_bytes: 1,
-    }
-}
-
-struct QueueFixture {
-    _fixture: tempfile::TempDir,
-    root: std::path::PathBuf,
-    destination: std::path::PathBuf,
-}
-
-fn queue_fixture() -> QueueFixture {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path().to_path_buf();
-    let destination = root.join("dest");
-    fs::create_dir_all(&destination).expect("dest");
-    QueueFixture {
-        _fixture: fixture,
-        root,
-        destination,
-    }
-}
-
 fn start_blocking_conflict(service: &OpsService, queue: &QueueFixture) -> String {
     write_file(&queue.root.join("dup.txt"), b"new-content");
     write_file(&queue.destination.join("dup.txt"), b"old-content");
-    let conflict_id = start_copy(
-        service,
-        &queue.destination,
-        op_item(&queue.root.join("dup.txt")),
-    );
+    let conflict_id = service.start_copy(&queue.destination, op_item(&queue.root.join("dup.txt")));
     assert_eq!(
-        wait_for_status(service, &conflict_id, OpStatus::Conflict),
+        service.wait_for_status(&conflict_id, OpStatus::Conflict),
         OpStatus::Conflict
     );
     conflict_id
-}
-
-fn start_pending_copy(service: &OpsService, queue: &QueueFixture, name: &str) -> String {
-    let source = queue.root.join(name);
-    write_file(&source, name.as_bytes());
-    let id = start_copy(service, &queue.destination, op_item(&source));
-    wait_for_status(service, &id, OpStatus::Pending);
-    id
 }
 
 #[test]
@@ -559,9 +441,9 @@ fn commands_cover_queue_state_lifecycle() {
     assert!(commands::has_unfinished_ops(as_state(&service)));
 
     commands::skip_op(op_request(&pending_two), as_state(&service));
-    wait_for_status(&service, &pending_two, OpStatus::Pending);
+    service.wait_for_status(&pending_two, OpStatus::Pending);
     commands::cancel_op(op_request(&pending_two), as_state(&service));
-    wait_for_status(&service, &pending_two, OpStatus::Cancelled);
+    service.wait_for_status(&pending_two, OpStatus::Cancelled);
 
     commands::resolve_conflict(
         ResolveConflictRequest {
@@ -572,12 +454,12 @@ fn commands_cover_queue_state_lifecycle() {
         },
         as_state(&service),
     );
-    wait_for_status(&service, &conflict_id, OpStatus::Completed);
+    service.wait_for_status(&conflict_id, OpStatus::Completed);
     assert_eq!(
         fs::read(queue.destination.join("dup.txt")).expect("dup"),
         b"new-content"
     );
-    wait_for_status(&service, &pending_one, OpStatus::Completed);
+    service.wait_for_status(&pending_one, OpStatus::Completed);
 }
 
 #[test]
@@ -585,20 +467,23 @@ fn commands_retry_failed_and_resume_paused_operations() {
     let service = OpsService::new(Duration::from_secs(30));
     let queue = queue_fixture();
 
-    let failed_id = start_copy(&service, &queue.destination, missing_item(&queue.root));
-    wait_for_status(&service, &failed_id, OpStatus::Failed);
+    let failed_id = service.start_copy(
+        &queue.destination,
+        item_at(&queue.root.join("missing.txt"), 1),
+    );
+    service.wait_for_status(&failed_id, OpStatus::Failed);
     commands::retry_op(op_request(&failed_id), as_state(&service));
-    wait_for_status(&service, &failed_id, OpStatus::Failed);
+    service.wait_for_status(&failed_id, OpStatus::Failed);
 
     let paused_source = queue.root.join("pause.txt");
     write_file(&paused_source, &vec![b'x'; 8192]);
-    let paused_id = start_copy(&service, &queue.destination, op_item(&paused_source));
+    let paused_id = service.start_copy(&queue.destination, op_item(&paused_source));
     commands::pause_op(op_request(&paused_id), as_state(&service));
     wait_for_op(&service, &paused_id, |status| {
         matches!(status, OpStatus::Paused | OpStatus::Completed)
     });
     commands::resume_op(op_request(&paused_id), as_state(&service));
-    wait_for_status(&service, &paused_id, OpStatus::Completed);
+    service.wait_for_status(&paused_id, OpStatus::Completed);
 }
 
 #[test]

@@ -25,7 +25,10 @@ mod tests {
     use tempfile::tempdir;
     use zip::ZipArchive;
 
+    use crate::common::ops::{ever_advancing_clock, real_clock};
     use crate::common::wait::{WAIT_TIMEOUT, wait_until};
+
+    crate::common::ops::worker_harness!();
 
     fn item(path: &Path, size_bytes: u64) -> OpItem {
         OpItem {
@@ -56,111 +59,8 @@ mod tests {
             cancel: Arc::new(AtomicBool::new(false)),
             pause: Arc::new(AtomicBool::new(false)),
             skip: Arc::new(AtomicBool::new(false)),
-            runtime: OpRuntime {
-                completed_items: 0,
-                copied_bytes: 0,
-                bytes_per_second: 0,
-                eta_seconds: None,
-                sample_count: 0,
-                rate_sample: None,
-                current_file: CurrentFileProgress {
-                    name: None,
-                    copied: 0,
-                    total: 0,
-                },
-                error_message: None,
-                completed_at: None,
-                conflict: None,
-                conflict_resolution: None,
-                apply_to_all: None,
-                rename_to: None,
-            },
+            runtime: OpRuntime::default(),
         }
-    }
-
-    type OpCtx = (
-        Arc<Mutex<OpState>>,
-        Arc<Condvar>,
-        Arc<Mutex<Vec<OpProgress>>>,
-        WorkerContext<'static>,
-    );
-
-    fn make_context(state: OpState) -> OpCtx {
-        let shared_operation = Arc::new(Mutex::new(state));
-        let resolver = Arc::new(Condvar::new());
-        let progress_log = Arc::new(Mutex::new(Vec::<OpProgress>::new()));
-        let progress_for_emitter = progress_log.clone();
-        let progress: Option<Arc<dyn Fn(OpProgress) + Send + Sync>> =
-            Some(Arc::new(move |progress| {
-                progress_for_emitter
-                    .lock()
-                    .expect("progress log lock")
-                    .push(progress);
-            }));
-        let instant_now: Arc<dyn Fn() -> Instant + Send + Sync> = Arc::new(Instant::now);
-
-        let shared_operation_ref = Box::leak(Box::new(shared_operation.clone()));
-        let resolver_ref = Box::leak(Box::new(resolver.clone()));
-        let progress_ref = Box::leak(Box::new(progress));
-        let instant_now_ref = Box::leak(Box::new(instant_now));
-
-        let context = WorkerContext {
-            shared_operation: shared_operation_ref,
-            resolver: resolver_ref,
-            progress: progress_ref,
-            start: Instant::now() - Duration::from_secs(1),
-            rate_window: Duration::ZERO,
-            instant_now: instant_now_ref,
-        };
-
-        (shared_operation, resolver, progress_log, context)
-    }
-
-    /// Like [`make_context`], but the injected clock advances by `step` on every
-    /// call instead of tracking real wall-clock time. Phase 1's
-    /// `TransferThrottle` (shared by `compress_item_with_progress` /
-    /// `extract_item_with_progress`) now gates every intra-member progress
-    /// emission on `PROGRESS_EMIT_INTERVAL` elapsing since the last emission;
-    /// with a real clock a small/fast fixture never crosses that interval, so
-    /// tests that need to observe at least one intra-member snapshot (rather
-    /// than only the unconditional per-item completion snapshot) must use a
-    /// clock that always advances past the interval between calls.
-    fn make_ctx_with_ever_advancing_clock(state: OpState, step: Duration) -> OpCtx {
-        let now = Arc::new(Mutex::new(Instant::now()));
-        let now_for_closure = now.clone();
-        let instant_now: Arc<dyn Fn() -> Instant + Send + Sync> = Arc::new(move || {
-            let mut guard = now_for_closure.lock().expect("clock lock");
-            *guard += step;
-            *guard
-        });
-
-        let shared_operation = Arc::new(Mutex::new(state));
-        let resolver = Arc::new(Condvar::new());
-        let progress_log = Arc::new(Mutex::new(Vec::<OpProgress>::new()));
-        let progress_for_emitter = progress_log.clone();
-        let progress: Option<Arc<dyn Fn(OpProgress) + Send + Sync>> =
-            Some(Arc::new(move |progress| {
-                progress_for_emitter
-                    .lock()
-                    .expect("progress log lock")
-                    .push(progress);
-            }));
-
-        let shared_operation_ref = Box::leak(Box::new(shared_operation.clone()));
-        let resolver_ref = Box::leak(Box::new(resolver.clone()));
-        let progress_ref = Box::leak(Box::new(progress));
-        let instant_now_ref = Box::leak(Box::new(instant_now));
-
-        let context = WorkerContext {
-            shared_operation: shared_operation_ref,
-            resolver: resolver_ref,
-            progress: progress_ref,
-            start: Instant::now() - Duration::from_secs(1),
-            rate_window: Duration::ZERO,
-            instant_now: instant_now_ref,
-        };
-
-        (shared_operation, resolver, progress_log, context)
     }
 
     #[test]
@@ -180,11 +80,12 @@ mod tests {
         // past the interval between calls guarantees at least one emission
         // still carries the 7-byte file's `current_file_total_bytes`, rather
         // than racing a real (fast) clock that never crosses the interval.
-        let (_shared_operation, _resolver, progress_log, context) =
-            make_ctx_with_ever_advancing_clock(
-                operation_state(OpStatus::Active, &["/"]),
-                Duration::from_millis(100),
-            );
+        let harness = WorkerHarness::recording(
+            operation_state(OpStatus::Active, &["/"]),
+            ever_advancing_clock(Duration::from_millis(100)),
+        );
+        let progress_log = &harness.progress_log;
+        let context = harness.context();
 
         let compress_paths = native_paths(&source_dir, &archive_path);
         compress_item_with_progress(compress_paths, &source_item, &context).expect("compress");
@@ -244,8 +145,9 @@ mod tests {
         std::fs::write(&destination_file, b"x").expect("destination file");
 
         let bad_archive_item = item(&source_file, 0);
-        let (_shared_operation, _resolver, _progress_log, context) =
-            make_context(operation_state(OpStatus::Active, &["/"]));
+        let harness =
+            WorkerHarness::recording(operation_state(OpStatus::Active, &["/"]), real_clock());
+        let context = harness.context();
 
         assert!(
             compress_item_with_progress(
@@ -357,8 +259,12 @@ mod tests {
 
     #[test]
     fn progress_helpers_update_state_and_cancelled_copies_short_circuit() {
-        let (shared_operation, resolver, progress_log, context) =
-            make_context(operation_state(OpStatus::Active, &["/"]));
+        let harness =
+            WorkerHarness::recording(operation_state(OpStatus::Active, &["/"]), real_clock());
+        let shared_operation = &harness.shared_operation;
+        let resolver = &harness.resolver;
+        let progress_log = &harness.progress_log;
+        let context = harness.context();
 
         add_discovered_total(&context, 12, None);
         begin_file_progress(
@@ -388,7 +294,7 @@ mod tests {
             state.pause.store(true, Ordering::Relaxed);
             state.cancel.store(true, Ordering::Relaxed);
         }
-        wait_while_paused(&shared_operation, &resolver);
+        wait_while_paused(shared_operation, resolver);
 
         let mut reader = Cursor::new(b"cancelled".to_vec());
         let mut writer = Cursor::new(Vec::<u8>::new());
@@ -420,8 +326,12 @@ mod tests {
         let target = fixture.path().join("target.txt");
         std::fs::write(&target, b"existing").expect("target");
 
-        let (shared_operation, resolver, progress_log, context) =
-            make_context(operation_state(OpStatus::Active, &["/"]));
+        let harness =
+            WorkerHarness::recording(operation_state(OpStatus::Active, &["/"]), real_clock());
+        let shared_operation = &harness.shared_operation;
+        let resolver = &harness.resolver;
+        let progress_log = &harness.progress_log;
+        let context = harness.context();
         let cancel_arc = shared_operation.clone();
         let resolver_for_thread = resolver.clone();
         std::thread::spawn(move || {
@@ -473,7 +383,9 @@ mod tests {
         state.kind = OpKind::Move;
         state.destination_dir = nested_dest.clone();
         state.items = vec![item(&source, 3)];
-        let (shared_operation, _resolver, _progress_log, context) = make_context(state);
+        let harness = WorkerHarness::recording(state, real_clock());
+        let shared_operation = &harness.shared_operation;
+        let context = harness.context();
 
         process_item(&context, &item(&source, 3), &None);
 
@@ -498,7 +410,9 @@ mod tests {
         let mut delete_state = operation_state(OpStatus::Active, &["/"]);
         delete_state.kind = OpKind::Delete;
         delete_state.items = vec![item(&delete_source, 6)];
-        let (delete_arc, _resolver, _progress_log, delete_context) = make_context(delete_state);
+        let delete_harness = WorkerHarness::recording(delete_state, real_clock());
+        let delete_arc = &delete_harness.shared_operation;
+        let delete_context = delete_harness.context();
         process_item(&delete_context, &item(&delete_source, 6), &None);
         assert!(!delete_source.exists());
         assert_eq!(
@@ -514,8 +428,9 @@ mod tests {
         compress_state.kind = OpKind::Compress;
         compress_state.destination_dir = archive_path.clone();
         compress_state.items = vec![item(&source_dir, 0)];
-        let (compress_arc, _resolver, _progress_log, compress_context) =
-            make_context(compress_state);
+        let compress_harness = WorkerHarness::recording(compress_state, real_clock());
+        let compress_arc = &compress_harness.shared_operation;
+        let compress_context = compress_harness.context();
         process_item(&compress_context, &item(&source_dir, 0), &None);
         assert!(archive_path.exists());
         assert_eq!(
@@ -532,7 +447,9 @@ mod tests {
         extract_state.kind = OpKind::Extract;
         extract_state.destination_dir = extract_root.clone();
         extract_state.items = vec![item(&archive_path, 0)];
-        let (extract_arc, _resolver, _progress_log, extract_context) = make_context(extract_state);
+        let extract_harness = WorkerHarness::recording(extract_state, real_clock());
+        let extract_arc = &extract_harness.shared_operation;
+        let extract_context = extract_harness.context();
         process_item(&extract_context, &item(&archive_path, 0), &None);
         assert_eq!(
             std::fs::read(

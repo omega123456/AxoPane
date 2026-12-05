@@ -1,69 +1,29 @@
 use std::cell::Cell;
-use std::fs::OpenOptions;
-use std::io::{Seek, SeekFrom, Write};
-use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use axopane_lib::search::file_scan::BLOCKS_PER_READ;
-use axopane_lib::search::path_style::PathStyle;
-use axopane_lib::search::results::{CANDIDATE_CAP, rank_candidates};
+use axopane_lib::search::results::CANDIDATE_CAP;
 use axopane_lib::search::source::FolderTreeSource;
 use axopane_lib::search::tree_scan::{TreeSearchRun, candidates};
-use axopane_lib::search::{CandidateBatch, Control, SearchError, SearchOptions, SearchScope};
+use axopane_lib::search::{CandidateBatch, Control, SearchError, SearchOptions};
 use axopane_lib::size::index::names::file::NAMES_FILE;
 use axopane_lib::size::index::names::{FileNameStore, PackedNames};
-use axopane_lib::size::index::segment::{MappedSegment, SegmentTarget};
-use axopane_lib::size::index::tree::{DirectoryListing, FolderSizeTree, Graft};
+use axopane_lib::size::index::segment::MappedSegment;
+use axopane_lib::size::index::tree::{DirectoryListing, FolderSizeTree};
 use tempfile::{TempDir, tempdir};
 
-use crate::common::segment::{
-    Compaction, SegmentPlace, Walked, compacted, graft_walk_segment, index_over, paths_in,
+use crate::common::search::{
+    FILES, FOLDERS, Fixture, Folder, LARGE_BLOCK_TARGET, SMALL_BLOCK_TARGET, Source, UnsavedIndex,
+    VISIBLE, WITH_HIDDEN, WITH_HIDDEN_FILES, build, child_names, folder, library, never,
+    never_control, parse_posix, ranked, run, saved_in_a_segment, slot, sorted, source_over,
+    tree_of,
 };
-use crate::search_tree_scan_integration::{Source, VISIBLE, build, never, parsed, run, sorted};
-
-pub(crate) const SMALL_BLOCK_TARGET: usize = 64;
-const LARGE_BLOCK_TARGET: usize = 256 * 1024;
-const SEGMENT_TOKEN: u64 = 7;
-const GRAFT_TOKEN: u64 = 8;
-const PATH_SEPARATOR: char = '/';
-const GRAFT_DIRECTORY_PREFIX: &str = "graft";
-const HEADER_BYTES: u64 = 48;
-const CORRUPTION: [u8; 4] = [0xEE; 4];
+use crate::common::segment::{SEGMENT_HEADER_BYTES, corrupt_byte_at, packed, paths_in};
 
 const FILLER_FOLDERS: usize = 40;
 const DOT_ROOT: &str = ".dot-root";
 const DOT_ROOT_CACHE: &str = ".dot-root/.cache";
 const DOT_ROOT_DOCS: &str = ".dot-root/docs";
-
-pub(crate) struct Folder {
-    pub(crate) path: String,
-    pub(crate) files: Vec<String>,
-}
-
-pub(crate) fn folder(path: &str, files: &[&str]) -> Folder {
-    Folder {
-        path: path.to_owned(),
-        files: files.iter().map(|file| (*file).to_owned()).collect(),
-    }
-}
-
-pub(crate) fn library() -> Vec<Folder> {
-    vec![
-        folder(
-            "/Users/alex/project",
-            &["README.md", "notes.txt", ".hidden.md"],
-        ),
-        folder("/Users/alex/project/docs", &["guide.md", "diagram.png"]),
-        folder("/Users/alex/project/docs/deep/deeper", &["buried.md"]),
-        folder("/Users/alex/project/.agent/plans", &["plan.md"]),
-        folder("/Users/alex/other", &["readme.md", "stray.md"]),
-        folder("/Users/alex/Documents", &["invoice-2026.pdf", "letter.md"]),
-        folder("/Users/alex/Documents/Work", &["invoice-old.pdf"]),
-        folder("/Users/alex/Invoices", &[]),
-        folder("/Applications", &["Calendar.app"]),
-    ]
-}
 
 fn wide_library() -> Vec<Folder> {
     let mut folders = library();
@@ -73,171 +33,6 @@ fn wide_library() -> Vec<Folder> {
     });
     folders.extend(filler);
     folders
-}
-
-pub(crate) const WITH_HIDDEN: SearchOptions = SearchOptions {
-    include_hidden: true,
-    scope: SearchScope::All,
-};
-
-pub(crate) const FILES: SearchOptions = SearchOptions {
-    include_hidden: false,
-    scope: SearchScope::Files,
-};
-
-pub(crate) const FOLDERS: SearchOptions = SearchOptions {
-    include_hidden: false,
-    scope: SearchScope::Folders,
-};
-
-pub(crate) struct Fixture {
-    dir: TempDir,
-    pub(crate) source: Source,
-}
-
-impl Fixture {
-    pub(crate) fn new(folders: &[Folder]) -> Self {
-        Self::with_block_target(folders, LARGE_BLOCK_TARGET)
-    }
-
-    pub(crate) fn with_block_target(folders: &[Folder], block_target: usize) -> Self {
-        Self::over_tree(tree_of(folders), folders, block_target)
-    }
-
-    fn over_tree(tree: FolderSizeTree, folders: &[Folder], block_target: usize) -> Self {
-        let dir = tempdir().expect("temp dir");
-        let mut names = FileNameStore::new(dir.path().join(NAMES_FILE));
-        for folder in folders {
-            names.set_names(slot(&tree, &folder.path), packed(&folder.files));
-        }
-        let unsaved = UnsavedIndex { tree, names };
-        Self {
-            source: saved_in_a_segment(dir.path(), unsaved, block_target),
-            dir,
-        }
-    }
-
-    pub(crate) fn slot(&self, path: &str) -> u32 {
-        slot(&self.source.tree.lock().unwrap(), path)
-    }
-
-    fn blocks_read(&self) -> u64 {
-        self.source.names.lock().unwrap().counters().blocks_read
-    }
-
-    fn block_count(&self) -> u64 {
-        self.source.names.lock().unwrap().block_count() as u64
-    }
-
-    pub(crate) fn graft(&self, top: &str, folders: &[Folder]) -> Range<u32> {
-        let directory = self.graft_directory(top);
-        let place = SegmentPlace {
-            directory: &directory,
-            root: Path::new(top),
-            token: GRAFT_TOKEN,
-        };
-        let segment = Arc::new(graft_walk_segment(place, &walk_records(folders)));
-        let file_names = segment.shared_file_names();
-        let mut tree = self.source.tree.lock().unwrap();
-        let mut names = self.source.names.lock().unwrap();
-        let ids = tree
-            .install_graft(Graft {
-                path: Path::new(top),
-                segment,
-                kept: &[],
-            })
-            .expect("graft installed");
-        names.attach_segment(ids.clone(), file_names);
-        for removed in tree.take_removed_slots() {
-            names.tombstone(removed);
-        }
-        for removed in tree.take_removed_ranges() {
-            names.tombstone_range(removed);
-        }
-        ids
-    }
-
-    fn graft_directory(&self, top: &str) -> PathBuf {
-        let flattened = top.replace(PATH_SEPARATOR, "-");
-        let directory = self
-            .dir
-            .path()
-            .join(format!("{GRAFT_DIRECTORY_PREFIX}{flattened}"));
-        std::fs::create_dir_all(&directory).expect("graft directory");
-        directory
-    }
-
-    fn ranked(&self, raw: &str, options: &SearchOptions) -> Vec<String> {
-        ranked(&self.source, raw, options)
-    }
-}
-
-fn walk_records(folders: &[Folder]) -> Vec<Walked> {
-    folders
-        .iter()
-        .map(|walked| Walked {
-            path: PathBuf::from(&walked.path),
-            direct: 0,
-            denied: false,
-            subdirs: child_names(folders, &walked.path),
-            files: walked.files.clone(),
-        })
-        .collect()
-}
-
-fn child_names(folders: &[Folder], parent: &str) -> Vec<String> {
-    let children = folders
-        .iter()
-        .map(|folder| Path::new(&folder.path))
-        .filter(|path| path.parent() == Some(Path::new(parent)));
-    children
-        .filter_map(|path| path.file_name())
-        .map(|name| name.to_string_lossy().into_owned())
-        .collect()
-}
-
-fn tree_of(folders: &[Folder]) -> FolderSizeTree {
-    let paths: Vec<&str> = folders.iter().map(|folder| folder.path.as_str()).collect();
-    build(&paths)
-}
-
-fn slot(tree: &FolderSizeTree, path: &str) -> u32 {
-    tree.lookup(Path::new(path)).expect("folder in tree")
-}
-
-pub(crate) fn packed<Name: AsRef<str>>(files: &[Name]) -> PackedNames {
-    PackedNames::from_names(files.iter().map(|file| file.as_ref().as_bytes()))
-}
-
-struct UnsavedIndex {
-    tree: FolderSizeTree,
-    names: FileNameStore,
-}
-
-fn source_over(segment: MappedSegment, directory: &Path) -> Source {
-    let index = index_over(segment, &directory.join(NAMES_FILE));
-    Source::with_names(index.tree, index.names)
-}
-
-fn saved_in_a_segment(directory: &Path, unsaved: UnsavedIndex, block_target: usize) -> Source {
-    let segment = compacted(Compaction {
-        tree: &unsaved.tree,
-        names: &unsaved.names,
-        target: SegmentTarget {
-            paths: paths_in(directory),
-            token: SEGMENT_TOKEN,
-        },
-        block_target,
-    });
-    source_over(segment, directory)
-}
-
-pub(crate) fn ranked(source: &Source, raw: &str, options: &SearchOptions) -> Vec<String> {
-    let batch = run(source, raw, options);
-    rank_candidates(batch.candidates, &parsed(raw), PathStyle::Posix)
-        .into_iter()
-        .map(|hit| hit.path)
-        .collect()
 }
 
 fn sorted_ranked(fixture: &Fixture, raw: &str, options: &SearchOptions) -> Vec<String> {
@@ -257,7 +52,7 @@ fn run_with(
             options: &FILES,
             control,
         },
-        &parsed(raw),
+        &parse_posix(raw),
     )
 }
 
@@ -441,17 +236,13 @@ fn with_hidden_files_off_blocks_inside_hidden_subtrees_are_never_read() {
     let block_count = fixture.block_count();
 
     assert_eq!(blocks_read_by(&fixture, "*.md", &FILES), block_count - 1);
-    let with_hidden_files = SearchOptions {
-        scope: SearchScope::Files,
-        ..WITH_HIDDEN
-    };
     assert_eq!(
-        blocks_read_by(&fixture, "*.md", &with_hidden_files),
+        blocks_read_by(&fixture, "*.md", &WITH_HIDDEN_FILES),
         block_count
     );
     assert!(
         fixture
-            .ranked("roadmap", &with_hidden_files)
+            .ranked("roadmap", &WITH_HIDDEN_FILES)
             .contains(&"/Users/alex/project/.agent/plans/roadmap-2026.md".to_owned())
     );
     assert!(fixture.ranked("roadmap", &FILES).is_empty());
@@ -509,16 +300,12 @@ fn below_a_dot_named_root_hidden_subtrees_are_still_skipped_whole() {
         [".dot-root/docs/guide.md"],
         "the root shows and its hidden subtree does not"
     );
-    let with_hidden_files = SearchOptions {
-        scope: SearchScope::Files,
-        ..WITH_HIDDEN
-    };
     assert_eq!(
-        blocks_read_by(&fixture, "*.md", &with_hidden_files),
+        blocks_read_by(&fixture, "*.md", &WITH_HIDDEN_FILES),
         block_count
     );
     assert_eq!(
-        sorted_ranked(&fixture, "*.md", &with_hidden_files),
+        sorted_ranked(&fixture, "*.md", &WITH_HIDDEN_FILES),
         [
             ".dot-root/.cache/cached-alpha.md",
             ".dot-root/.cache/cached-beta.md",
@@ -548,16 +335,12 @@ fn blocks_inside_the_dead_range_of_a_replaced_subtree_are_never_read() {
         "the graft adds its own block"
     );
 
-    let with_hidden_files = SearchOptions {
-        scope: SearchScope::Files,
-        ..WITH_HIDDEN
-    };
     assert_eq!(
-        fixture.ranked("record", &with_hidden_files),
+        fixture.ranked("record", &WITH_HIDDEN_FILES),
         ["/Users/alex/archive/box-new/record-new.md"]
     );
     assert_eq!(
-        blocks_read_by(&fixture, "record", &with_hidden_files),
+        blocks_read_by(&fixture, "record", &WITH_HIDDEN_FILES),
         block_count - dead_blocks.len() as u64
     );
 }
@@ -707,7 +490,7 @@ fn a_corrupt_block_falls_back_to_folders_and_marks_results_truncated() {
     let Fixture { dir, source } = fixture;
     drop(source);
     let segment_paths = paths_in(dir.path());
-    corrupt(&segment_paths.names);
+    corrupt_byte_at(&segment_paths.names, SEGMENT_HEADER_BYTES);
     let segment = MappedSegment::open(&segment_paths).expect("the header still opens");
     let source = source_over(segment, dir.path());
     assert!(source.file_names_available());
@@ -726,20 +509,11 @@ fn a_corrupt_block_falls_back_to_folders_and_marks_results_truncated() {
     assert_eq!(sorted(&after), ["/Users/alex/Invoices"]);
 }
 
-fn corrupt(path: &Path) {
-    let mut file = OpenOptions::new().write(true).open(path).expect("open");
-    file.seek(SeekFrom::Start(HEADER_BYTES)).expect("seek");
-    file.write_all(&CORRUPTION).expect("corrupt");
-}
-
 #[test]
 fn read_errors_during_the_file_pass_propagate() {
     let mut fixture = Fixture::new(&library());
     fixture.source.fail = Some(SearchError::NotReady);
-    let control = Control {
-        cancelled: &never,
-        expired: &never,
-    };
+    let control = never_control();
     assert_eq!(
         run_with(&fixture.source, "readme", &control),
         Err(SearchError::NotReady)

@@ -8,6 +8,9 @@ use axopane_lib::thumbnails::ThumbnailService;
 use axopane_lib::thumbnails::request::request_thumbnails;
 use axopane_lib::thumbnails::scheduler::MAX_DESIRED_PER_SCOPE;
 
+use crate::common::LEFT_PANE;
+use crate::common::thumbnail::THUMBNAIL_FOLDER;
+
 const REVISION: u64 = 3;
 
 fn candidate_request(path: &str, is_directory: bool) -> ThumbnailCandidateRequest {
@@ -23,9 +26,9 @@ fn candidate_request(path: &str, is_directory: bool) -> ThumbnailCandidateReques
 
 fn scope_request(candidates: Vec<ThumbnailCandidateRequest>) -> RequestThumbnailsRequest {
     RequestThumbnailsRequest {
-        pane_id: "left".into(),
+        pane_id: LEFT_PANE.into(),
         tab_id: "tab".into(),
-        path: "/folder".into(),
+        path: THUMBNAIL_FOLDER.into(),
         generation: 1,
         revision: REVISION,
         candidates,

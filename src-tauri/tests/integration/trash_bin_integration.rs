@@ -6,21 +6,18 @@ use axopane_lib::trash::{
 };
 use tempfile::tempdir;
 
-/// Each test gets its own isolated trash directory (rather than the shared
-/// `fake_trash_dir()` other trash tests use) because `list`/`empty` operate
-/// on the *entire* directory contents, which would otherwise race with any
-/// other test concurrently populating the shared fake trash dir.
-fn isolated_trash_dir() -> tempfile::TempDir {
-    tempdir().expect("isolated trash dir")
-}
+use crate::common::fs_fixtures::TempTree;
+use crate::common::trash::TrashFixture;
 
 #[test]
 fn list_trash_reflects_items_moved_in_with_original_path_and_kind() {
-    let source_fixture = tempdir().expect("source dir");
-    let trash_dir = isolated_trash_dir();
+    let TrashFixture {
+        sources: source_fixture,
+        trash: trash_dir,
+    } = TrashFixture::new();
 
-    let file = source_fixture.path().join("notes.txt");
-    let folder = source_fixture.path().join("archive");
+    let file = source_fixture.root().join("notes.txt");
+    let folder = source_fixture.root().join("archive");
     fs::write(&file, b"payload").expect("file");
     fs::create_dir(&folder).expect("dir");
 
@@ -29,11 +26,11 @@ fn list_trash_reflects_items_moved_in_with_original_path_and_kind() {
             file.to_string_lossy().into_owned(),
             folder.to_string_lossy().into_owned(),
         ],
-        trash_dir.path(),
+        trash_dir.root(),
     )
     .expect("move into isolated trash");
 
-    let mut entries = list_trash_for_tests(trash_dir.path()).expect("list trash");
+    let mut entries = list_trash_for_tests(trash_dir.root()).expect("list trash");
     entries.sort_by(|left, right| left.name.cmp(&right.name));
 
     assert_eq!(entries.len(), 2);
@@ -63,8 +60,8 @@ fn list_trash_reflects_items_moved_in_with_original_path_and_kind() {
 
 #[test]
 fn list_trash_on_a_missing_directory_returns_an_empty_list() {
-    let trash_dir = isolated_trash_dir();
-    let never_created = trash_dir.path().join("does-not-exist");
+    let trash_dir = TempTree::new();
+    let never_created = trash_dir.root().join("does-not-exist");
 
     let entries = list_trash_for_tests(&never_created).expect("list trash");
 
@@ -76,16 +73,16 @@ fn list_trash_on_a_missing_directory_returns_an_empty_list() {
 fn list_trash_keeps_opening_when_one_entry_has_no_metadata() {
     use std::os::unix::fs::symlink;
 
-    let trash_dir = isolated_trash_dir();
-    fs::create_dir_all(trash_dir.path()).expect("trash dir");
-    fs::write(trash_dir.path().join("visible.txt"), b"payload").expect("visible entry");
+    let trash_dir = TempTree::new();
+    fs::create_dir_all(trash_dir.root()).expect("trash dir");
+    fs::write(trash_dir.root().join("visible.txt"), b"payload").expect("visible entry");
     symlink(
-        trash_dir.path().join("missing-target"),
-        trash_dir.path().join("orphan-link"),
+        trash_dir.root().join("missing-target"),
+        trash_dir.root().join("orphan-link"),
     )
     .expect("broken symlink");
 
-    let mut entries = list_trash_for_tests(trash_dir.path()).expect("list trash");
+    let mut entries = list_trash_for_tests(trash_dir.root()).expect("list trash");
     entries.sort_by(|left, right| left.name.cmp(&right.name));
 
     assert_eq!(entries.len(), 2);
@@ -98,50 +95,54 @@ fn list_trash_keeps_opening_when_one_entry_has_no_metadata() {
 
 #[test]
 fn restore_from_trash_moves_the_item_back_and_removes_it_from_the_listing() {
-    let source_fixture = tempdir().expect("source dir");
-    let trash_dir = isolated_trash_dir();
+    let TrashFixture {
+        sources: source_fixture,
+        trash: trash_dir,
+    } = TrashFixture::new();
 
-    let file = source_fixture.path().join("restore-me.txt");
+    let file = source_fixture.root().join("restore-me.txt");
     fs::write(&file, b"payload").expect("file");
-    move_to_trash_into_for_tests(&[file.to_string_lossy().into_owned()], trash_dir.path())
+    move_to_trash_into_for_tests(&[file.to_string_lossy().into_owned()], trash_dir.root())
         .expect("move into isolated trash");
 
-    let entries = list_trash_for_tests(trash_dir.path()).expect("list trash");
+    let entries = list_trash_for_tests(trash_dir.root()).expect("list trash");
     assert_eq!(entries.len(), 1);
     let id = entries[0].id.clone();
 
-    restore_from_trash_for_tests(&[id], trash_dir.path()).expect("restore");
+    restore_from_trash_for_tests(&[id], trash_dir.root()).expect("restore");
 
     assert!(file.exists());
-    let entries_after = list_trash_for_tests(trash_dir.path()).expect("list trash after restore");
+    let entries_after = list_trash_for_tests(trash_dir.root()).expect("list trash after restore");
     assert!(entries_after.is_empty());
 }
 
 #[test]
 fn restore_from_trash_rejects_a_collision_at_the_original_path() {
-    let source_fixture = tempdir().expect("source dir");
-    let trash_dir = isolated_trash_dir();
+    let TrashFixture {
+        sources: source_fixture,
+        trash: trash_dir,
+    } = TrashFixture::new();
 
-    let file = source_fixture.path().join("collide.txt");
+    let file = source_fixture.root().join("collide.txt");
     fs::write(&file, b"payload").expect("file");
-    move_to_trash_into_for_tests(&[file.to_string_lossy().into_owned()], trash_dir.path())
+    move_to_trash_into_for_tests(&[file.to_string_lossy().into_owned()], trash_dir.root())
         .expect("move into isolated trash");
 
     // Something new now occupies the original path.
     fs::write(&file, b"someone else's file").expect("recreate at original path");
 
-    let entries = list_trash_for_tests(trash_dir.path()).expect("list trash");
+    let entries = list_trash_for_tests(trash_dir.root()).expect("list trash");
     let id = entries[0].id.clone();
 
-    let error = restore_from_trash_for_tests(&[id], trash_dir.path()).expect_err("collision");
+    let error = restore_from_trash_for_tests(&[id], trash_dir.root()).expect_err("collision");
     assert!(error.contains("already exists"));
 }
 
 #[test]
 fn restore_from_trash_rejects_an_unknown_id() {
-    let trash_dir = isolated_trash_dir();
+    let trash_dir = TempTree::new();
 
-    let error = restore_from_trash_for_tests(&["missing-id".to_string()], trash_dir.path())
+    let error = restore_from_trash_for_tests(&["missing-id".to_string()], trash_dir.root())
         .expect_err("unknown id");
 
     assert!(error.contains("no known original location"));
@@ -149,11 +150,13 @@ fn restore_from_trash_rejects_an_unknown_id() {
 
 #[test]
 fn empty_trash_removes_every_item_and_the_manifest() {
-    let source_fixture = tempdir().expect("source dir");
-    let trash_dir = isolated_trash_dir();
+    let TrashFixture {
+        sources: source_fixture,
+        trash: trash_dir,
+    } = TrashFixture::new();
 
-    let file = source_fixture.path().join("gone.txt");
-    let folder = source_fixture.path().join("gone-dir");
+    let file = source_fixture.root().join("gone.txt");
+    let folder = source_fixture.root().join("gone-dir");
     fs::write(&file, b"payload").expect("file");
     fs::create_dir(&folder).expect("dir");
 
@@ -162,18 +165,18 @@ fn empty_trash_removes_every_item_and_the_manifest() {
             file.to_string_lossy().into_owned(),
             folder.to_string_lossy().into_owned(),
         ],
-        trash_dir.path(),
+        trash_dir.root(),
     )
     .expect("move into isolated trash");
 
-    empty_trash_for_tests(trash_dir.path()).expect("empty trash");
+    empty_trash_for_tests(trash_dir.root()).expect("empty trash");
 
-    let entries = list_trash_for_tests(trash_dir.path()).expect("list trash after empty");
+    let entries = list_trash_for_tests(trash_dir.root()).expect("list trash after empty");
     assert!(entries.is_empty());
 
     // The manifest sidecar file itself may remain (cleared of entries) —
     // only the trashed items themselves must be gone.
-    let remaining: Vec<_> = fs::read_dir(trash_dir.path())
+    let remaining: Vec<_> = fs::read_dir(trash_dir.root())
         .expect("read trash dir")
         .filter_map(Result::ok)
         .filter(|entry| {
@@ -188,19 +191,21 @@ fn empty_trash_removes_every_item_and_the_manifest() {
 
 #[test]
 fn empty_trash_on_a_missing_directory_is_a_no_op() {
-    let trash_dir = isolated_trash_dir();
-    let never_created = trash_dir.path().join("does-not-exist");
+    let trash_dir = TempTree::new();
+    let never_created = trash_dir.root().join("does-not-exist");
 
     empty_trash_for_tests(&never_created).expect("empty missing trash");
 }
 
 #[test]
 fn delete_from_trash_removes_only_the_targeted_item() {
-    let source_fixture = tempdir().expect("source dir");
-    let trash_dir = isolated_trash_dir();
+    let TrashFixture {
+        sources: source_fixture,
+        trash: trash_dir,
+    } = TrashFixture::new();
 
-    let keep = source_fixture.path().join("keep.txt");
-    let purge = source_fixture.path().join("purge.txt");
+    let keep = source_fixture.root().join("keep.txt");
+    let purge = source_fixture.root().join("purge.txt");
     fs::write(&keep, b"payload").expect("file");
     fs::write(&purge, b"payload").expect("file");
 
@@ -209,24 +214,24 @@ fn delete_from_trash_removes_only_the_targeted_item() {
             keep.to_string_lossy().into_owned(),
             purge.to_string_lossy().into_owned(),
         ],
-        trash_dir.path(),
+        trash_dir.root(),
     )
     .expect("move into isolated trash");
 
-    delete_from_trash_for_tests(&["purge.txt".to_string()], trash_dir.path())
+    delete_from_trash_for_tests(&["purge.txt".to_string()], trash_dir.root())
         .expect("delete from trash");
 
-    let entries = list_trash_for_tests(trash_dir.path()).expect("list trash after delete");
+    let entries = list_trash_for_tests(trash_dir.root()).expect("list trash after delete");
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].name, "keep.txt");
-    assert!(!trash_dir.path().join("purge.txt").exists());
+    assert!(!trash_dir.root().join("purge.txt").exists());
 }
 
 #[test]
 fn delete_from_trash_rejects_an_unknown_id() {
-    let trash_dir = isolated_trash_dir();
+    let trash_dir = TempTree::new();
 
-    let error = delete_from_trash_for_tests(&["missing-id".to_string()], trash_dir.path())
+    let error = delete_from_trash_for_tests(&["missing-id".to_string()], trash_dir.root())
         .expect_err("unknown id");
 
     assert!(error.contains("no longer in the trash"));
@@ -249,20 +254,20 @@ fn ensure_fake_trash_dir_surfaces_create_dir_all_errors_when_the_path_is_a_file(
 /// module (which isn't exported outside `trash/mod.rs`).
 #[test]
 fn delete_from_trash_surfaces_manifest_load_errors_from_a_corrupt_sidecar_file() {
-    let trash_dir = isolated_trash_dir();
-    fs::create_dir_all(trash_dir.path()).expect("trash dir");
-    fs::write(trash_dir.path().join("purge.txt"), b"payload").expect("item");
+    let trash_dir = TempTree::new();
+    fs::create_dir_all(trash_dir.root()).expect("trash dir");
+    fs::write(trash_dir.root().join("purge.txt"), b"payload").expect("item");
     fs::write(
-        trash_dir.path().join(".axopane-trash-manifest.json"),
+        trash_dir.root().join(".axopane-trash-manifest.json"),
         b"not json",
     )
     .expect("corrupt manifest");
 
-    let error = delete_from_trash_for_tests(&["purge.txt".to_string()], trash_dir.path())
+    let error = delete_from_trash_for_tests(&["purge.txt".to_string()], trash_dir.root())
         .expect_err("corrupt manifest should surface as an error");
     assert!(!error.is_empty());
     // The physical delete still happens before the manifest bookkeeping runs.
-    assert!(!trash_dir.path().join("purge.txt").exists());
+    assert!(!trash_dir.root().join("purge.txt").exists());
 }
 
 /// `write_json_atomic` writes to a `.tmp` sibling before renaming it over the
@@ -271,16 +276,16 @@ fn delete_from_trash_surfaces_manifest_load_errors_from_a_corrupt_sidecar_file()
 /// `manifest::remove`'s second (write) error closure.
 #[test]
 fn delete_from_trash_surfaces_manifest_write_errors_when_the_tmp_path_is_a_directory() {
-    let trash_dir = isolated_trash_dir();
-    fs::create_dir_all(trash_dir.path()).expect("trash dir");
-    fs::write(trash_dir.path().join("purge.txt"), b"payload").expect("item");
-    fs::create_dir_all(trash_dir.path().join(".axopane-trash-manifest.json.tmp"))
+    let trash_dir = TempTree::new();
+    fs::create_dir_all(trash_dir.root()).expect("trash dir");
+    fs::write(trash_dir.root().join("purge.txt"), b"payload").expect("item");
+    fs::create_dir_all(trash_dir.root().join(".axopane-trash-manifest.json.tmp"))
         .expect("tmp collision directory");
 
-    let error = delete_from_trash_for_tests(&["purge.txt".to_string()], trash_dir.path())
+    let error = delete_from_trash_for_tests(&["purge.txt".to_string()], trash_dir.root())
         .expect_err("manifest write collision should surface as an error");
     assert!(!error.is_empty());
-    assert!(!trash_dir.path().join("purge.txt").exists());
+    assert!(!trash_dir.root().join("purge.txt").exists());
 }
 
 /// Same `.tmp`-path-is-a-directory trick, this time reached through
@@ -288,13 +293,13 @@ fn delete_from_trash_surfaces_manifest_write_errors_when_the_tmp_path_is_a_direc
 /// `manifest::clear`'s write closure specifically.
 #[test]
 fn empty_trash_surfaces_manifest_write_errors_when_the_tmp_path_is_a_directory() {
-    let trash_dir = isolated_trash_dir();
-    fs::create_dir_all(trash_dir.path()).expect("trash dir");
-    fs::create_dir_all(trash_dir.path().join(".axopane-trash-manifest.json.tmp"))
+    let trash_dir = TempTree::new();
+    fs::create_dir_all(trash_dir.root()).expect("trash dir");
+    fs::create_dir_all(trash_dir.root().join(".axopane-trash-manifest.json.tmp"))
         .expect("tmp collision directory");
 
     let error =
-        empty_trash_for_tests(trash_dir.path()).expect_err("manifest clear write collision");
+        empty_trash_for_tests(trash_dir.root()).expect_err("manifest clear write collision");
     assert!(!error.is_empty());
 }
 
@@ -303,23 +308,25 @@ fn empty_trash_surfaces_manifest_write_errors_when_the_tmp_path_is_a_directory()
 /// `load_json_or_default` call fails on a corrupt sidecar file.
 #[test]
 fn move_to_trash_still_relocates_the_item_when_the_manifest_record_fails() {
-    let source_fixture = tempdir().expect("source dir");
-    let trash_dir = isolated_trash_dir();
-    fs::create_dir_all(trash_dir.path()).expect("trash dir");
+    let TrashFixture {
+        sources: source_fixture,
+        trash: trash_dir,
+    } = TrashFixture::new();
+    fs::create_dir_all(trash_dir.root()).expect("trash dir");
     fs::write(
-        trash_dir.path().join(".axopane-trash-manifest.json"),
+        trash_dir.root().join(".axopane-trash-manifest.json"),
         b"not json",
     )
     .expect("corrupt manifest");
 
-    let file = source_fixture.path().join("report.txt");
+    let file = source_fixture.root().join("report.txt");
     fs::write(&file, b"payload").expect("file");
 
-    move_to_trash_into_for_tests(&[file.to_string_lossy().into_owned()], trash_dir.path())
+    move_to_trash_into_for_tests(&[file.to_string_lossy().into_owned()], trash_dir.root())
         .expect("move still succeeds despite manifest write failure");
 
     assert!(!file.exists());
-    assert!(trash_dir.path().join("report.txt").exists());
+    assert!(trash_dir.root().join("report.txt").exists());
 }
 
 #[cfg(unix)]
@@ -337,15 +344,15 @@ fn restore_rwx(path: &std::path::Path) {
 #[cfg(unix)]
 #[test]
 fn list_trash_surfaces_read_dir_permission_errors() {
-    let trash_dir = isolated_trash_dir();
-    fs::create_dir_all(trash_dir.path()).expect("trash dir");
+    let trash_dir = TempTree::new();
+    fs::create_dir_all(trash_dir.root()).expect("trash dir");
 
-    if !deny_all(trash_dir.path()) {
+    if !deny_all(trash_dir.root()) {
         return;
     }
 
-    let result = list_trash_for_tests(trash_dir.path());
-    restore_rwx(trash_dir.path());
+    let result = list_trash_for_tests(trash_dir.root());
+    restore_rwx(trash_dir.root());
 
     assert!(result.is_err(), "unreadable trash dir should error");
 }
@@ -353,15 +360,15 @@ fn list_trash_surfaces_read_dir_permission_errors() {
 #[cfg(unix)]
 #[test]
 fn empty_trash_surfaces_read_dir_permission_errors() {
-    let trash_dir = isolated_trash_dir();
-    fs::create_dir_all(trash_dir.path()).expect("trash dir");
+    let trash_dir = TempTree::new();
+    fs::create_dir_all(trash_dir.root()).expect("trash dir");
 
-    if !deny_all(trash_dir.path()) {
+    if !deny_all(trash_dir.root()) {
         return;
     }
 
-    let result = empty_trash_for_tests(trash_dir.path());
-    restore_rwx(trash_dir.path());
+    let result = empty_trash_for_tests(trash_dir.root());
+    restore_rwx(trash_dir.root());
 
     assert!(result.is_err(), "unreadable trash dir should error");
 }
@@ -370,15 +377,17 @@ fn empty_trash_surfaces_read_dir_permission_errors() {
 /// original path's parent directory has since been replaced by a plain file.
 #[test]
 fn restore_from_trash_surfaces_create_dir_all_errors_when_the_parent_is_a_file() {
-    let source_fixture = tempdir().expect("source dir");
-    let trash_dir = isolated_trash_dir();
+    let TrashFixture {
+        sources: source_fixture,
+        trash: trash_dir,
+    } = TrashFixture::new();
 
-    let original_parent = source_fixture.path().join("will-be-blocked");
+    let original_parent = source_fixture.root().join("will-be-blocked");
     fs::create_dir_all(&original_parent).expect("original parent");
     let file = original_parent.join("restore-me.txt");
     fs::write(&file, b"payload").expect("file");
 
-    move_to_trash_into_for_tests(&[file.to_string_lossy().into_owned()], trash_dir.path())
+    move_to_trash_into_for_tests(&[file.to_string_lossy().into_owned()], trash_dir.root())
         .expect("move into isolated trash");
 
     // Replace the (now empty) original parent directory with a plain file so
@@ -386,11 +395,11 @@ fn restore_from_trash_surfaces_create_dir_all_errors_when_the_parent_is_a_file()
     fs::remove_dir(&original_parent).expect("remove now-empty original parent");
     fs::write(&original_parent, b"not a directory anymore").expect("blocker file");
 
-    let entries = list_trash_for_tests(trash_dir.path()).expect("list trash");
+    let entries = list_trash_for_tests(trash_dir.root()).expect("list trash");
     let id = entries[0].id.clone();
 
     let error =
-        restore_from_trash_for_tests(&[id], trash_dir.path()).expect_err("parent is now a file");
+        restore_from_trash_for_tests(&[id], trash_dir.root()).expect_err("parent is now a file");
     assert!(!error.is_empty());
 }
 
@@ -399,24 +408,26 @@ fn restore_from_trash_surfaces_create_dir_all_errors_when_the_parent_is_a_file()
 fn restore_from_trash_surfaces_rename_errors_when_the_parent_is_read_only() {
     use std::os::unix::fs::PermissionsExt;
 
-    let source_fixture = tempdir().expect("source dir");
-    let trash_dir = isolated_trash_dir();
-    let restore_parent = source_fixture.path().join("restore-parent");
+    let TrashFixture {
+        sources: source_fixture,
+        trash: trash_dir,
+    } = TrashFixture::new();
+    let restore_parent = source_fixture.root().join("restore-parent");
     fs::create_dir_all(&restore_parent).expect("restore parent");
 
     let file = restore_parent.join("restore-me.txt");
     fs::write(&file, b"payload").expect("file");
-    move_to_trash_into_for_tests(&[file.to_string_lossy().into_owned()], trash_dir.path())
+    move_to_trash_into_for_tests(&[file.to_string_lossy().into_owned()], trash_dir.root())
         .expect("move into isolated trash");
 
-    let entries = list_trash_for_tests(trash_dir.path()).expect("list trash");
+    let entries = list_trash_for_tests(trash_dir.root()).expect("list trash");
     let id = entries[0].id.clone();
 
     if !deny_all(&restore_parent) {
         return;
     }
 
-    let result = restore_from_trash_for_tests(&[id], trash_dir.path());
+    let result = restore_from_trash_for_tests(&[id], trash_dir.root());
     fs::set_permissions(&restore_parent, fs::Permissions::from_mode(0o755))
         .expect("restore parent permissions");
 
@@ -429,11 +440,13 @@ fn restore_from_trash_surfaces_rename_errors_when_the_parent_is_read_only() {
 #[cfg(unix)]
 #[test]
 fn delete_from_trash_surfaces_removal_errors_when_the_trash_dir_is_read_only() {
-    let source_fixture = tempdir().expect("source dir");
-    let trash_dir = isolated_trash_dir();
+    let TrashFixture {
+        sources: source_fixture,
+        trash: trash_dir,
+    } = TrashFixture::new();
 
-    let file = source_fixture.path().join("locked-purge.txt");
-    let folder = source_fixture.path().join("locked-purge-dir");
+    let file = source_fixture.root().join("locked-purge.txt");
+    let folder = source_fixture.root().join("locked-purge-dir");
     fs::write(&file, b"payload").expect("file");
     fs::create_dir(&folder).expect("dir");
     move_to_trash_into_for_tests(
@@ -441,19 +454,19 @@ fn delete_from_trash_surfaces_removal_errors_when_the_trash_dir_is_read_only() {
             file.to_string_lossy().into_owned(),
             folder.to_string_lossy().into_owned(),
         ],
-        trash_dir.path(),
+        trash_dir.root(),
     )
     .expect("move into isolated trash");
 
-    if !deny_all(trash_dir.path()) {
+    if !deny_all(trash_dir.root()) {
         return;
     }
 
     let file_result =
-        delete_from_trash_for_tests(&["locked-purge.txt".to_string()], trash_dir.path());
+        delete_from_trash_for_tests(&["locked-purge.txt".to_string()], trash_dir.root());
     let dir_result =
-        delete_from_trash_for_tests(&["locked-purge-dir".to_string()], trash_dir.path());
-    restore_rwx(trash_dir.path());
+        delete_from_trash_for_tests(&["locked-purge-dir".to_string()], trash_dir.root());
+    restore_rwx(trash_dir.root());
 
     assert!(file_result.is_err(), "removing a file needs write access");
     assert!(dir_result.is_err(), "removing a dir needs write access");

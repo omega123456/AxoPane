@@ -1,9 +1,10 @@
+use crate::common::LEFT_PANE;
 use axopane_lib::ipc::{events, types::*};
 
 #[test]
 fn thumbnail_contract_serializes_context_and_event_name() {
     let request = RequestThumbnailsRequest {
-        pane_id: "left".into(),
+        pane_id: LEFT_PANE.into(),
         tab_id: "tab".into(),
         path: "/folder".into(),
         generation: 4,
@@ -22,7 +23,7 @@ fn thumbnail_contract_serializes_context_and_event_name() {
     assert_eq!(value["candidates"][0]["modifiedUnixSeconds"], 2);
     assert_eq!(events::THUMBNAIL_STATE, "thumbnail://state");
     let cancel = CancelThumbnailsRequest {
-        pane_id: "left".into(),
+        pane_id: LEFT_PANE.into(),
         tab_id: "tab".into(),
         path: "/folder".into(),
         generation: 5,

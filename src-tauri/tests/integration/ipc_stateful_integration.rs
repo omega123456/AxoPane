@@ -3,45 +3,49 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::common::fs_fixtures::{path_text, write_file};
+use crate::common::ipc_harness::{
+    MockWindow, QueueClient, copy_request, customised_config, invoke_json, list_request,
+    mock_window, queue_fixture, refresh_log_request, start_pending_copy,
+};
+use crate::common::ops::{item_at, op_item};
 use crate::common::trash::isolated_fake_trash;
 use crate::common::wait::{WAIT_TIMEOUT, wait_for_value};
+use crate::common::watch::watch_target;
 
-use axopane_lib::fs::{SortDirection, SortKey};
 use axopane_lib::ipc::commands;
 use axopane_lib::ipc::types::{
     AppConfig, CancelSizeResponse, ConflictResolution, CreateEntryRequest, FolderSizeRequest,
-    FolderSizesRequest, IconStateEvent, InitialShellResponse, ListDirRequest, ListDirResponse,
+    FolderSizesRequest, IconStateEvent, InitialShellResponse, ListDirResponse,
     ListTreeChildrenRequest, ListTreeChildrenResponse, OpIdRequest, OpSnapshot, OpenPathRequest,
     ReorderOpsRequest, RequestIconsRequest, ResolveConflictRequest, SaveConfigRequest,
     SaveSessionRequest, SessionState, SetTabWatchRequest, SizeStateEvent, TrashEntriesRequest,
     WatchTarget,
 };
-use axopane_lib::ops::{OpItem, OpKind, OpStatus, OpsService, StartOpRequest};
-use axopane_lib::persist::{Config, PersistenceState, Session};
+use axopane_lib::ops::{OpItem, OpStatus, OpsService};
+use axopane_lib::persist::{PersistenceState, Session};
 use axopane_lib::resource_coordinator::ResourceCoordinator;
 use axopane_lib::size::{FolderSizeIndexStatus, IndexBackend, SizeService};
 use axopane_lib::thumbnails::ThumbnailService;
 use axopane_lib::watch::WatchService;
 use serde::Serialize;
 use serde_json::{Value, json};
-use tauri::test::{INVOKE_KEY, get_ipc_response, mock_builder, mock_context, noop_assets};
-use tauri::{Runtime, WebviewWindow, ipc::InvokeBody};
+use tauri::test::mock_builder;
 use tempfile::tempdir;
 
-struct TestApp<R: Runtime> {
+struct TestApp {
     _config_dir: tempfile::TempDir,
-    _app: tauri::App<R>,
-    webview: WebviewWindow<R>,
+    window: MockWindow,
 }
 
-impl TestApp<tauri::test::MockRuntime> {
+impl TestApp {
     fn new() -> Self {
         let config_dir = tempdir().expect("config dir");
         let persistence = PersistenceState::load(config_dir.path()).expect("persistence");
         let coordinator = Arc::new(ResourceCoordinator::new());
         let thumbnails = Arc::new(ThumbnailService::new(Arc::clone(&coordinator)));
 
-        let app = mock_builder()
+        let builder = mock_builder()
             .manage(persistence)
             .manage(coordinator)
             .manage(thumbnails)
@@ -82,17 +86,11 @@ impl TestApp<tauri::test::MockRuntime> {
                 commands::load_session,
                 commands::save_session,
                 commands::log_frontend
-            ])
-            .build(mock_context(noop_assets()))
-            .expect("mock app");
-        let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
-            .build()
-            .expect("webview");
+            ]);
 
         Self {
             _config_dir: config_dir,
-            _app: app,
-            webview,
+            window: mock_window(builder),
         }
     }
 
@@ -101,25 +99,7 @@ impl TestApp<tauri::test::MockRuntime> {
         cmd: &str,
         body: Value,
     ) -> Result<T, String> {
-        let response: Result<tauri::ipc::InvokeResponseBody, serde_json::Value> = get_ipc_response(
-            &self.webview,
-            tauri::webview::InvokeRequest {
-                cmd: cmd.into(),
-                callback: tauri::ipc::CallbackFn(0),
-                error: tauri::ipc::CallbackFn(1),
-                url: if cfg!(any(windows, target_os = "android")) {
-                    "http://tauri.localhost"
-                } else {
-                    "tauri://localhost"
-                }
-                .parse()
-                .expect("invoke url"),
-                body: InvokeBody::Json(body),
-                headers: Default::default(),
-                invoke_key: INVOKE_KEY.to_string(),
-            },
-        );
-
+        let response = invoke_json(&self.window.webview, cmd, body);
         match response {
             Ok(value) => value
                 .deserialize::<T>()
@@ -155,40 +135,26 @@ impl TestApp<tauri::test::MockRuntime> {
     }
 }
 
-impl TestApp<tauri::test::MockRuntime> {
-    fn wait_for_status(&self, id: &str, expected: OpStatus) -> OpSnapshot {
-        self.wait_for_op(id, |snapshot| snapshot.progress.status == expected)
-    }
-
+impl QueueClient for TestApp {
     fn start_copy(&self, destination: &Path, item: OpItem) -> String {
-        self.invoke_payload(
-            "start_op",
-            StartOpRequest {
-                kind: OpKind::Copy,
-                destination_dir: path_text(destination),
-                items: vec![item],
-            },
-        )
-        .expect("start copy op")
+        self.invoke_payload("start_op", copy_request(destination, item))
+            .expect("start copy op")
     }
 
+    fn wait_for_status(&self, id: &str, expected: OpStatus) -> OpStatus {
+        let snapshot = self.wait_for_op(id, |snapshot| snapshot.progress.status == expected);
+        snapshot.progress.status
+    }
+}
+
+impl TestApp {
     fn run_op_command(&self, command: &str, id: &str) {
         self.invoke_payload::<(), _>(command, OpIdRequest { id: id.to_string() })
             .unwrap_or_else(|error| panic!("{command} failed: {error}"));
     }
 
     fn list_dir(&self, path: &Path, show_hidden: bool) -> Result<ListDirResponse, String> {
-        self.invoke_payload(
-            "list_dir",
-            ListDirRequest {
-                path: path_text(path),
-                sort_key: SortKey::Name,
-                sort_direction: SortDirection::Asc,
-                filter: String::new(),
-                show_hidden,
-                include_item_counts: true,
-            },
-        )
+        self.invoke_payload("list_dir", list_request(path, show_hidden))
     }
 
     fn queue_position(&self, id: &str) -> usize {
@@ -207,41 +173,6 @@ impl TestApp<tauri::test::MockRuntime> {
             },
         )
         .expect("set tab watch");
-    }
-}
-
-fn path_text(path: &Path) -> String {
-    path.to_string_lossy().into_owned()
-}
-
-fn op_item(path: &Path) -> OpItem {
-    let metadata = fs::metadata(path).expect("metadata");
-    OpItem {
-        source_path: path.to_string_lossy().into_owned(),
-        name: path
-            .file_name()
-            .expect("file name")
-            .to_string_lossy()
-            .into_owned(),
-        size_bytes: metadata.len(),
-    }
-}
-
-fn write_file(path: &Path, contents: &[u8]) {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).expect("parent");
-    }
-    fs::write(path, contents).expect("write file");
-}
-
-fn customised_config(initial: &AppConfig) -> Config {
-    Config {
-        theme: "dark".to_string(),
-        show_hidden_files: true,
-        dismissed_everything_banner: true,
-        update_check_interval: "12h".to_string(),
-        log_level: "info".to_string(),
-        ..initial.clone()
     }
 }
 
@@ -291,11 +222,7 @@ struct NewEntry<'entry> {
     name: &'entry str,
 }
 
-fn created_entry_name(
-    test_app: &TestApp<tauri::test::MockRuntime>,
-    command: &str,
-    entry: NewEntry<'_>,
-) -> Option<String> {
+fn created_entry_name(test_app: &TestApp, command: &str, entry: NewEntry<'_>) -> Option<String> {
     let request = CreateEntryRequest {
         parent: path_text(entry.parent),
         name: entry.name.to_string(),
@@ -423,15 +350,7 @@ fn ipc_commands_cover_size_index_volumes_and_watch() {
     let volumes: Vec<Value> = test_app.invoke("list_volumes").expect("list volumes");
     assert!(!volumes.is_empty());
 
-    test_app.set_tab_watch(Some(WatchTarget {
-        tab_id: "left-1".to_string(),
-        path: path_text(root),
-        sort_key: SortKey::Name,
-        sort_direction: SortDirection::Asc,
-        filter: String::new(),
-        show_hidden: true,
-        include_item_counts: true,
-    }));
+    test_app.set_tab_watch(Some(watch_target(root)));
     fs::remove_file(root.join("before.txt")).expect("remove before");
     write_file(&root.join("after.txt"), b"after");
     test_app.set_tab_watch(None);
@@ -510,46 +429,8 @@ fn ipc_commands_size_folders_and_return_icons() {
 fn ipc_commands_record_frontend_logs() {
     let test_app = TestApp::new();
     test_app
-        .invoke_payload::<(), _>(
-            "log_frontend",
-            axopane_lib::ipc::types::LogFrontendRequest {
-                level: "trace".to_string(),
-                message: "refresh issued".to_string(),
-                category: Some("ipc".to_string()),
-                details: Some("{\"path\":\"left\"}".to_string()),
-            },
-        )
+        .invoke_payload::<(), _>("log_frontend", refresh_log_request())
         .expect("log frontend");
-}
-
-struct QueueFixture {
-    _fixture: tempfile::TempDir,
-    root: std::path::PathBuf,
-    destination: std::path::PathBuf,
-}
-
-fn queue_fixture() -> QueueFixture {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path().to_path_buf();
-    let destination = root.join("dest");
-    fs::create_dir_all(&destination).expect("dest");
-    QueueFixture {
-        _fixture: fixture,
-        root,
-        destination,
-    }
-}
-
-fn start_pending_copy(
-    test_app: &TestApp<tauri::test::MockRuntime>,
-    queue: &QueueFixture,
-    name: &str,
-) -> String {
-    let source = queue.root.join(name);
-    write_file(&source, name.as_bytes());
-    let id = test_app.start_copy(&queue.destination, op_item(&source));
-    test_app.wait_for_status(&id, OpStatus::Pending);
-    id
 }
 
 #[test]
@@ -560,7 +441,9 @@ fn ipc_commands_cover_queue_lifecycle_commands() {
     write_file(&queue.destination.join("dup.txt"), b"old-content");
 
     let conflict_id = test_app.start_copy(&queue.destination, op_item(&queue.root.join("dup.txt")));
-    let conflict_snapshot = test_app.wait_for_status(&conflict_id, OpStatus::Conflict);
+    let conflict_snapshot = test_app.wait_for_op(&conflict_id, |snapshot| {
+        snapshot.progress.status == OpStatus::Conflict
+    });
     assert_eq!(
         conflict_snapshot.progress.item_names,
         vec!["dup.txt".to_string()]
@@ -604,11 +487,7 @@ fn ipc_commands_cover_queue_lifecycle_commands() {
 fn ipc_commands_retry_failed_and_resume_paused_operations() {
     let test_app = TestApp::new();
     let queue = queue_fixture();
-    let missing_item = OpItem {
-        source_path: path_text(&queue.root.join("missing.txt")),
-        name: "missing.txt".to_string(),
-        size_bytes: 1,
-    };
+    let missing_item = item_at(&queue.root.join("missing.txt"), 1);
     let failed_id = test_app.start_copy(&queue.destination, missing_item);
     test_app.wait_for_status(&failed_id, OpStatus::Failed);
     test_app.run_op_command("retry_op", &failed_id);

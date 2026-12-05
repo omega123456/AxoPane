@@ -1,4 +1,3 @@
-use std::fs;
 use std::sync::Arc;
 
 use axopane_lib::directory_session::{
@@ -9,29 +8,18 @@ use axopane_lib::ipc::commands;
 use axopane_lib::resource_coordinator::ResourceCoordinator;
 use axopane_lib::volumes::registry::VolumeRegistry;
 use serde_json::json;
-use tauri::ipc::InvokeBody;
-use tauri::test::{INVOKE_KEY, get_ipc_response, mock_builder, mock_context, noop_assets};
-use tauri::webview::InvokeRequest;
-use tempfile::tempdir;
+use tauri::test::mock_builder;
+
+use crate::common::fs_fixtures::TempTree;
+use crate::common::ipc_harness::{invoke_json, mock_window};
+use crate::common::{LEFT_PANE, LEFT_TAB};
 
 const BEGIN_DIRECTORY_SESSION: &str = "begin_directory_session";
-const MOCK_WINDOW_LABEL: &str = "main";
-const SUCCESS_CALLBACK: u32 = 0;
-const ERROR_CALLBACK: u32 = 1;
-
-fn invoke_url() -> tauri::Url {
-    let origin = if cfg!(windows) {
-        "http://tauri.localhost"
-    } else {
-        "tauri://localhost"
-    };
-    origin.parse().expect("invoke url")
-}
 
 fn navigation_request(path: &str) -> BeginNavigationRequest {
     BeginNavigationRequest {
-        pane_id: "left".to_string(),
-        tab_id: "left-1".to_string(),
+        pane_id: LEFT_PANE.to_string(),
+        tab_id: LEFT_TAB.to_string(),
         path: path.to_string(),
         view: ViewParams {
             sort_key: SortKey::Name,
@@ -45,33 +33,23 @@ fn navigation_request(path: &str) -> BeginNavigationRequest {
 
 #[test]
 fn begin_directory_session_resolves_its_navigation_services_from_managed_state() {
-    let directory = tempdir().expect("temp dir");
-    fs::write(directory.path().join("first.txt"), b"first").expect("write first");
-    fs::write(directory.path().join("second.txt"), b"second").expect("write second");
+    let fixture = TempTree::new();
+    fixture.write("first.txt", b"first");
+    fixture.write("second.txt", b"second");
 
-    let app = mock_builder()
-        .manage(Arc::new(DirectorySessionService::default()))
-        .manage(Arc::new(VolumeRegistry::default()))
-        .manage(Arc::new(ResourceCoordinator::new()))
-        .invoke_handler(tauri::generate_handler![commands::begin_directory_session])
-        .build(mock_context(noop_assets()))
-        .expect("mock app");
-    let webview = tauri::WebviewWindowBuilder::new(&app, MOCK_WINDOW_LABEL, Default::default())
-        .build()
-        .expect("webview");
+    let window = mock_window(
+        mock_builder()
+            .manage(Arc::new(DirectorySessionService::default()))
+            .manage(Arc::new(VolumeRegistry::default()))
+            .manage(Arc::new(ResourceCoordinator::new()))
+            .invoke_handler(tauri::generate_handler![commands::begin_directory_session]),
+    );
 
-    let payload = navigation_request(&directory.path().to_string_lossy());
-    let response = get_ipc_response(
-        &webview,
-        InvokeRequest {
-            cmd: BEGIN_DIRECTORY_SESSION.into(),
-            callback: tauri::ipc::CallbackFn(SUCCESS_CALLBACK),
-            error: tauri::ipc::CallbackFn(ERROR_CALLBACK),
-            url: invoke_url(),
-            body: InvokeBody::Json(json!({ "payload": payload })),
-            headers: Default::default(),
-            invoke_key: INVOKE_KEY.to_string(),
-        },
+    let payload = navigation_request(&fixture.root_text());
+    let response = invoke_json(
+        &window.webview,
+        BEGIN_DIRECTORY_SESSION,
+        json!({ "payload": payload }),
     )
     .expect("begin directory session succeeds");
     let navigation: BeginNavigationResponse =

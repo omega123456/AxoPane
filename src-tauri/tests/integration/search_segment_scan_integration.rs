@@ -1,19 +1,18 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use axopane_lib::search::SearchOptions;
 use axopane_lib::search::path_style::PathStyle;
-use axopane_lib::search::query::parse;
 use axopane_lib::search::tree_scan::{TreeSearchRun, candidates_in_chunks};
-use axopane_lib::search::{Control, SearchOptions};
 use axopane_lib::size::index::names::PackedNames;
 use axopane_lib::size::index::tree::DirectoryListing;
 use tempfile::{TempDir, tempdir};
 
-use crate::common::segment::{SegmentPlace, Walked, index_over, walked, walked_segment};
-use crate::search_file_scan_integration::{
-    FILES, FOLDERS, Fixture, Folder, WITH_HIDDEN, library, packed, ranked,
+use crate::common::search::{
+    FILES, FOLDERS, Fixture, Folder, Source, VISIBLE, WITH_HIDDEN, library, never_control,
+    parse_posix, ranked, slot, sorted,
 };
-use crate::search_tree_scan_integration::{Source, VISIBLE, never, sorted};
+use crate::common::segment::{SegmentPlace, Walked, index_over, packed, walked, walked_segment};
 
 const TOKEN: u64 = 11;
 const ROOT: &str = "/";
@@ -88,8 +87,7 @@ fn segment_backed(folders: &[Folder]) -> SegmentBacked {
 
 impl SegmentBacked {
     fn slot(&self, path: &str) -> u32 {
-        let tree = self.source.tree.lock().unwrap();
-        tree.lookup(Path::new(path)).expect("folder in tree")
+        slot(&self.source.tree.lock().unwrap(), path)
     }
 
     fn files(&self, raw: &str) -> Vec<String> {
@@ -140,16 +138,13 @@ fn the_folder_pass_walks_segment_ids_and_then_overlay_ids_in_chunks() {
         let mut tree = fixture.source.tree.lock().unwrap();
         assert!(tree.merge_record::<&str>(added, DirectoryListing::scanned(0, &[])));
     }
-    let control = Control {
-        cancelled: &never,
-        expired: &never,
-    };
+    let control = never_control();
     let run = TreeSearchRun {
         source: &fixture.source,
         options: &FOLDERS,
         control: &control,
     };
-    let query = parse("docs", PathStyle::Posix, Some("/Users/alex")).expect("query");
+    let query = parse_posix("docs");
     let reads_before = fixture.source.reads();
     let batch = candidates_in_chunks(&run, &query, TINY_CHUNK).expect("batch");
     assert_eq!(

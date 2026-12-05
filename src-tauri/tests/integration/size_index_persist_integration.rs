@@ -1,8 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
-use axopane_lib::size::index::names::{FileNameStore, PackedNames, SavedNames};
+use axopane_lib::size::index::names::{FileNameStore, PackedNames};
 use axopane_lib::size::index::persist::{
     ChangeEvent, ChangeFlags, CurrentVolume, FORMAT_VERSION, LaunchState, Manifest, ReplayOutcome,
     RescanCause, RescanReason, SegmentRef, Snapshot, SnapshotMeta, append_checksum_for_tests,
@@ -13,15 +12,9 @@ use axopane_lib::size::index::tree::{DirectoryListing, FolderSizeTree};
 use tempfile::{TempDir, tempdir};
 
 use crate::common::segment::{
-    FIRST_SEQUENCE, SegmentPlace, Walked, paths_in, rewrite_as_format_one, strings, walked,
-    walked_segment,
+    FIRST_SEQUENCE, SegmentBackedIndex, SegmentPlace, Walked, index_over, path_of, paths_in,
+    rewrite_as_format_one, strings, walked, walked_segment,
 };
-
-fn path_of(parts: &[&str]) -> PathBuf {
-    std::iter::once("idx")
-        .chain(parts.iter().copied())
-        .collect()
-}
 
 const BUILD: &str = "25A123";
 const TOKEN: u64 = 77;
@@ -370,13 +363,11 @@ fn segment_backed() -> SegmentBacked {
         root: &path_of(&[]),
         token: TOKEN,
     };
-    let segment = Arc::new(walked_segment(place, &base_walk()));
-    let mut tree = FolderSizeTree::default();
-    let slots = tree.attach_base(Arc::clone(&segment)).expect("attached");
-    let mut base_names = SavedNames::default();
-    base_names.attach_segment(slots, segment.shared_file_names());
-    let mut names = names_store();
-    names.restore(base_names);
+    let segment = walked_segment(place, &base_walk());
+    let SegmentBackedIndex {
+        mut tree,
+        mut names,
+    } = index_over(segment, Path::new(NAMES_FILE));
 
     let home = tree.lookup(&path_of(&["home"])).expect("home");
     tree.apply_listing(

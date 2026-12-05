@@ -14,15 +14,14 @@ use axopane_lib::size::index::exclusions::{
     plan_reconcile, same_path,
 };
 use axopane_lib::size::index::persist;
-use axopane_lib::size::index::platform::{DATA_VOLUME_PREFIX, RawEvent};
+use axopane_lib::size::index::platform::DATA_VOLUME_PREFIX;
 use axopane_lib::size::index::tree::FolderTotal;
 use axopane_lib::size::{IndexState, RequestMode, SizeSource, SizeStateKind};
 use tempfile::tempdir;
 
-use crate::ipc_state_manager_integration::as_state;
-use crate::size_index_service_integration::{
-    Harness, WAIT_TIMEOUT, fresh_total, live_search, ready, terminal, wait_until,
-};
+use crate::common::ipc_harness::as_state;
+use crate::common::size_index::{Harness, fresh_total, live_search, ready, terminal};
+use crate::common::wait::{WAIT_TIMEOUT, wait_until};
 
 const MAC_ALWAYS_SKIPPED: [&str; 3] = ["/System/Volumes", "/Volumes", "/dev"];
 const COMPOSED_CAFE: &str = "caf\u{e9}";
@@ -74,16 +73,6 @@ fn add(index: &Harness, relatives: &[&str]) -> Vec<PathVerdict> {
         .add_index_exclusions(&candidates)
         .expect("index attached")
         .verdicts
-}
-
-fn finish_history_replay(index: &Harness) {
-    let history_done = RawEvent {
-        path: index.path(""),
-        id: CURRENT_EVENT_ID,
-        flags: persist::ChangeFlags::default(),
-        history_done: true,
-    };
-    assert!(index.platform.emit(vec![history_done]), "stream running");
 }
 
 fn validation_harness() -> Harness {
@@ -246,7 +235,7 @@ fn adding_an_exclusion_prunes_it_to_a_findable_skipped_leaf() {
     assert!(search_paths(&index, "a.bin").is_empty());
     assert!(search_paths(&index, "idx/a").contains(&index.key("a")));
 
-    let root = terminal(&index.request(&[""], RequestMode::Auto), &index.key(""));
+    let root = index.answer_for("", RequestMode::Auto);
     assert!(root.is_lower_bound);
     assert_eq!(root.excluded_roots, Some(vec!["a".to_string()]));
     assert_eq!(root.skipped_roots, Some(vec!["Documents".to_string()]));
@@ -255,12 +244,9 @@ fn adding_an_exclusion_prunes_it_to_a_findable_skipped_leaf() {
         Some(fresh_total(&index.root) - fresh_total(&index.path("a")) - 1000)
     );
 
-    let auto = terminal(
-        &index.request(&["a/b"], RequestMode::Auto),
-        &index.key("a/b"),
-    );
+    let auto = index.answer_for("a/b", RequestMode::Auto);
     assert_eq!(auto.state, SizeStateKind::Unknown);
-    let manual = terminal(&index.request(&["a"], RequestMode::Manual), &index.key("a"));
+    let manual = index.answer_for("a", RequestMode::Manual);
     assert_eq!(manual.source, SizeSource::Manual);
     assert_eq!(manual.size_bytes, Some(110));
 }
@@ -271,7 +257,7 @@ fn removing_an_exclusion_rewalks_it_to_exact_totals() {
     index.start();
     index.wait_state(IndexState::UpToDate);
     add(&index, &["a"]);
-    index.opened.lock().unwrap().clear();
+    index.forget_opened_folders();
 
     let remaining = index
         .service()
@@ -283,7 +269,7 @@ fn removing_an_exclusion_rewalks_it_to_exact_totals() {
     index.wait_state(IndexState::UpToDate);
     assert_eq!(ready(&index, "a"), 110);
     assert!(search_paths(&index, "b.bin").contains(&index.key("a/b/b.bin")));
-    let root = terminal(&index.request(&[""], RequestMode::Auto), &index.key(""));
+    let root = index.answer_for("", RequestMode::Auto);
     assert_eq!(root.excluded_roots, None);
 }
 
@@ -328,7 +314,7 @@ fn events_and_rereads_inside_an_exclusion_are_dropped() {
     index.wait_state(IndexState::UpToDate);
     add(&index, &["a"]);
     fs::create_dir(index.path("a/fresh")).unwrap();
-    index.opened.lock().unwrap().clear();
+    index.forget_opened_folders();
 
     index.event("a", persist::ChangeFlags::default());
     index.event("", persist::ChangeFlags::default());
@@ -348,9 +334,9 @@ fn exclusions_survive_a_restart_and_are_reconciled_without_a_full_rescan() {
     index.stop();
 
     index.user_exclusions = vec![index.path("a")];
-    index.opened.lock().unwrap().clear();
+    index.forget_opened_folders();
     index.start();
-    finish_history_replay(&index);
+    index.finish_history_replay(CURRENT_EVENT_ID);
     index.wait_state(IndexState::UpToDate);
     assert!(tree_total(&index, "a").expect("leaf").skipped);
     assert!(tree_total(&index, "a/b").is_none());
@@ -361,9 +347,9 @@ fn exclusions_survive_a_restart_and_are_reconciled_without_a_full_rescan() {
     index.stop();
 
     index.user_exclusions = Vec::new();
-    index.opened.lock().unwrap().clear();
+    index.forget_opened_folders();
     index.start();
-    finish_history_replay(&index);
+    index.finish_history_replay(CURRENT_EVENT_ID);
     wait_until(WAIT_TIMEOUT, "a re-walked", || index.opened("a/b"));
     index.wait_state(IndexState::UpToDate);
     assert!(!index.opened(""), "no full rescan");

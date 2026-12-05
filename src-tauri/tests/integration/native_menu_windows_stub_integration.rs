@@ -12,17 +12,13 @@ use axopane_lib::ipc::types::{MenuActionStatus, OpenWithRequest, ShowPropertiesR
 use axopane_lib::native_menu::helper_supervisor::HelperRole;
 use axopane_lib::native_menu::provider::{NativeMenuProvider, ProviderInvocation, RoleMenuRequest};
 use axopane_lib::native_menu::shell_executor::ShellExecutor;
-use axopane_lib::native_menu::types::{LoadNativeMenuRequest, NativeMenuTargetKind};
+use axopane_lib::native_menu::types::LoadNativeMenuRequest;
 use axopane_lib::native_menu::windows::{WindowsNativeMenuProvider, open_with, show_properties};
 
+use crate::common::native_menu::file_request;
+
 fn sample_request() -> LoadNativeMenuRequest {
-    LoadNativeMenuRequest {
-        request_id: "windows-stub".to_string(),
-        target_kind: NativeMenuTargetKind::File,
-        target_path: Some("C:\\fixture\\file.txt".to_string()),
-        folder_path: Some("C:\\fixture".to_string()),
-        selected_paths: vec!["C:\\fixture\\file.txt".to_string()],
-    }
+    file_request("windows-stub", "C:\\fixture\\file.txt")
 }
 
 #[test]

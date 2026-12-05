@@ -8,8 +8,8 @@ use axopane_lib::persist::{
     write_json_atomic_with_failure,
 };
 use serde::de::DeserializeOwned;
-use tempfile::tempdir;
 
+use crate::common::fs_fixtures::TempTree;
 use crate::common::wait::{WAIT_TIMEOUT, wait_until};
 
 fn wait_for_saved<T>(path: &Path, expected: &T)
@@ -91,9 +91,9 @@ fn customised_session() -> Session {
 
 #[test]
 fn config_and_session_round_trip_through_atomic_storage() {
-    let fixture = tempdir().expect("temp dir");
-    let config_path = fixture.path().join("config.json");
-    let session_path = fixture.path().join("session.json");
+    let fixture = TempTree::new();
+    let config_path = fixture.root().join("config.json");
+    let session_path = fixture.root().join("session.json");
 
     let config_store =
         PersistedStore::<Config>::load(config_path.clone(), Duration::from_millis(5))
@@ -116,8 +116,8 @@ fn config_and_session_round_trip_through_atomic_storage() {
 
 #[test]
 fn session_with_per_pane_tabs_round_trips_through_storage() {
-    let fixture = tempdir().expect("temp dir");
-    let session_path = fixture.path().join("session.json");
+    let fixture = TempTree::new();
+    let session_path = fixture.root().join("session.json");
 
     let session_store =
         PersistedStore::<Session>::load(session_path.clone(), Duration::from_millis(5))
@@ -171,8 +171,8 @@ fn session_with_per_pane_tabs_round_trips_through_storage() {
 
 #[test]
 fn legacy_flat_session_deserializes_with_no_tab_state() {
-    let fixture = tempdir().expect("temp dir");
-    let path = fixture.path().join("session.json");
+    let fixture = TempTree::new();
+    let path = fixture.root().join("session.json");
 
     fs::write(
         &path,
@@ -191,8 +191,8 @@ fn legacy_flat_session_deserializes_with_no_tab_state() {
 
 #[test]
 fn old_tab_modes_remain_optional_raw_text() {
-    let fixture = tempdir().expect("temp dir");
-    let path = fixture.path().join("session.json");
+    let fixture = TempTree::new();
+    let path = fixture.root().join("session.json");
 
     fs::write(
         &path,
@@ -210,8 +210,8 @@ fn old_tab_modes_remain_optional_raw_text() {
 
 #[test]
 fn legacy_tab_defaults_to_unlocked() {
-    let fixture = tempdir().expect("temp dir");
-    let path = fixture.path().join("session.json");
+    let fixture = TempTree::new();
+    let path = fixture.root().join("session.json");
     fs::write(
         &path,
         br#"{"activePane":"left","leftPath":"/old","rightPath":"/old","left":{"activeTabIndex":0,"tabs":[{"path":"/old","sortKey":"name","sortDirection":"asc","filter":""}]}}"#,
@@ -223,8 +223,8 @@ fn legacy_tab_defaults_to_unlocked() {
 
 #[test]
 fn failed_write_leaves_previous_file_content_intact() {
-    let fixture = tempdir().expect("temp dir");
-    let path = fixture.path().join("config.json");
+    let fixture = TempTree::new();
+    let path = fixture.root().join("config.json");
 
     fs::write(
         &path,
@@ -265,8 +265,8 @@ fn failed_write_leaves_previous_file_content_intact() {
 
 #[test]
 fn legacy_config_without_layout_fields_gets_defaults() {
-    let fixture = tempdir().expect("temp dir");
-    let path = fixture.path().join("config.json");
+    let fixture = TempTree::new();
+    let path = fixture.root().join("config.json");
 
     fs::write(
         &path,
@@ -294,8 +294,8 @@ fn legacy_config_without_layout_fields_gets_defaults() {
 
 #[test]
 fn missing_persistence_files_load_defaults_and_state_creates_directory() {
-    let fixture = tempdir().expect("temp dir");
-    let config_dir = fixture.path().join("nested").join("config");
+    let fixture = TempTree::new();
+    let config_dir = fixture.root().join("nested").join("config");
 
     let state = PersistenceState::load(&config_dir).expect("persistence state");
 
@@ -306,8 +306,8 @@ fn missing_persistence_files_load_defaults_and_state_creates_directory() {
 
 #[test]
 fn explicit_flush_writes_current_value_immediately() {
-    let fixture = tempdir().expect("temp dir");
-    let path = fixture.path().join("config.json");
+    let fixture = TempTree::new();
+    let path = fixture.root().join("config.json");
     let store =
         PersistedStore::<Config>::load(path.clone(), Duration::from_secs(60)).expect("store");
 
@@ -325,8 +325,8 @@ fn explicit_flush_writes_current_value_immediately() {
 
 #[test]
 fn malformed_json_surfaces_a_serde_error() {
-    let fixture = tempdir().expect("temp dir");
-    let path = fixture.path().join("config.json");
+    let fixture = TempTree::new();
+    let path = fixture.root().join("config.json");
     fs::write(&path, b"{not valid json").expect("seed invalid");
 
     let error = load_json_or_default::<Config>(&path).expect_err("invalid json");
@@ -335,8 +335,8 @@ fn malformed_json_surfaces_a_serde_error() {
 
 #[test]
 fn debounced_writes_keep_only_the_latest_generation() {
-    let fixture = tempdir().expect("temp dir");
-    let path = fixture.path().join("config.json");
+    let fixture = TempTree::new();
+    let path = fixture.root().join("config.json");
     let store =
         PersistedStore::<Config>::load(path.clone(), Duration::from_millis(20)).expect("store");
 
@@ -360,8 +360,8 @@ fn debounced_writes_keep_only_the_latest_generation() {
 
 #[test]
 fn atomic_writer_creates_missing_parent_directories() {
-    let fixture = tempdir().expect("temp dir");
-    let path = fixture.path().join("deep").join("config.json");
+    let fixture = TempTree::new();
+    let path = fixture.root().join("deep").join("config.json");
 
     write_json_atomic(&path, &Config::default()).expect("write config");
 
@@ -371,8 +371,8 @@ fn atomic_writer_creates_missing_parent_directories() {
 
 #[test]
 fn atomic_writer_supports_extensionless_paths_and_error_conversions() {
-    let fixture = tempdir().expect("temp dir");
-    let path = fixture.path().join("session");
+    let fixture = TempTree::new();
+    let path = fixture.root().join("session");
 
     write_json_atomic_with_failure(&path, &Session::default(), false).expect("write session");
     let loaded: Session = load_json_or_default(&path).expect("load session");

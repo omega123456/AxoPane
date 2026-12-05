@@ -3,13 +3,7 @@ use std::path::{Path, PathBuf};
 
 use axopane_lib::size::index::tree::{DirectoryListing, FolderSizeTree, FolderTotal, LowerBound};
 
-/// A path under the relative root `idx`, built from components so it is
-/// valid on every OS.
-fn path_of(parts: &[&str]) -> PathBuf {
-    std::iter::once("idx")
-        .chain(parts.iter().copied())
-        .collect()
-}
+use crate::common::segment::{path_of, sorted};
 
 fn tree() -> FolderSizeTree {
     let mut tree = FolderSizeTree::default();
@@ -19,11 +13,6 @@ fn tree() -> FolderSizeTree {
 
 fn bytes(tree: &FolderSizeTree, parts: &[&str]) -> u64 {
     tree.total(&path_of(parts)).expect("indexed").bytes
-}
-
-fn sorted(mut paths: Vec<PathBuf>) -> Vec<PathBuf> {
-    paths.sort();
-    paths
 }
 
 fn record(tree: &mut FolderSizeTree, parts: &[&str], listing: DirectoryListing<'_, &str>) {

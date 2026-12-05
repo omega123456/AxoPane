@@ -9,8 +9,8 @@ use axopane_lib::size::index::segment::{
     SpillOptions, WalkSpill,
 };
 use axopane_lib::size::index::tree::{DirectoryListing, FolderSizeTree, Forest, Graft};
-use tempfile::{TempDir, tempdir};
 
+use crate::common::fs_fixtures::TempTree;
 use crate::common::segment::{
     SegmentPlace, Walked, append, heap_of, listing, paths_in, strings, walked, walked_segment,
 };
@@ -64,8 +64,7 @@ fn rewalk_of_a_keeping_old(root: &Path) -> Vec<Walked> {
 }
 
 struct Fixture {
-    directory: TempDir,
-    root: PathBuf,
+    temp: TempTree,
     mapped: FolderSizeTree,
 }
 
@@ -74,35 +73,30 @@ fn fixture() -> Fixture {
 }
 
 fn fixture_over(walk: fn(&Path) -> Vec<Walked>) -> Fixture {
-    let directory = tempdir().expect("temp dir");
-    let root = directory.path().join("graft-root");
+    let temp = TempTree::with_root("graft-root");
     let base = walked_segment(
         SegmentPlace {
-            directory: &directory.path().join("base"),
-            root: &root,
+            directory: &temp.directory().join("base"),
+            root: temp.root(),
             token: BASE_TOKEN,
         },
-        &walk(&root),
+        &walk(temp.root()),
     );
     let mut mapped = FolderSizeTree::default();
     mapped.attach_base(Arc::new(base)).expect("attached");
-    Fixture {
-        directory,
-        root,
-        mapped,
-    }
+    Fixture { temp, mapped }
 }
 
 impl Fixture {
     fn path(&self, relative: &str) -> PathBuf {
-        self.root.join(relative)
+        self.temp.join(relative)
     }
 
     fn graft_segment(&self, under: &str, records: &[Walked]) -> Arc<MappedSegment> {
         let walk_root = self.path(under);
         let directory = self
-            .directory
-            .path()
+            .temp
+            .directory()
             .join(format!("graft-{}", under.replace('/', "-")));
         let mut spill = WalkSpill::create(SpillOptions {
             runs_path: directory.join(GRAFT_SPILL_FILE),
@@ -164,7 +158,7 @@ fn heap_after_rewalk(root: &Path, rewalk: &[Walked]) -> FolderSizeTree {
 #[test]
 fn a_graft_replaces_a_mapped_subtree_and_answers_like_the_heap_tree() {
     let mut fixture = fixture();
-    let rewalk = rewalk_of_a(&fixture.root);
+    let rewalk = rewalk_of_a(fixture.temp.root());
     let segment = fixture.graft_segment("a", &rewalk);
     let folder_a = fixture.path("a");
     let ids = fixture
@@ -176,7 +170,7 @@ fn a_graft_replaces_a_mapped_subtree_and_answers_like_the_heap_tree() {
         })
         .expect("installed");
     assert_eq!(ids.len(), 3);
-    let heap = heap_after_rewalk(&fixture.root, &rewalk);
+    let heap = heap_after_rewalk(fixture.temp.root(), &rewalk);
 
     for relative in ["", "a", "a/b", "a/new", "s"] {
         let path = fixture.path(relative);
@@ -195,7 +189,7 @@ fn a_graft_replaces_a_mapped_subtree_and_answers_like_the_heap_tree() {
 #[test]
 fn a_boost_graft_moves_the_subtrees_it_kept_under_the_new_walk() {
     let mut fixture = fixture();
-    let segment = fixture.graft_segment("a", &rewalk_of_a_keeping_old(&fixture.root));
+    let segment = fixture.graft_segment("a", &rewalk_of_a_keeping_old(fixture.temp.root()));
     let folder_a = fixture.path("a");
     let kept = vec![fixture.path("a/old")];
     let old_before = fixture.mapped.lookup(&kept[0]).expect("old");
@@ -222,14 +216,14 @@ fn subtree_ranges_cover_exactly_the_live_subtree_after_grafts_and_edits() {
     let mut fixture = fixture();
     let untouched = fixture.live_ids_in_ranges("");
     assert_eq!(untouched, fixture.subtree_ids(""));
-    let root_id = fixture.mapped.lookup(&fixture.root).expect("root");
+    let root_id = fixture.mapped.lookup(fixture.temp.root()).expect("root");
     assert_eq!(
         fixture.mapped.subtree_ranges(root_id).ranges().len(),
         1,
         "an untouched segment is one range"
     );
 
-    let segment = fixture.graft_segment("a", &rewalk_of_a_keeping_old(&fixture.root));
+    let segment = fixture.graft_segment("a", &rewalk_of_a_keeping_old(fixture.temp.root()));
     let folder_a = fixture.path("a");
     let kept = vec![fixture.path("a/old")];
     fixture
@@ -296,7 +290,7 @@ fn two_top_segment(directory: &Path) -> Arc<MappedSegment> {
 #[test]
 fn a_graft_outside_every_root_or_with_several_tops_is_refused() {
     let mut fixture = fixture();
-    let segment = fixture.graft_segment("a", &rewalk_of_a(&fixture.root));
+    let segment = fixture.graft_segment("a", &rewalk_of_a(fixture.temp.root()));
     let outside = PathBuf::from("/elsewhere/a");
     let refused_outside = fixture.mapped.install_graft(Graft {
         path: &outside,
@@ -306,7 +300,7 @@ fn a_graft_outside_every_root_or_with_several_tops_is_refused() {
     assert!(refused_outside.is_none());
 
     let folder_a = fixture.path("a");
-    let several = two_top_segment(&fixture.directory.path().join("two-tops"));
+    let several = two_top_segment(&fixture.temp.directory().join("two-tops"));
     let refused_several = fixture.mapped.install_graft(Graft {
         path: &folder_a,
         segment: several,
@@ -319,7 +313,7 @@ fn a_graft_outside_every_root_or_with_several_tops_is_refused() {
 #[test]
 fn changes_inside_a_graft_reach_every_ancestor_above_it() {
     let mut fixture = fixture();
-    let rewalk = rewalk_of_a(&fixture.root);
+    let rewalk = rewalk_of_a(fixture.temp.root());
     let segment = fixture.graft_segment("a", &rewalk);
     let folder_a = fixture.path("a");
     fixture
@@ -344,13 +338,13 @@ fn changes_inside_a_graft_reach_every_ancestor_above_it() {
 
 impl Fixture {
     fn forest_segment(&self, records: &[Walked]) -> Arc<MappedSegment> {
-        let directory = self.directory.path().join("forest");
+        let directory = self.temp.directory().join("forest");
         let mut spill = WalkSpill::create(SpillOptions {
             runs_path: directory.join(GRAFT_SPILL_FILE),
-            root: self.root.clone(),
+            root: self.temp.root().to_path_buf(),
             run_bytes: RUN_BYTES,
         });
-        append(&mut spill, &walked(self.root.clone(), 0)).expect("root");
+        append(&mut spill, &walked(self.temp.root().to_path_buf(), 0)).expect("root");
         for record in records {
             append(&mut spill, record).expect("append");
         }
@@ -360,7 +354,7 @@ impl Fixture {
                     paths: paths_in(&directory),
                     token: GRAFT_TOKEN,
                 },
-                root_name: self.root.to_string_lossy().into_owned(),
+                root_name: self.temp.root_text(),
             })
             .expect("build");
         Arc::new(MappedSegment::open(&built.paths).expect("opens"))
@@ -390,7 +384,7 @@ fn a_forest_grafts_each_top_under_its_own_parent_and_buries_the_rest() {
     let ids = fixture
         .mapped
         .install_forest(Forest {
-            root: &fixture.root,
+            root: fixture.temp.root(),
             tops: &tops,
             segment,
         })
@@ -555,7 +549,7 @@ fn a_forest_top_below_a_dot_folder_is_hidden_whole() {
     fixture
         .mapped
         .install_forest(Forest {
-            root: &fixture.root,
+            root: fixture.temp.root(),
             tops: &tops,
             segment,
         })

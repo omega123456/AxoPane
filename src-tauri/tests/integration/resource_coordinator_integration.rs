@@ -320,12 +320,8 @@ fn opposing_resource_pair_jobs_never_deadlock_or_hold_partial_permits() {
             },
         );
 
-        forward
-            .join()
-            .unwrap_or_else(|_| panic!("forward thread panicked/hung on iteration {iteration}"));
-        backward
-            .join()
-            .unwrap_or_else(|_| panic!("backward thread panicked/hung on iteration {iteration}"));
+        join_or_panic(forward, "forward", iteration);
+        join_or_panic(backward, "backward", iteration);
     }
 
     coordinator.shutdown();
@@ -361,12 +357,8 @@ fn mixed_cpu_and_throughput_reservations_make_progress_without_partial_holding()
             },
         );
 
-        mixed
-            .join()
-            .unwrap_or_else(|_| panic!("mixed thread panicked/hung on iteration {iteration}"));
-        opposing
-            .join()
-            .unwrap_or_else(|_| panic!("opposing thread panicked/hung on iteration {iteration}"));
+        join_or_panic(mixed, "mixed", iteration);
+        join_or_panic(opposing, "opposing", iteration);
     }
 
     coordinator.shutdown();
@@ -886,6 +878,12 @@ fn spawn_counting_worker(
 struct BarrierJob {
     spec: JobSpec,
     expectation: &'static str,
+}
+
+fn join_or_panic(thread: std::thread::JoinHandle<()>, label: &str, iteration: usize) {
+    thread
+        .join()
+        .unwrap_or_else(|_| panic!("{label} thread panicked/hung on iteration {iteration}"));
 }
 
 fn spawn_submit_after_barrier(

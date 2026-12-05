@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::Path;
 
+use crate::common::fs_fixtures::TempTree;
 use axopane_lib::fs::{
     ListDirOptions, ListTreeChildrenOptions, SortDirection, SortKey, TreeExpandability,
     canonicalize_dir, default_start_dir_with_home, display_path_from_text, expand_env_vars_with,
@@ -11,14 +12,14 @@ use tempfile::tempdir;
 
 #[test]
 fn lists_sorted_filtered_entries_with_metadata() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
+    let fixture = TempTree::new();
+    let root = fixture.root();
 
-    fs::create_dir(root.join("folder1")).expect("folder1");
-    fs::create_dir(root.join("folder10")).expect("folder10");
-    fs::write(root.join("file10.txt"), "ten").expect("file10");
-    fs::write(root.join("file2.txt"), "two").expect("file2");
-    fs::write(root.join(".hidden.txt"), "hidden").expect("hidden");
+    fixture.dir("folder1");
+    fixture.dir("folder10");
+    fixture.write("file10.txt", "ten");
+    fixture.write("file2.txt", "two");
+    fixture.write(".hidden.txt", "hidden");
 
     let response = list_dir(&ListDirOptions {
         path: root.to_string_lossy().into_owned(),
@@ -48,14 +49,14 @@ fn lists_sorted_filtered_entries_with_metadata() {
 
 #[test]
 fn keeps_folders_first_and_respects_hidden_toggle() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
+    let fixture = TempTree::new();
+    let root = fixture.root();
 
-    fs::create_dir(root.join("beta2")).expect("beta2");
-    fs::create_dir(root.join("beta10")).expect("beta10");
-    fs::write(root.join("alpha2.txt"), "a").expect("alpha2");
-    fs::write(root.join("alpha10.txt"), "b").expect("alpha10");
-    fs::write(root.join(".secret"), "s").expect("secret");
+    fixture.dir("beta2");
+    fixture.dir("beta10");
+    fixture.write("alpha2.txt", "a");
+    fixture.write("alpha10.txt", "b");
+    fixture.write(".secret", "s");
 
     let hidden_filtered = list_dir(&ListDirOptions {
         path: root.to_string_lossy().into_owned(),
@@ -111,10 +112,10 @@ fn keeps_folders_first_and_respects_hidden_toggle() {
 
 #[test]
 fn executable_icon_lookup_uses_safe_test_utils_fallback() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
-    fs::write(root.join("installer.exe"), "binary").expect("exe");
-    fs::write(root.join("readme"), "text").expect("readme");
+    let fixture = TempTree::new();
+    let root = fixture.root();
+    fixture.write("installer.exe", "binary");
+    fixture.write("readme", "text");
 
     let response = list_dir(&ListDirOptions {
         path: root.to_string_lossy().into_owned(),
@@ -143,9 +144,9 @@ fn executable_icon_lookup_uses_safe_test_utils_fallback() {
 
 #[test]
 fn list_dir_returns_canonical_absolute_path() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
-    fs::create_dir(root.join("child")).expect("child");
+    let fixture = TempTree::new();
+    let root = fixture.root();
+    fixture.dir("child");
 
     // A non-canonical request (with a redundant "." segment) must still resolve
     // to the canonical absolute directory in the response.
@@ -224,13 +225,13 @@ fn expands_windows_environment_variables_in_typed_paths() {
 
 #[test]
 fn list_tree_children_returns_only_lightweight_directory_nodes() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
-    fs::create_dir(root.join("folder10")).expect("folder10");
-    fs::create_dir(root.join("folder2")).expect("folder2");
+    let fixture = TempTree::new();
+    let root = fixture.root();
+    fixture.dir("folder10");
+    fixture.dir("folder2");
     fs::create_dir(root.join("folder2").join("child")).expect("child");
-    fs::create_dir(root.join(".hidden")).expect("hidden");
-    fs::write(root.join("notes.txt"), "n").expect("notes");
+    fixture.dir(".hidden");
+    fixture.write("notes.txt", "n");
 
     let visible = list_tree_children(&ListTreeChildrenOptions {
         path: root.to_string_lossy().into_owned(),
@@ -273,9 +274,9 @@ fn list_tree_children_returns_only_lightweight_directory_nodes() {
 
 #[test]
 fn list_tree_children_handles_hidden_only_and_missing_directories() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
-    fs::create_dir(root.join(".hidden-only")).expect("hidden only");
+    let fixture = TempTree::new();
+    let root = fixture.root();
+    fixture.dir(".hidden-only");
 
     let visible = list_tree_children(&ListTreeChildrenOptions {
         path: root.to_string_lossy().into_owned(),
@@ -297,8 +298,8 @@ fn list_tree_children_handles_hidden_only_and_missing_directories() {
 fn list_tree_children_leaves_child_expandability_unknown_without_probing() {
     // A parent listing returns direct children only. It never probes each
     // child to derive descendants; expansion resolves that state lazily.
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
+    let fixture = TempTree::new();
+    let root = fixture.root();
     let parent = root.join("parent");
     fs::create_dir(&parent).expect("parent");
     fs::create_dir(parent.join(".secret")).expect("hidden grandchild");
@@ -333,8 +334,8 @@ fn list_tree_children_leaves_child_expandability_unknown_without_probing() {
 
 #[test]
 fn list_dir_rejects_relative_dot_without_real_directory() {
-    let fixture = tempdir().expect("temp dir");
-    let missing = fixture.path().join("does-not-exist");
+    let fixture = TempTree::new();
+    let missing = fixture.root().join("does-not-exist");
 
     let error = list_dir(&ListDirOptions {
         path: missing.to_string_lossy().into_owned(),
@@ -362,10 +363,10 @@ fn list_dir_rejects_relative_dot_without_real_directory() {
     ignore = "elevated Windows sessions bypass the icacls deny this test relies on"
 )]
 fn lists_parent_even_when_a_subdirectory_is_unreadable() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
+    let fixture = TempTree::new();
+    let root = fixture.root();
 
-    fs::create_dir(root.join("readable")).expect("readable");
+    fixture.dir("readable");
     fs::write(root.join("readable").join("inner.txt"), "x").expect("inner");
     let locked = root.join("locked");
     fs::create_dir(&locked).expect("locked");
@@ -453,8 +454,8 @@ fn default_start_dir_prefers_an_existing_home_directory() {
 
 #[test]
 fn default_start_dir_falls_back_to_the_first_volume_without_a_home_directory() {
-    let fixture = tempdir().expect("temp dir");
-    let missing_home = fixture.path().join("missing-home");
+    let fixture = TempTree::new();
+    let missing_home = fixture.root().join("missing-home");
     let first_volume = list_volumes().into_iter().next().expect("fixture volume");
 
     let start = default_start_dir_with_home(Some(missing_home));
@@ -464,8 +465,8 @@ fn default_start_dir_falls_back_to_the_first_volume_without_a_home_directory() {
 
 #[test]
 fn canonicalize_dir_strips_extended_length_prefix() {
-    let fixture = tempdir().expect("temp dir");
-    let canonical = canonicalize_dir(fixture.path()).expect("canonical");
+    let fixture = TempTree::new();
+    let canonical = canonicalize_dir(fixture.root()).expect("canonical");
     assert!(canonical.is_absolute());
     assert!(!canonical.to_string_lossy().starts_with("\\\\?\\"));
 }
@@ -500,14 +501,14 @@ fn display_paths_keep_verbatim_text_outside_windows() {
 
 #[test]
 fn list_dir_sorts_by_size_items_type_modified_and_created() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
-    fs::create_dir(root.join("empty-folder")).expect("empty folder");
-    fs::create_dir(root.join("full-folder")).expect("full folder");
+    let fixture = TempTree::new();
+    let root = fixture.root();
+    fixture.dir("empty-folder");
+    fixture.dir("full-folder");
     fs::write(root.join("full-folder").join("child.txt"), "x").expect("child");
-    fs::write(root.join("small.txt"), "1").expect("small");
-    fs::write(root.join("large.log"), "12345").expect("large");
-    fs::write(root.join("no-extension"), "123").expect("plain");
+    fixture.write("small.txt", "1");
+    fixture.write("large.log", "12345");
+    fixture.write("no-extension", "123");
 
     let by_size = list_names(root, SortKey::Size, SortDirection::Desc);
     assert_eq!(
@@ -545,8 +546,8 @@ fn list_dir_sorts_by_size_items_type_modified_and_created() {
 
 #[test]
 fn list_dir_reports_readonly_and_plain_file_type_metadata() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
+    let fixture = TempTree::new();
+    let root = fixture.root();
     let plain = root.join("LICENSE");
     fs::write(&plain, "license").expect("plain");
     let mut permissions = fs::metadata(&plain).expect("metadata").permissions();
@@ -595,8 +596,8 @@ fn list_dir_reports_readonly_and_plain_file_type_metadata() {
 /// targets a directory.
 #[test]
 fn folder_symlink_is_listed_as_a_navigable_directory() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
+    let fixture = TempTree::new();
+    let root = fixture.root();
     let real = root.join("real_target");
     fs::create_dir(&real).expect("real dir");
     fs::write(real.join("inside.txt"), "hi").expect("inside file");
@@ -666,9 +667,9 @@ fn create_dir_link(target: &Path, link: &Path) {
 
 #[test]
 fn list_dir_skips_item_counts_when_disabled() {
-    let fixture = tempdir().expect("temp dir");
-    let root = fixture.path();
-    fs::create_dir(root.join("subfolder")).expect("subfolder");
+    let fixture = TempTree::new();
+    let root = fixture.root();
+    fixture.dir("subfolder");
 
     let response = list_dir(&ListDirOptions {
         path: root.to_string_lossy().into_owned(),

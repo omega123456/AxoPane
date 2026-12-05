@@ -6,8 +6,8 @@ use axopane_lib::size::index::segment::{
     WalkSpill,
 };
 use axopane_lib::size::index::tree::FolderSizeTree;
-use tempfile::{TempDir, tempdir};
 
+use crate::common::fs_fixtures::TempTree;
 use crate::common::segment::{
     Walked, append, child_names, descend, file_names_of, files_in, heap_of, listing, names_to,
     paths_in, strings, walked,
@@ -73,21 +73,20 @@ fn walked_tree(root: &Path) -> Vec<Walked> {
 }
 
 struct Fixture {
-    directory: TempDir,
-    root: PathBuf,
+    temp: TempTree,
 }
 
 fn fixture() -> Fixture {
-    let directory = tempdir().expect("temp dir");
-    let root = directory.path().join("walk-root");
-    Fixture { directory, root }
+    Fixture {
+        temp: TempTree::with_root("walk-root"),
+    }
 }
 
 impl Fixture {
     fn spill(&self, run_bytes: usize) -> WalkSpill {
         WalkSpill::create(SpillOptions {
-            runs_path: self.directory.path().join("walk.spill"),
-            root: self.root.clone(),
+            runs_path: self.temp.directory().join("walk.spill"),
+            root: self.temp.root().to_path_buf(),
             run_bytes,
         })
     }
@@ -95,10 +94,10 @@ impl Fixture {
     fn graft_target(&self) -> GraftTarget {
         GraftTarget {
             segment: SegmentTarget {
-                paths: paths_in(self.directory.path()),
+                paths: paths_in(self.temp.directory()),
                 token: TOKEN,
             },
-            root_name: self.root.to_string_lossy().into_owned(),
+            root_name: self.temp.root_text(),
         }
     }
 
@@ -116,7 +115,7 @@ impl Fixture {
     }
 
     fn relative(&self, path: &Path) -> Vec<String> {
-        let below_root = path.strip_prefix(&self.root).expect("below root");
+        let below_root = path.strip_prefix(self.temp.root()).expect("below root");
         below_root
             .components()
             .map(|component| component.as_os_str().to_string_lossy().into_owned())
@@ -195,10 +194,10 @@ impl Comparison<'_> {
 }
 
 fn assert_segment_answers_like_the_heap(fixture: &Fixture, run_bytes: usize) {
-    let records = walked_tree(&fixture.root);
+    let records = walked_tree(fixture.temp.root());
     let arrival_order: Vec<Walked> = records.iter().rev().cloned().collect();
     let segment = fixture.grafted(&arrival_order, run_bytes);
-    let heap = heap_of(&fixture.root, &records);
+    let heap = heap_of(fixture.temp.root(), &records);
     let folders = every_folder(&records);
     let comparison = Comparison {
         fixture,
@@ -209,13 +208,13 @@ fn assert_segment_answers_like_the_heap(fixture: &Fixture, run_bytes: usize) {
     comparison.assert_depth_first_name_order(&folders);
     comparison.assert_same_file_names(&records);
     let root_name = segment.name(ROOT_ID).expect("root name");
-    assert_eq!(Path::new(root_name), fixture.root);
+    assert_eq!(Path::new(root_name), fixture.temp.root());
 }
 
 #[test]
 fn a_segment_sorted_in_memory_answers_like_the_heap_tree() {
     let fixture = fixture();
-    let spill = fixture.spilled(&walked_tree(&fixture.root), RUN_BYTES);
+    let spill = fixture.spilled(&walked_tree(fixture.temp.root()), RUN_BYTES);
     assert_eq!(spill.run_file_count(), 0);
     drop(spill);
     assert_segment_answers_like_the_heap(&fixture, RUN_BYTES);
@@ -224,16 +223,16 @@ fn a_segment_sorted_in_memory_answers_like_the_heap_tree() {
 #[test]
 fn a_segment_merged_from_many_sorted_runs_answers_like_the_heap_tree() {
     let fixture = fixture();
-    let records = walked_tree(&fixture.root);
+    let records = walked_tree(fixture.temp.root());
     let spill = fixture.spilled(&records, TINY_RUN_BYTES);
     assert_eq!(spill.record_count(), records.len() as u64);
     assert!(spill.run_file_count() > 3, "{}", spill.run_file_count());
     drop(spill);
-    assert_eq!(files_in(fixture.directory.path()), Vec::<String>::new());
+    assert_eq!(files_in(fixture.temp.directory()), Vec::<String>::new());
 
     assert_segment_answers_like_the_heap(&fixture, TINY_RUN_BYTES);
     assert_eq!(
-        files_in(fixture.directory.path()),
+        files_in(fixture.temp.directory()),
         ["file-names-000001.bin", "folder-tree-000001.bin"]
     );
 }
@@ -241,8 +240,8 @@ fn a_segment_merged_from_many_sorted_runs_answers_like_the_heap_tree() {
 #[test]
 fn folders_listed_but_never_walked_stay_unscanned_leaves() {
     let fixture = fixture();
-    let segment = fixture.grafted(&walked_tree(&fixture.root), RUN_BYTES);
-    let unvisited = fixture.id_of(&segment, &fixture.root.join("unvisited"));
+    let segment = fixture.grafted(&walked_tree(fixture.temp.root()), RUN_BYTES);
+    let unvisited = fixture.id_of(&segment, &fixture.temp.join("unvisited"));
     let row = segment.row(unvisited).expect("row");
     assert!(!row.flags.scanned);
     assert_eq!((row.pending, row.total), (1, 0));
@@ -253,19 +252,19 @@ fn folders_listed_but_never_walked_stay_unscanned_leaves() {
 #[test]
 fn a_record_without_walked_parents_gets_unscanned_parents_like_the_heap_tree() {
     let fixture = fixture();
-    let orphan = fixture.root.join("a").join("b").join("c");
+    let orphan = fixture.temp.join("a").join("b").join("c");
     let records = [
         Walked {
             subdirs: strings(&["a"]),
-            ..walked(fixture.root.clone(), 1)
+            ..walked(fixture.temp.root().to_path_buf(), 1)
         },
         walked(orphan.clone(), 40),
-        walked(fixture.root.join("a").join("z"), 2),
+        walked(fixture.temp.join("a").join("z"), 2),
     ];
     let segment = fixture.grafted(&records, RUN_BYTES);
-    let heap = heap_of(&fixture.root, &records);
+    let heap = heap_of(fixture.temp.root(), &records);
     let mut folders = every_folder(&records);
-    folders.insert(fixture.root.join("a").join("b"));
+    folders.insert(fixture.temp.join("a").join("b"));
     let comparison = Comparison {
         fixture: &fixture,
         segment: &segment,
@@ -281,14 +280,14 @@ fn relisted_root(fixture: &Fixture) -> [Walked; 3] {
         Walked {
             subdirs: strings(&["old", "kept"]),
             files: strings(&["first.txt"]),
-            ..walked(fixture.root.clone(), 1)
+            ..walked(fixture.temp.root().to_path_buf(), 1)
         },
         Walked {
             subdirs: strings(&["new", "kept", "new"]),
             files: strings(&["second.txt"]),
-            ..walked(fixture.root.clone(), 2)
+            ..walked(fixture.temp.root().to_path_buf(), 2)
         },
-        walked(fixture.root.join("kept"), 30),
+        walked(fixture.temp.join("kept"), 30),
     ]
 }
 
@@ -296,10 +295,10 @@ fn assert_last_listing_wins(run_bytes: usize) {
     let fixture = fixture();
     let records = relisted_root(&fixture);
     let segment = fixture.grafted(&records, run_bytes);
-    let heap = heap_of(&fixture.root, &records);
+    let heap = heap_of(fixture.temp.root(), &records);
     let folders: BTreeSet<PathBuf> = ["", "kept", "new"]
         .iter()
-        .map(|name| fixture.root.join(name))
+        .map(|name| fixture.temp.join(name))
         .collect();
     let comparison = Comparison {
         fixture: &fixture,
@@ -328,20 +327,20 @@ fn a_walk_without_a_root_record_builds_nothing() {
     let empty = fixture.spill(RUN_BYTES).build(fixture.graft_target());
     assert!(matches!(empty, Err(BuildError::NoRoot)), "{empty:?}");
 
-    let child_only = [walked(fixture.root.join("child"), 1)];
+    let child_only = [walked(fixture.temp.join("child"), 1)];
     let rootless = fixture
         .spilled(&child_only, RUN_BYTES)
         .build(fixture.graft_target());
     assert!(matches!(rootless, Err(BuildError::NoRoot)), "{rootless:?}");
-    assert!(files_in(fixture.directory.path()).is_empty());
+    assert!(files_in(fixture.temp.directory()).is_empty());
 }
 
 #[test]
 fn records_outside_the_walk_root_are_rejected() {
     let fixture = fixture();
     let mut spill = fixture.spill(RUN_BYTES);
-    let elsewhere = walked(fixture.directory.path().join("elsewhere"), 1);
-    let above_root = walked(fixture.root.join(".."), 1);
+    let elsewhere = walked(fixture.temp.directory().join("elsewhere"), 1);
+    let above_root = walked(fixture.temp.join(".."), 1);
     for outside in [elsewhere, above_root] {
         let rejected = append(&mut spill, &outside);
         assert!(
@@ -356,7 +355,7 @@ fn records_outside_the_walk_root_are_rejected() {
 fn unterminated_file_names_fail_the_build_and_leave_no_files() {
     let fixture = fixture();
     let mut spill = fixture.spill(ONE_RECORD_PER_RUN);
-    let root = walked(fixture.root.clone(), 1);
+    let root = walked(fixture.temp.root().to_path_buf(), 1);
     spill
         .append(SpillRecord {
             path: &root.path,
@@ -366,5 +365,5 @@ fn unterminated_file_names_fail_the_build_and_leave_no_files() {
         .expect("append");
     let built = spill.build(fixture.graft_target());
     assert!(matches!(built, Err(BuildError::Malformed)), "{built:?}");
-    assert!(files_in(fixture.directory.path()).is_empty());
+    assert!(files_in(fixture.temp.directory()).is_empty());
 }

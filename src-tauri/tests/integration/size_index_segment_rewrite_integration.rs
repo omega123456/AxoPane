@@ -1,5 +1,3 @@
-use std::fs::OpenOptions;
-use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use axopane_lib::size::index::names::file::MappedNames;
@@ -10,15 +8,16 @@ use axopane_lib::size::index::segment::{
     SegmentPaths, SegmentTarget,
 };
 use axopane_lib::size::index::tree::{DirectoryListing, FolderSizeTree};
-use tempfile::{TempDir, tempdir};
 
-use crate::common::segment::{Compaction, SegmentBackedIndex, compacted, index_over};
+use crate::common::fs_fixtures::TempTree;
+use crate::common::segment::{
+    Compaction, SEGMENT_HEADER_BYTES, SegmentBackedIndex, compacted, corrupt_byte_at, index_over,
+};
 
 const TOKEN: u64 = 31;
 const FOLDER_COUNT: usize = 40;
 const ONE_FOLDER_PER_BLOCK: usize = 64;
 const A_FEW_FOLDERS_PER_BLOCK: usize = 400;
-const NAMES_HEADER_BYTES: u64 = 48;
 const BASE_SEQUENCE: u64 = 1;
 const REWRITE_SEQUENCE: u64 = 2;
 const NAMES_FILE: &str = "unused-names.bin";
@@ -43,32 +42,31 @@ fn strings(names: &PackedNames) -> Vec<String> {
 }
 
 struct Fixture {
-    directory: TempDir,
-    root: PathBuf,
+    temp: TempTree,
 }
 
 impl Fixture {
     fn new() -> Self {
-        let directory = tempdir().expect("temp dir");
-        let root = directory.path().join("rewrite-root");
-        Self { directory, root }
+        Self {
+            temp: TempTree::with_root("rewrite-root"),
+        }
     }
 
     fn folder(&self, number: usize) -> PathBuf {
-        self.root.join(folder_name(number))
+        self.temp.join(&folder_name(number))
     }
 
     fn paths(&self, sequence: u64) -> SegmentPaths {
-        SegmentPaths::numbered(self.directory.path(), sequence)
+        SegmentPaths::numbered(self.temp.directory(), sequence)
     }
 
     fn heap_index(&self) -> (FolderSizeTree, FileNameStore) {
         let mut tree = FolderSizeTree::default();
-        assert!(tree.add_root(&self.root));
+        assert!(tree.add_root(self.temp.root()));
         let children: Vec<String> = (0..FOLDER_COUNT).map(folder_name).collect();
         let listing = DirectoryListing::scanned(1, &children);
-        assert!(tree.merge_record(&self.root, listing));
-        let mut names = FileNameStore::new(self.directory.path().join(NAMES_FILE));
+        assert!(tree.merge_record(self.temp.root(), listing));
+        let mut names = FileNameStore::new(self.temp.directory().join(NAMES_FILE));
         let no_children: Vec<String> = Vec::new();
         for number in 0..FOLDER_COUNT {
             let path = self.folder(number);
@@ -91,12 +89,12 @@ impl Fixture {
             },
             block_target,
         });
-        index_over(segment, &self.directory.path().join(NAMES_FILE))
+        index_over(segment, &self.temp.directory().join(NAMES_FILE))
     }
 
     fn reopened_base(&self) -> SegmentBackedIndex {
         let segment = MappedSegment::open(&self.paths(BASE_SEQUENCE)).expect("opens");
-        index_over(segment, &self.directory.path().join(NAMES_FILE))
+        index_over(segment, &self.temp.directory().join(NAMES_FILE))
     }
 }
 
@@ -122,7 +120,7 @@ fn rewrite(fixture: &Fixture, index: &SegmentBackedIndex) -> Result<Rewritten, R
     }
     let built = builder.finish().expect("finish");
     let segment = MappedSegment::open(&built.paths).expect("opens");
-    let names_path = fixture.directory.path().join(NAMES_FILE);
+    let names_path = fixture.temp.directory().join(NAMES_FILE);
     Ok(Rewritten {
         index: index_over(segment, &names_path),
         stats: built.names,
@@ -226,14 +224,7 @@ fn a_folder_inserted_inside_a_block_falls_back_to_rebuilding_it() {
 fn a_block_whose_bytes_are_damaged_is_not_copied() {
     let fixture = Fixture::new();
     drop(fixture.base(ONE_FOLDER_PER_BLOCK));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .open(fixture.paths(BASE_SEQUENCE).names)
-        .expect("names file");
-    file.seek(SeekFrom::Start(NAMES_HEADER_BYTES))
-        .expect("seek");
-    file.write_all(&[0xEE; 4]).expect("damage");
-    drop(file);
+    corrupt_byte_at(&fixture.paths(BASE_SEQUENCE).names, SEGMENT_HEADER_BYTES);
     let base = fixture.reopened_base();
 
     let failure = rewrite(&fixture, &base).err();

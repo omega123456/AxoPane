@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 use axopane_lib::trash::replace_fake_trash_dir_for_tests;
 use tempfile::{TempDir, tempdir};
 
+use crate::common::fs_fixtures::TempTree;
+
 pub struct FakeTrashOverride {
     previous: Option<PathBuf>,
 }
@@ -30,5 +32,25 @@ pub fn isolated_fake_trash() -> IsolatedFakeTrash {
     IsolatedFakeTrash {
         _override: FakeTrashOverride::install(trash_dir.path()),
         _trash_dir: trash_dir,
+    }
+}
+
+pub struct TrashFixture {
+    pub sources: TempTree,
+    pub trash: TempTree,
+}
+
+impl Default for TrashFixture {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TrashFixture {
+    pub fn new() -> Self {
+        Self {
+            sources: TempTree::new(),
+            trash: TempTree::new(),
+        }
     }
 }
