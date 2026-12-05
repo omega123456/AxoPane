@@ -158,9 +158,16 @@ describe('buildAppContextMenuContent', () => {
     expect(rowNamed(content, 'Clone tab')).toMatchObject({
       action: { kind: 'clone-tab', tabId: first.id },
     })
-    expect(rowNamed(content, 'Close tab')).toMatchObject({ disabled: true })
-    expect(rowNamed(content, 'Close tabs to the left')).toMatchObject({ disabled: true })
-    expect(rowNamed(content, 'Close tabs to the right')).toMatchObject({
+  })
+
+  it('enforces close boundaries and favourite removal in tab menus', () => {
+    const first = useTabsStore.getState().panes.left.tabs[0]
+    useTabsStore.getState().setTabLocked('left', first.id, true)
+    useTabsStore.getState().addTab('left', tabInput('C:\\active'))
+    const firstContent = menuFor({ kind: 'tab', tabId: first.id })
+    expect(rowNamed(firstContent, 'Close tab')).toMatchObject({ disabled: true })
+    expect(rowNamed(firstContent, 'Close tabs to the left')).toMatchObject({ disabled: true })
+    expect(rowNamed(firstContent, 'Close tabs to the right')).toMatchObject({
       disabled: false,
       action: { kind: 'close-tabs-beside', tabId: first.id, side: 'right' },
     })
@@ -269,11 +276,10 @@ describe('buildAppContextMenuContent', () => {
     expect(calculateRow()?.hidden).toBe(false)
   })
 
-  it('uses a reduced strip for multi-select and keeps tree menus app-owned with disabled network size calculation', () => {
+  it('uses a reduced strip for multi-select menus', () => {
     selectEntries('left', [folderEntry.id, fileEntry.id])
 
     const multiContent = menuFor({ kind: 'multi' })
-    const treeContent = treeMenu(NETWORK_SHARE_PATH)
 
     expect(multiContent.topStrip.map((item) => item.label)).toEqual(['Cut', 'Copy', 'Delete'])
     expect(sectionLabels(multiContent, PRIMARY_SECTION)).toContain('Copy as path')
@@ -282,6 +288,11 @@ describe('buildAppContextMenuContent', () => {
       disabled: false,
     })
     expect(sectionLabels(multiContent, SECONDARY_SECTION)).toEqual(['Properties'])
+  })
+
+  it('keeps tree menus app-owned with disabled network size calculation', () => {
+    const treeContent = treeMenu(NETWORK_SHARE_PATH)
+
     expect(treeContent.topStrip).toEqual([])
     expect(sectionRows(treeContent, PRIMARY_SECTION)[0]?.label).toBe('Open')
     expect(sectionLabels(treeContent, SECONDARY_SECTION)).toContain('Copy as path')

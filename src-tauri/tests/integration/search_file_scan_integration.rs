@@ -392,7 +392,12 @@ fn cancellation_and_budget_expiry_stop_file_scanning() {
     );
 }
 
-fn bulk_source(count: usize) -> (TempDir, Source) {
+struct BulkSource {
+    _temp_dir: TempDir,
+    source: Source,
+}
+
+fn bulk_source(count: usize) -> BulkSource {
     let mut files: Vec<String> = (0..count)
         .map(|index| format!("inv-{index:05}.txt"))
         .collect();
@@ -409,13 +414,16 @@ fn bulk_source(count: usize) -> (TempDir, Source) {
         UnsavedIndex { tree, names },
         LARGE_BLOCK_TARGET,
     );
-    (temp_dir, source)
+    BulkSource {
+        _temp_dir: temp_dir,
+        source,
+    }
 }
 
 #[test]
 fn file_hits_share_the_candidate_cap_and_keep_the_best_tiers() {
-    let (_temp_dir, source) = bulk_source(2 * CANDIDATE_CAP + 500);
-    let batch = run(&source, "inv", &FILES);
+    let bulk = bulk_source(2 * CANDIDATE_CAP + 500);
+    let batch = run(&bulk.source, "inv", &FILES);
     assert!(batch.truncated);
     assert_eq!(batch.candidates.len(), CANDIDATE_CAP);
     assert!(
@@ -425,7 +433,7 @@ fn file_hits_share_the_candidate_cap_and_keep_the_best_tiers() {
             .any(|candidate| candidate.path == "/bulk/inv")
     );
 
-    let listing = run(&source, "/bulk/", &FILES);
+    let listing = run(&bulk.source, "/bulk/", &FILES);
     assert!(listing.truncated);
     assert_eq!(listing.candidates.len(), CANDIDATE_CAP);
 }

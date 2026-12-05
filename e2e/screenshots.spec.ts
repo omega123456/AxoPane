@@ -1,7 +1,5 @@
 import { expect, test } from '@playwright/test'
 import {
-  boxCenter,
-  cutShortcut,
   dialogPanel,
   expandJobQueue,
   gotoScenario,
@@ -13,38 +11,29 @@ import {
   openRowContextMenu,
   openSettingsSection,
   pressAndDragInWholePixelSteps,
-  requireBox,
   rightPaneRegion,
   settingsDialog,
   startNativeDragOntoRow,
   unionClip,
   withOverrides,
 } from './helpers'
-import { formatCount } from '../src/lib/format'
+import {
+  dragMarqueeSelection,
+  expectCommandBarReady,
+  expectSubmenuBesideParent,
+  ICONS_VIEWPORT,
+  prepareFavouritesSidebar,
+  prepareFolderTreeSidebar,
+  prepareIconsView,
+  prepareStickyTreeSidebar,
+  prepareThumbnailsView,
+  STICKY_TREE_VIEWPORT,
+  triggerAdminPermissionsDialog,
+  waitForExpandedQueueSettled,
+} from './screenshot-helpers'
 import { playwrightFixtures, screenshotScenarios } from '../src/tests/playwright-fixtures'
 
-const MARQUEE_START_OFFSET_X = 20
-const MARQUEE_START_OFFSET_Y = 150
-const MARQUEE_END_OFFSET_X = 240
-const MARQUEE_END_OFFSET_Y = 10
-const MARQUEE_DRAG_STEPS = 10
-const STICKY_TREE_SCROLL_TOP_PX = 420
 const THIRD_TAB_INDEX = 2
-const SUBMENU_VIEWPORT_MARGIN_PX = 8
-const SUBMENU_VERTICAL_ALIGNMENT_TOLERANCE_PX = 12
-
-const EXPECTED_FAVOURITE_LABELS = [
-  'Documents',
-  'Downloads',
-  'Code',
-  'E:',
-  'Screenshots',
-  'invoices',
-  'Music',
-  'builds',
-  'Desktop',
-]
-
 const EXPECTED_MULTI_TAB_LABELS = ['Omega', 'C:', 'E:', 'Z:']
 
 for (const mode of ['light', 'dark'] as const) {
@@ -65,21 +54,7 @@ for (const mode of ['light', 'dark'] as const) {
   test(`command bar ${mode}`, async ({ page }) => {
     await gotoScenario(page, screenshotScenarios.fullApp[mode])
     const toolbar = page.getByRole('toolbar', { name: 'Command bar' })
-    await expect(toolbar.getByRole('button', { name: 'Back in Left pane' })).toBeVisible()
-    await expect(toolbar.getByRole('button', { name: 'Up in Left pane' })).toBeVisible()
-    await expect(
-      toolbar.getByRole('button', { name: 'Create new folder in Left pane' }),
-    ).toBeVisible()
-    await expect(
-      toolbar.getByRole('button', { name: 'Create new file in Left pane' }),
-    ).toBeVisible()
-    await expect(
-      toolbar.getByRole('button', { name: 'Calculate all folder sizes in Left pane' }),
-    ).toBeVisible()
-    await expect(toolbar.getByRole('textbox', { name: 'Left pane filter' })).toBeVisible()
-    const refresh = toolbar.getByRole('button', { name: 'Refresh Left pane' })
-    await refresh.focus()
-    await expect(refresh).toBeFocused()
+    await expectCommandBarReady(toolbar)
     await expect(toolbar).toHaveScreenshot(`command-bar-${mode}.png`)
   })
 
@@ -94,108 +69,42 @@ for (const mode of ['light', 'dark'] as const) {
   })
 
   test(`icons view ${mode}`, async ({ page }) => {
-    await page.setViewportSize({ width: 720, height: 700 })
+    await page.setViewportSize(ICONS_VIEWPORT)
     await gotoScenario(page, screenshotScenarios.iconsInteractionStates[mode])
-    const leftPane = leftPaneRegion(page)
-    const grid = page.getByRole('grid', { name: /Icons for/ })
-    await expect(grid).toHaveAttribute('aria-colcount', '1')
-    const longName = grid.getByRole('gridcell', { name: /A very long photograph filename/ })
-    await longName.click()
-    await page.keyboard.press(cutShortcut)
-    await expect(grid.getByRole('gridcell', { name: 'Hidden reference.txt' })).toBeVisible()
-    await grid.getByRole('gridcell', { name: 'Mountain preview.png' }).click()
-    await page.keyboard.press('F2')
-    await expect(page.getByLabel('Rename Mountain preview.png')).toBeVisible()
+    const leftPane = await prepareIconsView(page)
     await expect(leftPane).toHaveScreenshot(`pane-icons-${mode}.png`)
   })
 
   test(`thumbnails view ${mode}`, async ({ page }) => {
     await gotoScenario(page, screenshotScenarios.thumbnailsFallback[mode])
-    const leftPane = leftPaneRegion(page)
-    const grid = page.getByRole('grid', { name: /Large thumbnails for/ })
-    await expect(grid.getByRole('img').first()).toBeVisible()
-    await expect(grid.getByRole('gridcell', { name: 'Unsupported artwork.psd' })).toBeVisible()
-    const preview = grid.getByRole('gridcell', { name: 'Mountain preview.png' })
-    await preview.click()
-    await page.keyboard.press(cutShortcut)
-    await grid.getByRole('gridcell', { name: 'Unreadable scan.tiff' }).click()
-    await page.keyboard.press('F2')
-    await expect(page.getByLabel('Rename Unreadable scan.tiff')).toBeVisible()
+    const leftPane = await prepareThumbnailsView(page)
     await expect(leftPane).toHaveScreenshot(`pane-thumbnails-${mode}.png`)
   })
 
   test(`marquee selection ${mode}`, async ({ page }) => {
     await gotoScenario(page, screenshotScenarios.browsing[mode])
-    await expect(page.getByRole('row', { name: /Documents/ }).first()).toBeVisible()
-
-    const scroller = page.getByTestId('file-pane-scroll-left')
-    const box = await requireBox(scroller)
-
-    // Start below the (short) fixture list, in genuinely empty background, and
-    // drag up over the rows — starting a mousedown on a row selects just that
-    // row instead, matching Explorer.
-    await page.mouse.move(box.x + MARQUEE_START_OFFSET_X, box.y + MARQUEE_START_OFFSET_Y)
-    await page.mouse.down()
-    await page.mouse.move(box.x + MARQUEE_END_OFFSET_X, box.y + MARQUEE_END_OFFSET_Y, {
-      steps: MARQUEE_DRAG_STEPS,
-    })
-    await expect(page.getByTestId('marquee-selection')).toBeVisible()
+    await dragMarqueeSelection(page)
     await expect(leftPaneRegion(page)).toHaveScreenshot(`marquee-selection-${mode}.png`)
     await page.mouse.up()
   })
 
   test(`folder tree ${mode}`, async ({ page }) => {
     await gotoScenario(page, screenshotScenarios.folderTree[mode])
-    const sidebar = page.locator('aside').first()
-    const treeScroll = page.getByTestId('folder-tree-scroll')
-    await expect(treeScroll.getByRole('button', { name: 'Designs', exact: true })).toBeVisible()
-    await expect(treeScroll.getByRole('button', { name: '3 other folders' })).toBeVisible()
-    await expect(treeScroll.locator('[data-capacity-level="warning"]')).toBeVisible()
-    await expect(treeScroll.locator('[data-capacity-level="critical"]')).toBeVisible()
-    await expect(page.getByTestId('favourites-panel').getByText('Drop folders here')).toBeVisible()
-    const firstRow = treeScroll.getByRole('treeitem').first().getByRole('button').last()
-    await firstRow.focus()
-    await expect(firstRow).toBeFocused()
+    const sidebar = await prepareFolderTreeSidebar(page)
     await expect(sidebar).toHaveScreenshot(`folder-tree-${mode}.png`)
   })
 
   test(`sticky tree ${mode}`, async ({ page }) => {
-    await page.setViewportSize({ width: 1280, height: 520 })
+    await page.setViewportSize(STICKY_TREE_VIEWPORT)
     await gotoScenario(page, screenshotScenarios.stickyTree[mode])
-    const treeScroll = page.getByTestId('folder-tree-scroll')
-    await expect(treeScroll).toBeVisible()
-    await expect(treeScroll.getByRole('button', { name: 'Designs', exact: true })).toBeVisible()
-    // Reveal every folded level so the tree is long enough to scroll the
-    // (capped) pinned band into place.
-    const foldRows = treeScroll.getByRole('button', { name: /other folders?$/ })
-    // Dispatch the clicks so the pointer never rests on the tree; a real click
-    // leaves a hover tint on whichever row the reveal shifts under it.
-    while ((await foldRows.count()) > 0) {
-      await foldRows.first().dispatchEvent('click')
-    }
-    await treeScroll.evaluate((element, top) => {
-      element.scrollTop = top
-    }, STICKY_TREE_SCROLL_TOP_PX)
-    await expect(page.locator('aside').first()).toHaveScreenshot(`sticky-tree-items-${mode}.png`)
+    const sidebar = await prepareStickyTreeSidebar(page)
+    await expect(sidebar).toHaveScreenshot(`sticky-tree-items-${mode}.png`)
   })
 
   test(`favourites ${mode}`, async ({ page }) => {
     await gotoScenario(page, screenshotScenarios.favouritesPanel[mode])
-    const panel = page.getByTestId('favourites-panel')
-    await expect(panel.locator('[data-favourite-row]')).toHaveText(EXPECTED_FAVOURITE_LABELS)
-    await expect(panel.getByRole('button', { name: 'Code', exact: true })).toBeVisible()
-    await panel.getByRole('button', { name: 'Downloads', exact: true }).click({ button: 'right' })
-    await page
-      .getByRole('menu', { name: 'Downloads' })
-      .getByRole('menuitem', { name: 'Rename Favourite' })
-      .click()
-    await expect(panel.getByRole('textbox', { name: 'Rename favourite Downloads' })).toBeFocused()
-    const handle = page.getByRole('separator', { name: 'Resize favourites' })
-    // A zero-height divider never counts as visible to hover(); point at it
-    // directly, where its grab zone overhangs the line.
-    const box = await requireBox(handle)
-    await page.mouse.move(boxCenter(box).x, box.y)
-    await expect(page.locator('aside').first()).toHaveScreenshot(`favourites-${mode}.png`)
+    const sidebar = await prepareFavouritesSidebar(page)
+    await expect(sidebar).toHaveScreenshot(`favourites-${mode}.png`)
   })
 
   test(`tree context menu ${mode}`, async ({ page }) => {
@@ -304,32 +213,7 @@ for (const mode of ['light', 'dark'] as const) {
   test(`queue expanded ${mode}`, async ({ page }) => {
     await gotoScenario(page, screenshotScenarios.queueExpanded[mode])
     await expandJobQueue(page)
-    await expect(page.getByRole('region', { name: 'Job queue' })).toBeVisible()
-    await expect(
-      page.getByRole('progressbar', {
-        name: `Copying ${formatCount(playwrightFixtures.queue.expandedQueueFinalProgressEvent.totalItems)} items`,
-      }),
-    ).toHaveAttribute(
-      'aria-valuenow',
-      String(Math.round(playwrightFixtures.queue.expandedQueueFinalProgressEvent.progressPercent)),
-    )
-    await page.getByRole('button', { name: 'Show items' }).first().click()
-    await expect(page.getByRole('button', { name: 'Hide items' }).first()).toHaveAttribute(
-      'aria-expanded',
-      'true',
-    )
-    // The chart is throttled, so wait until its filled extent reaches the final
-    // seeded percent before capturing (condition-based, no fixed delay).
-    await expect(
-      page.locator('[data-testid="throughput-chart-fill-extent"]').first(),
-    ).toHaveAttribute(
-      'width',
-      String(playwrightFixtures.queue.expandedQueueFinalProgressEvent.progressPercent),
-    )
-    await expect(page.locator('[data-testid="throughput-chart"]').first()).toHaveAttribute(
-      'data-scale-settled',
-      'true',
-    )
+    await waitForExpandedQueueSettled(page)
     await expect(page.locator('main')).toHaveScreenshot(`transfer-queue-expanded-${mode}.png`)
   })
 
@@ -431,18 +315,7 @@ for (const mode of ['light', 'dark'] as const) {
     await submenuParent.hover()
     const submenu = page.getByRole('menu', { name: '7-Zip' })
     await expect(submenu).toBeVisible()
-    const [submenuParentBox, submenuBox] = await Promise.all([
-      requireBox(submenuParent),
-      requireBox(submenu),
-    ])
-    const viewportWidth = page.viewportSize()?.width ?? Number.POSITIVE_INFINITY
-    expect(submenuBox.x).toBeGreaterThanOrEqual(SUBMENU_VIEWPORT_MARGIN_PX)
-    expect(submenuBox.x + submenuBox.width).toBeLessThanOrEqual(
-      viewportWidth - SUBMENU_VIEWPORT_MARGIN_PX,
-    )
-    expect(Math.abs(submenuBox.y - submenuParentBox.y)).toBeLessThanOrEqual(
-      SUBMENU_VERTICAL_ALIGNMENT_TOLERANCE_PX,
-    )
+    await expectSubmenuBesideParent(page, submenuParent, submenu)
     await expect(page).toHaveScreenshot(`row-context-menu-${mode}.png`, {
       clip: await unionClip(page, [menu, submenu]),
     })
@@ -467,11 +340,7 @@ for (const mode of ['light', 'dark'] as const) {
         },
       }),
     )
-    const newFolderDialog = await openNewFolderDialog(page)
-    await page.getByLabel('Folder name').fill('Reports')
-    await newFolderDialog.getByRole('button', { name: 'Create', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: 'Administrator permissions needed' })
-    await expect(dialog).toBeVisible()
+    const dialog = await triggerAdminPermissionsDialog(page)
     await expect(dialogPanel(dialog)).toHaveScreenshot(
       `administrator-permissions-dialog-${mode}.png`,
     )

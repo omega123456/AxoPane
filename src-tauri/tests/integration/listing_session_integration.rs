@@ -1,5 +1,6 @@
 use axopane_lib::fs::{SortDirection, SortKey};
 use std::fs;
+use std::path::Path;
 
 use axopane_lib::directory_session::{
     BeginNavigationRequest, BeginNavigationResponse, DirectorySessionService, EnumerationAdmission,
@@ -7,7 +8,7 @@ use axopane_lib::directory_session::{
     ReviseSessionViewRequest, SESSION_PAGE_SIZE, SessionBaseline, SessionRejection, ViewParams,
     WatchMutation, enumerate_snapshot_for_tests,
 };
-use axopane_lib::watch::patch::SessionPatch;
+use axopane_lib::watch::patch::{MetadataDelta, SessionPatch};
 
 use crate::common::fs_fixtures::temp_dir_with_files;
 use crate::common::wait::{WAIT_TIMEOUT, wait_until};
@@ -341,7 +342,7 @@ fn release_session_is_idempotent_and_teardown_safe() {
 }
 
 #[test]
-fn close_during_enumeration_range_fetch_and_watch_setup_lifecycle_points_are_safe() {
+fn renavigating_during_enumeration_retires_the_first_session() {
     // "Close during enumeration": begin_navigation for pane "left" twice in a
     // row before either completes any range fetch — the second call must
     // fully retire the first without leaving stale state, and both
@@ -358,27 +359,40 @@ fn close_during_enumeration_range_fetch_and_watch_setup_lifecycle_points_are_saf
         1,
         "only one session should remain active per pane after rapid re-navigation"
     );
+}
 
+#[test]
+fn closing_during_a_range_fetch_rejects_the_superseded_range_and_releases_cleanly() {
     // "Close during range fetch": release immediately after issuing a range
     // request for the now-superseded first baseline — neither call panics,
     // and the stale range request is rejected rather than served.
+    let temp_dir = temp_dir_with_files(4);
+    let service = DirectorySessionService::default();
+    let first = begin_left_pane(&service, &temp_dir.root_text());
+    let second = begin_left_pane(&service, &temp_dir.root_text());
+
     let stale_range = service.get_range(&range_request(first.baseline, 0));
     assert_eq!(stale_range, Err(SessionRejection::StaleSession));
 
     let release = service.release_session(&release_request(second.baseline));
     assert!(release.released);
     assert_eq!(service.active_session_count(), 0);
+}
 
+#[test]
+fn closing_right_after_watch_setup_leaves_no_session_behind() {
     // "Close during watch setup": begin_navigation on a *new* pane and
     // release it right away — since watch-capture setup/teardown happens
     // synchronously inside begin_navigation in this phase, this exercises
     // that no leaked watch survives an immediate release.
+    let temp_dir = temp_dir_with_files(4);
+    let service = DirectorySessionService::default();
     let third = service
         .begin_navigation(
             nav_request(RIGHT_PANE, RIGHT_TAB, &temp_dir.root_text()),
             EnumerationAdmission::ungated(),
         )
-        .expect("third navigation navigation on a different pane");
+        .expect("navigation on a different pane");
     let release_third = service.release_session(&ReleaseSessionRequest {
         pane_id: RIGHT_PANE.to_string(),
         tab_id: RIGHT_TAB.to_string(),
@@ -649,51 +663,74 @@ fn apply_watch_mutation_is_a_no_op_for_unknown_pane_or_mismatched_path() {
     );
 }
 
+fn first_entry_metadata_updates(root: &Path) -> Vec<MetadataDelta> {
+    let snapshot = enumerate_snapshot_for_tests(root, &view_params()).expect("snapshot");
+    let target = snapshot.first().expect("at least one entry").clone();
+    vec![MetadataDelta {
+        path: target.path.clone(),
+        entry: target,
+    }]
+}
+
 #[test]
-fn apply_metadata_only_builds_a_metadata_patch_and_rejects_bad_input() {
+fn apply_metadata_only_is_a_no_op_without_an_active_session() {
     let temp_dir = temp_dir_with_files(1);
     let service = DirectorySessionService::default();
     let path_string = temp_dir.root().to_string_lossy().to_string();
 
-    // No active session yet.
     assert!(
         service
-            .apply_metadata_only(left_pane(&path_string), Vec::new(),)
+            .apply_metadata_only(left_pane(&path_string), Vec::new())
             .is_none()
     );
+}
 
-    let navigation = begin_left_pane(&service, &path_string);
+#[test]
+fn apply_metadata_only_ignores_empty_updates() {
+    let temp_dir = temp_dir_with_files(1);
+    let service = DirectorySessionService::default();
+    let navigation = begin_left_pane(&service, &temp_dir.root().to_string_lossy());
 
-    // Empty updates is always a no-op regardless of session state.
     assert!(
         service
-            .apply_metadata_only(left_pane(&navigation.path), Vec::new(),)
+            .apply_metadata_only(left_pane(&navigation.path), Vec::new())
             .is_none()
     );
+}
 
-    let snapshot = enumerate_snapshot_for_tests(temp_dir.root(), &view_params()).expect("snapshot");
-    let target = snapshot.first().expect("at least one entry").clone();
-    let updates = vec![axopane_lib::watch::patch::MetadataDelta {
-        path: target.path.clone(),
-        entry: target.clone(),
-    }];
+#[test]
+fn apply_metadata_only_ignores_a_mismatched_path() {
+    let temp_dir = temp_dir_with_files(1);
+    let service = DirectorySessionService::default();
+    begin_left_pane(&service, &temp_dir.root().to_string_lossy());
 
-    // Mismatched path is a no-op.
     assert!(
         service
-            .apply_metadata_only(left_pane("/mismatched/path"), updates.clone(),)
+            .apply_metadata_only(
+                left_pane("/mismatched/path"),
+                first_entry_metadata_updates(temp_dir.root()),
+            )
             .is_none()
     );
+}
+
+#[test]
+fn apply_metadata_only_builds_a_metadata_patch_without_advancing_revisions() {
+    let temp_dir = temp_dir_with_files(1);
+    let service = DirectorySessionService::default();
+    let navigation = begin_left_pane(&service, &temp_dir.root().to_string_lossy());
 
     let patch = service
-        .apply_metadata_only(left_pane(&navigation.path), updates)
+        .apply_metadata_only(
+            left_pane(&navigation.path),
+            first_entry_metadata_updates(temp_dir.root()),
+        )
         .expect("expected a metadata-only patch");
 
     match patch {
         SessionPatch::MetadataOnly {
             baseline, updates, ..
         } => {
-            // No revision advance for metadata-only patches.
             assert_eq!(baseline, navigation.baseline);
             assert_eq!(updates.len(), 1);
         }

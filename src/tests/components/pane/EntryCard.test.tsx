@@ -17,6 +17,46 @@ const entry: DirectoryEntry = fileEntry('C:\\photos\\image.png', {
   attributes: ['symlink'],
   isHidden: true,
 })
+const MODIFIED_UNIX_SECONDS = 20
+const READY_THUMBNAIL_WEIGHT = 2
+
+function renderThumbnailCard(cardEntry: DirectoryEntry, columnIndex: number) {
+  return (
+    <EntryCard
+      entry={cardEntry}
+      mode="thumbnails"
+      isActivePane
+      isFocused={false}
+      isSelected={false}
+      rowIndex={1}
+      columnIndex={columnIndex}
+      actions={fileRowActions()}
+    />
+  )
+}
+
+function seedReadyThumbnail(path: string, sizeBytes: number) {
+  const key = thumbnailFingerprintKey({
+    path: path,
+    modifiedUnixSeconds: MODIFIED_UNIX_SECONDS,
+    sizeBytes: sizeBytes,
+  })
+  return act(async () => {
+    useThumbnailStore.setState((state) => ({
+      cache: {
+        ...state.cache,
+        [key]: {
+          state: 'ready',
+          quality: 'low',
+          dataUrl: 'data:image/png;base64,AA==',
+          touched: 1,
+          weight: READY_THUMBNAIL_WEIGHT,
+        },
+      },
+    }))
+  })
+}
+
 describe('EntryCard', () => {
   afterEach(() => {
     act(() => useThumbnailStore.getState().reset())
@@ -116,55 +156,20 @@ describe('EntryCard', () => {
     }
     const firstRender = vi.fn()
     const secondRender = vi.fn()
+    const secondColumnIndex = 2
     render(
       <>
         <Profiler id="first" onRender={firstRender}>
-          <EntryCard
-            entry={first}
-            mode="thumbnails"
-            isActivePane
-            isFocused={false}
-            isSelected={false}
-            rowIndex={1}
-            columnIndex={1}
-            actions={fileRowActions()}
-          />
+          {renderThumbnailCard(first, 1)}
         </Profiler>
         <Profiler id="second" onRender={secondRender}>
-          <EntryCard
-            entry={second}
-            mode="thumbnails"
-            isActivePane
-            isFocused={false}
-            isSelected={false}
-            rowIndex={1}
-            columnIndex={2}
-            actions={fileRowActions()}
-          />
+          {renderThumbnailCard(second, secondColumnIndex)}
         </Profiler>
       </>,
     )
     firstRender.mockClear()
     secondRender.mockClear()
-    const key = thumbnailFingerprintKey({
-      path: first.path,
-      modifiedUnixSeconds: 20,
-      sizeBytes: first.sizeBytes ?? 0,
-    })
-    await act(async () => {
-      useThumbnailStore.setState((state) => ({
-        cache: {
-          ...state.cache,
-          [key]: {
-            state: 'ready',
-            quality: 'low',
-            dataUrl: 'data:image/png;base64,AA==',
-            touched: 1,
-            weight: 2,
-          },
-        },
-      }))
-    })
+    await seedReadyThumbnail(first.path, first.sizeBytes ?? 0)
     expect(firstRender.mock.calls.map(([id, phase]) => [id, phase])).toEqual([['first', 'update']])
     expect(secondRender).not.toHaveBeenCalled()
   })

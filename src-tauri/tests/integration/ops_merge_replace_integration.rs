@@ -40,7 +40,12 @@ fn read(path: &Path) -> String {
 
 /// src/A/{top.txt, x/{shared.txt, new.txt, y/deep.txt}}
 /// dst/A/{keep.txt, top.txt, x/{shared.txt, only.txt, y/{deep.txt, keep_deep.txt}}}
-fn deep_fixture(root: &Path) -> (PathBuf, PathBuf) {
+struct DeepFixture {
+    source: PathBuf,
+    destination_dir: PathBuf,
+}
+
+fn deep_fixture(root: &Path) -> DeepFixture {
     let source = root.join("src").join("A");
     write_file(&source.join("top.txt"), b"src-top");
     write_file(&source.join("x/shared.txt"), b"src-shared");
@@ -55,7 +60,10 @@ fn deep_fixture(root: &Path) -> (PathBuf, PathBuf) {
     write_file(&target.join("x/only.txt"), b"dst-only");
     write_file(&target.join("x/y/deep.txt"), b"dst-deep");
     write_file(&target.join("x/y/keep_deep.txt"), b"dst-keep-deep");
-    (source, destination_dir)
+    DeepFixture {
+        source,
+        destination_dir,
+    }
 }
 
 fn assert_deep_merged(target: &Path) {
@@ -71,7 +79,10 @@ fn assert_deep_merged(target: &Path) {
 #[test]
 fn replace_copy_of_folder_merges_nested_contents() {
     let fixture = TempTree::new();
-    let (source, destination_dir) = deep_fixture(fixture.root());
+    let DeepFixture {
+        source,
+        destination_dir,
+    } = deep_fixture(fixture.root());
 
     let ItemOutcome {
         error_message,
@@ -87,7 +98,10 @@ fn replace_copy_of_folder_merges_nested_contents() {
 #[test]
 fn replace_move_of_folder_merges_nested_contents_and_removes_source() {
     let fixture = TempTree::new();
-    let (source, destination_dir) = deep_fixture(fixture.root());
+    let DeepFixture {
+        source,
+        destination_dir,
+    } = deep_fixture(fixture.root());
 
     let ItemOutcome {
         error_message,

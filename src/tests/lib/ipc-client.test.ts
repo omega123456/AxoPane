@@ -77,7 +77,7 @@ describe('ipc client + command wrappers (Tauri IPC bridge)', () => {
     await expect(loadSession()).resolves.toHaveProperty('activePane')
   })
 
-  it('passes payloads for request commands', async () => {
+  it('passes payloads for listing and size cancellation commands', async () => {
     ipc.override('list_dir', (payload) => ({ path: payload.path, entries: [] }))
     await expect(listDir(LIST_REQUEST)).resolves.toEqual({ path: 'C:\\x', entries: [] })
 
@@ -86,21 +86,24 @@ describe('ipc client + command wrappers (Tauri IPC bridge)', () => {
 
     ipc.override('cancel_sizes', (payload) => ({ cancelled: payload.paths.length }))
     await expect(cancelSizes(['C:\\x', 'C:\\y'])).resolves.toEqual({ cancelled: 2 })
+  })
 
+  it('passes payloads for size, item-count, open, and thumbnail commands', async () => {
+    const itemCountRequestId = 3
     ipc.override('request_thumbnails', (payload) => ({
       revision: payload.revision,
       acceptedCount: payload.candidates.length,
     }))
-    let lastSetTabWatchPayload: unknown
-    ipc.override('set_tab_watch', (payload) => {
-      lastSetTabWatchPayload = payload
-      return undefined
-    })
     await expect(requestFolderSize({ path: 'C:\\x' })).resolves.toBeUndefined()
     await expect(requestFolderSizes({ paths: ['C:\\x'] })).resolves.toBeUndefined()
     await expect(
       requestVisibleItemCounts({
-        context: { paneId: 'left', tabId: LEFT_TAB_ID, requestId: 3, path: 'C:\\x' },
+        context: {
+          paneId: 'left',
+          tabId: LEFT_TAB_ID,
+          requestId: itemCountRequestId,
+          path: 'C:\\x',
+        },
         paths: ['C:\\x\\Alpha'],
       }),
     ).resolves.toBeUndefined()
@@ -118,6 +121,16 @@ describe('ipc client + command wrappers (Tauri IPC bridge)', () => {
     await expect(
       cancelThumbnails({ paneId: 'left', tabId: 'tab-1', path: 'C:\\x', generation: 1 }),
     ).resolves.toBeUndefined()
+  })
+
+  it('passes payloads for tab watch commands', async () => {
+    const seedRequestId = 9
+    let lastSetTabWatchPayload: unknown
+    ipc.override('set_tab_watch', (payload) => {
+      lastSetTabWatchPayload = payload
+      return undefined
+    })
+
     await expect(setTabWatch(null)).resolves.toBeUndefined()
     expect(lastSetTabWatchPayload).toEqual({
       target: null,
@@ -126,18 +139,21 @@ describe('ipc client + command wrappers (Tauri IPC bridge)', () => {
     })
 
     await expect(
-      setTabWatch(WATCH_TARGET, [], { tabId: 't', requestId: 9, path: 'C:\\x' }),
+      setTabWatch(WATCH_TARGET, [], { tabId: 't', requestId: seedRequestId, path: 'C:\\x' }),
     ).resolves.toBeUndefined()
     expect(lastSetTabWatchPayload).toEqual({
       target: WATCH_TARGET,
-      seedReference: { tabId: 't', requestId: 9, path: 'C:\\x' },
+      seedReference: { tabId: 't', requestId: seedRequestId, path: 'C:\\x' },
       entries: [],
     })
+  })
 
+  it('passes payloads for sort, config, and session commands', async () => {
+    const sortRequestId = 4
     echoSavedConfig()
     await expect(
       sortActiveItems({
-        context: { paneId: 'left', tabId: LEFT_TAB_ID, requestId: 4, path: 'C:\\x' },
+        context: { paneId: 'left', tabId: LEFT_TAB_ID, requestId: sortRequestId, path: 'C:\\x' },
         sortDirection: 'desc',
         filter: '',
         showHidden: false,

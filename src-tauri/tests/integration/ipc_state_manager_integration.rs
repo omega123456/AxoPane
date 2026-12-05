@@ -158,7 +158,12 @@ fn commands_report_missing_paths() {
 
 const SIZE_FIXTURE_FILES: usize = 50;
 
-fn size_fixture() -> (tempfile::TempDir, std::path::PathBuf) {
+struct SizeFixture {
+    _temp_dir: tempfile::TempDir,
+    size_root: std::path::PathBuf,
+}
+
+fn size_fixture() -> SizeFixture {
     let fixture = tempdir().expect("temp dir");
     let size_root = fixture.path().join("sizes");
     for index in 0..SIZE_FIXTURE_FILES {
@@ -167,7 +172,10 @@ fn size_fixture() -> (tempfile::TempDir, std::path::PathBuf) {
             b"0123456789abcdef0123456789abcdef",
         );
     }
-    (fixture, size_root)
+    SizeFixture {
+        _temp_dir: fixture,
+        size_root,
+    }
 }
 
 fn has_ready_or_na(state: axopane_lib::size::SizeStateKind) -> bool {
@@ -199,10 +207,11 @@ fn last_auto_size_state(
 #[test]
 fn auto_sizing_without_the_folder_index_leaves_the_size_unknown() {
     let size_service = SizeService::default();
-    let (_fixture, size_root) = size_fixture();
+    let fixture = size_fixture();
+    let size_root = fixture.size_root.as_path();
 
     assert_eq!(
-        last_auto_size_state(&size_service, &size_root),
+        last_auto_size_state(&size_service, size_root),
         Some(axopane_lib::size::SizeStateKind::Unknown)
     );
 }
@@ -211,10 +220,11 @@ fn auto_sizing_without_the_folder_index_leaves_the_size_unknown() {
 #[test]
 fn auto_sizing_without_an_available_index_calculates_the_size() {
     let size_service = SizeService::default();
-    let (_fixture, size_root) = size_fixture();
+    let fixture = size_fixture();
+    let size_root = fixture.size_root.as_path();
 
     assert_eq!(
-        last_auto_size_state(&size_service, &size_root),
+        last_auto_size_state(&size_service, size_root),
         Some(axopane_lib::size::SizeStateKind::Ready)
     );
 }
@@ -252,11 +262,12 @@ fn commands_report_an_unavailable_size_index() {
 #[test]
 fn commands_size_a_folder_and_cancel_idle_requests() {
     let size_service = SizeService::default();
-    let (_fixture, size_root) = size_fixture();
+    let fixture = size_fixture();
+    let size_root = fixture.size_root.as_path();
 
     let size_batches = commands::request_folder_size(
         axopane_lib::ipc::types::FolderSizeRequest {
-            path: path_text(&size_root),
+            path: path_text(size_root),
             mode: None,
         },
         as_state(&size_service),
@@ -266,7 +277,7 @@ fn commands_size_a_folder_and_cancel_idle_requests() {
 
     let cancel = commands::cancel_size(
         CancelSizeRequest {
-            path: path_text(&size_root),
+            path: path_text(size_root),
         },
         as_state(&size_service),
     );
@@ -274,22 +285,23 @@ fn commands_size_a_folder_and_cancel_idle_requests() {
 
     let batch_cancel = commands::cancel_sizes(
         CancelSizesRequest {
-            paths: vec![path_text(&size_root)],
+            paths: vec![path_text(size_root)],
         },
         as_state(&size_service),
     );
     assert_eq!(batch_cancel.cancelled, 0);
-    assert_eq!(size_path_from_string(&path_text(&size_root)), size_root);
+    assert_eq!(size_path_from_string(&path_text(size_root)), size_root);
 }
 
 #[test]
 fn commands_mark_network_folders_as_not_applicable() {
     let size_service = SizeService::default();
-    let (_fixture, size_root) = size_fixture();
+    let fixture = size_fixture();
+    let size_root = fixture.size_root.as_path();
 
     let network_size_batches = commands::request_folder_sizes(
         axopane_lib::ipc::types::FolderSizesRequest {
-            paths: vec![path_text(&size_root), fixture_network_root()],
+            paths: vec![path_text(size_root), fixture_network_root()],
             mode: None,
         },
         as_state(&size_service),
@@ -311,7 +323,8 @@ fn commands_mark_network_folders_as_not_applicable() {
 
 #[test]
 fn commands_return_placeholder_icons_in_request_order() {
-    let (_fixture, size_root) = size_fixture();
+    let fixture = size_fixture();
+    let size_root = fixture.size_root.as_path();
     let icon_paths = vec![
         path_text(&size_root.join("file-0.txt")),
         path_text(&size_root.join("file-1.txt")),
@@ -347,7 +360,8 @@ fn thumbnail_candidate(path: &Path) -> axopane_lib::ipc::types::ThumbnailCandida
 
 #[test]
 fn commands_request_and_cancel_thumbnails() {
-    let (_fixture, size_root) = size_fixture();
+    let fixture = size_fixture();
+    let size_root = fixture.size_root.as_path();
     let thumbnail_service = Arc::new(axopane_lib::thumbnails::ThumbnailService::new(Arc::new(
         axopane_lib::resource_coordinator::ResourceCoordinator::new(),
     )));
@@ -355,7 +369,7 @@ fn commands_request_and_cancel_thumbnails() {
         axopane_lib::ipc::types::RequestThumbnailsRequest {
             pane_id: LEFT_PANE.into(),
             tab_id: "tab".into(),
-            path: path_text(&size_root),
+            path: path_text(size_root),
             generation: 1,
             revision: 1,
             candidates: vec![thumbnail_candidate(&size_root.join("file-0.txt"))],
@@ -367,7 +381,7 @@ fn commands_request_and_cancel_thumbnails() {
         axopane_lib::ipc::types::CancelThumbnailsRequest {
             pane_id: LEFT_PANE.into(),
             tab_id: "tab".into(),
-            path: path_text(&size_root),
+            path: path_text(size_root),
             generation: 1,
         },
         as_state(&thumbnail_service),

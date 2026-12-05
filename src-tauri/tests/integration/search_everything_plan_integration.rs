@@ -11,15 +11,15 @@ use crate::common::search::{
 };
 use crate::common::{FILETIME_TICKS_PER_SECOND, UNIX_EPOCH_FILETIME_TICKS};
 
-fn searches(raw: &str, options: &SearchOptions) -> Vec<(String, bool)> {
+fn searches(raw: &str, options: &SearchOptions) -> Vec<EverythingPass> {
     passes(&parse_windows(raw), options)
-        .into_iter()
-        .map(|EverythingPass { search, fuzzy }| (search, fuzzy))
-        .collect()
 }
 
-fn expected_pass(search: &str, fuzzy: bool) -> (String, bool) {
-    (search.to_owned(), fuzzy)
+fn expected_pass(search: &str, fuzzy: bool) -> EverythingPass {
+    EverythingPass {
+        search: search.to_owned(),
+        fuzzy,
+    }
 }
 
 #[test]

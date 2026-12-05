@@ -172,9 +172,12 @@ const QUEUED_CALLERS: usize = 32;
 
 type CallerHandle = thread::JoinHandle<Result<(), String>>;
 
-fn occupy_every_worker(
-    executor: &Arc<IpcExecutor>,
-) -> (Vec<CallerHandle>, crossbeam_channel::Sender<()>) {
+struct OccupiedWorkers {
+    callers: Vec<CallerHandle>,
+    release_sender: crossbeam_channel::Sender<()>,
+}
+
+fn occupy_every_worker(executor: &Arc<IpcExecutor>) -> OccupiedWorkers {
     let (started_sender, started_receiver) = mpsc::channel();
     let (release_sender, release_receiver) = crossbeam_channel::bounded(ACTIVE_WORKERS);
     let mut active = Vec::new();
@@ -193,7 +196,10 @@ fn occupy_every_worker(
     for _ in 0..ACTIVE_WORKERS {
         started_receiver.recv().expect("all workers occupied");
     }
-    (active, release_sender)
+    OccupiedWorkers {
+        callers: active,
+        release_sender,
+    }
 }
 
 fn saturate_queue(executor: &Arc<IpcExecutor>) -> Vec<CallerHandle> {
@@ -234,18 +240,21 @@ fn shutdown_in_background(executor: &Arc<IpcExecutor>) -> mpsc::Receiver<()> {
 fn saturated_ipc_queue_shutdown_drains_without_losing_worker_termination() {
     let coordinator = Arc::new(ResourceCoordinator::new());
     let executor = Arc::new(IpcExecutor::new(Arc::clone(&coordinator)));
-    let (active, release_sender) = occupy_every_worker(&executor);
+    let occupied = occupy_every_worker(&executor);
     let queued = saturate_queue(&executor);
 
     let shutdown_done_receiver = shutdown_in_background(&executor);
     for _ in 0..ACTIVE_WORKERS {
-        release_sender.send(()).expect("release active worker");
+        occupied
+            .release_sender
+            .send(())
+            .expect("release active worker");
     }
 
     shutdown_done_receiver
         .recv_timeout(Duration::from_millis(750))
         .expect("shutdown must not wait for a full queue to accept sentinels");
-    for caller in active {
+    for caller in occupied.callers {
         caller
             .join()
             .expect("active caller thread")

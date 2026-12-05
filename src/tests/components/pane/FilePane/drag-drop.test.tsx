@@ -12,23 +12,14 @@ import {
   type DragPositionOptions,
   type ViewportPoint,
 } from '@/tests/utils/drag-position'
-import { fileEntry, testRootFile, testRootFolder } from '@/tests/utils/entry-fixtures'
+import { fileEntry, testRootFile } from '@/tests/utils/entry-fixtures'
 import { TEST_ROOT, windowsChildPath } from '@/tests/utils/fixture-constants'
 import { resetAppStores, selectEntries, setPaneState } from '@/tests/utils/stores'
+import { ENTRY_SIZE_BYTES, file, folder } from './file-pane-helpers'
 
 const DESTINATION_PATH = 'D:\\dest'
-const ENTRY_SIZE_BYTES = 10
-const ENTRY_ITEM_COUNT = 1
 const POINTER_INSIDE_ROW: ViewportPoint = { x: 10, y: 20 }
 const POINTER_OUTSIDE_WINDOW: ViewportPoint = { x: 4000, y: 20 }
-
-function file(name: string) {
-  return testRootFile(name, { sizeBytes: ENTRY_SIZE_BYTES })
-}
-
-function folder(name: string) {
-  return testRootFolder(name, { itemCount: ENTRY_ITEM_COUNT })
-}
 
 function dataTransfer() {
   return { setData: vi.fn(), getData: vi.fn(), effectAllowed: '', dropEffect: '' }

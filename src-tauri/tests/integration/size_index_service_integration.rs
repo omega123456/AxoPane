@@ -21,8 +21,8 @@ use axopane_lib::size::{
 };
 
 use crate::common::size_index::{
-    Harness, LOW_POWER, NORMAL_POWER, Subscription, THERMAL_PRESSURE, fresh_total, live_search,
-    ready, terminal,
+    Harness, LOW_POWER, NORMAL_POWER, Subscription, THERMAL_PRESSURE, fresh_total, indexing_runs,
+    live_search, ready, terminal,
 };
 use crate::common::wait::{WAIT_TIMEOUT, wait_until};
 use crate::common::{LEFT_PANE, RIGHT_PANE};
@@ -83,9 +83,7 @@ fn cold_scan_reports_progress_states_and_saves_the_pre_scan_event_id() {
 
 #[test]
 fn indexed_requests_answer_without_walking_and_auto_skips_outside_paths() {
-    let mut index = Harness::new();
-    index.start();
-    index.wait_state(IndexState::UpToDate);
+    let index = up_to_date_index();
     index.forget_opened_folders();
 
     assert_eq!(ready(&index, "a/b"), 100);
@@ -143,9 +141,7 @@ fn a_boost_is_served_while_background_work_is_stuck() {
 
 #[test]
 fn one_boost_runs_at_a_time_newest_first() {
-    let mut index = Harness::new();
-    index.start();
-    index.wait_state(IndexState::UpToDate);
+    let index = up_to_date_index();
     index.forget_opened_folders();
 
     index.blocker.block(&index.path("a"));
@@ -194,9 +190,7 @@ fn one_boost_runs_at_a_time_newest_first() {
 
 #[test]
 fn a_boost_skips_indexed_subtrees_and_ignores_the_power_gate() {
-    let mut index = Harness::new();
-    index.start();
-    index.wait_state(IndexState::UpToDate);
+    let index = up_to_date_index();
 
     // Low Power Mode holds background work; a new folder stays pending.
     assert!(index.signal_power(LOW_POWER));
@@ -278,17 +272,19 @@ fn a_running_background_walk_stops_at_the_next_folder_while_paused() {
     assert!(index.opened("a/b"));
 }
 
-#[test]
-fn subscribed_folders_get_live_updates_and_others_do_not() {
-    let mut index = Harness::new();
-    index.start();
-    index.wait_state(IndexState::UpToDate);
-
+fn subscribe_left_pane_to(index: &Harness, folders: &[&str]) {
     index.subscribe(Subscription {
         pane_id: LEFT_PANE,
         current: Some(""),
-        folders: &["a"],
+        folders,
     });
+}
+
+#[test]
+fn subscribed_folders_get_live_updates_and_others_do_not() {
+    let index = up_to_date_index();
+
+    subscribe_left_pane_to(&index, &["a"]);
     wait_until(WAIT_TIMEOUT, "current totals on subscribe", || {
         !index.live_for("a").is_empty()
     });
@@ -303,13 +299,17 @@ fn subscribed_folders_get_live_updates_and_others_do_not() {
     });
     assert_eq!(index.live_for("a")[1].size_bytes, Some(150));
     assert!(index.live_for("s").is_empty(), "not subscribed");
+}
 
-    // Replacing the set drops the old paths.
-    index.subscribe(Subscription {
-        pane_id: LEFT_PANE,
-        current: Some(""),
-        folders: &["s"],
+#[test]
+fn replacing_the_subscription_set_drops_the_old_paths() {
+    let index = up_to_date_index();
+    subscribe_left_pane_to(&index, &["a"]);
+    wait_until(WAIT_TIMEOUT, "a subscribed", || {
+        index.live_for("a").len() == 1
     });
+
+    subscribe_left_pane_to(&index, &["s"]);
     wait_until(WAIT_TIMEOUT, "s subscribed", || {
         index.live_for("s").len() == 1
     });
@@ -318,7 +318,16 @@ fn subscribed_folders_get_live_updates_and_others_do_not() {
     fs::write(index.path("s/again.bin"), vec![0; 1]).unwrap();
     index.event("s", ChangeFlags::default());
     wait_until(WAIT_TIMEOUT, "s update", || index.live_for("s").len() == 2);
-    assert_eq!(index.live_for("a").len(), 2, "a no longer subscribed");
+    assert_eq!(index.live_for("a").len(), 1, "a no longer subscribed");
+}
+
+#[test]
+fn clearing_the_subscription_set_stops_updates() {
+    let index = up_to_date_index();
+    subscribe_left_pane_to(&index, &["s"]);
+    wait_until(WAIT_TIMEOUT, "s subscribed", || {
+        index.live_for("s").len() == 1
+    });
 
     // Clearing the set (Trash, tab close) stops updates.
     index.subscribe(Subscription {
@@ -334,23 +343,27 @@ fn subscribed_folders_get_live_updates_and_others_do_not() {
         folders: &["a"],
     });
     wait_until(WAIT_TIMEOUT, "right pane", || {
-        index.live_for("a").len() == 3
+        index.live_for("a").len() == 1
     });
-    assert_eq!(index.live_for("s").len(), 2);
+    assert_eq!(index.live_for("s").len(), 1);
 }
 
-#[test]
-fn live_events_add_prune_and_rescan_and_follow_the_data_volume_prefix() {
+fn up_to_date_index() -> Harness {
     let mut index = Harness::new();
     index.start();
     index.wait_state(IndexState::UpToDate);
+    index
+}
+
+#[test]
+fn a_new_subscribed_folder_is_sized_from_a_data_volume_prefixed_event() {
+    let index = up_to_date_index();
     index.subscribe(Subscription {
         pane_id: LEFT_PANE,
         current: None,
-        folders: &["a/new", "s"],
+        folders: &["a/new"],
     });
 
-    // A new subscribed folder is boosted; the event path is Data-prefixed.
     fs::create_dir(index.path("a/new")).unwrap();
     fs::write(index.path("a/new/n.bin"), vec![0; 3]).unwrap();
     let prefixed = PathBuf::from(format!("{DATA_VOLUME_PREFIX}{}", index.key("a")));
@@ -363,16 +376,29 @@ fn live_events_add_prune_and_rescan_and_follow_the_data_volume_prefix() {
         !index.live_for("a/new").is_empty()
     });
     assert_eq!(ready(&index, "a"), 113);
+}
 
-    // A removed folder is pruned and subtracted.
+#[test]
+fn a_removed_folder_is_pruned_and_subtracted() {
+    let index = up_to_date_index();
+
     fs::remove_dir_all(index.path("a/b")).unwrap();
     index.event("a/b", ChangeFlags::default());
     index.event("a", ChangeFlags::default());
     // Re-reads run on the index thread in order; a flush is a barrier.
     index.service().flush_index();
-    assert_eq!(ready(&index, "a"), 13, "pruned");
+    assert_eq!(ready(&index, "a"), 10, "pruned");
+}
 
-    // MustScanSubDirs rescans that subtree only.
+#[test]
+fn must_scan_sub_dirs_rescans_only_that_subtree() {
+    let index = up_to_date_index();
+    index.subscribe(Subscription {
+        pane_id: LEFT_PANE,
+        current: None,
+        folders: &["s"],
+    });
+
     fs::write(index.path("s/deep.bin"), vec![0; 20]).unwrap();
     index.event(
         "s",
@@ -388,8 +414,13 @@ fn live_events_add_prune_and_rescan_and_follow_the_data_volume_prefix() {
             .any(|update| update.size_bytes == Some(25))
     });
     index.wait_state(IndexState::UpToDate);
+}
 
-    // Dropped events force a full rescan.
+#[test]
+fn dropped_events_force_a_full_rescan() {
+    let index = up_to_date_index();
+    let runs_before_drop = indexing_runs(&index);
+
     index.event(
         "",
         ChangeFlags {
@@ -398,23 +429,14 @@ fn live_events_add_prune_and_rescan_and_follow_the_data_volume_prefix() {
         },
     );
     wait_until(WAIT_TIMEOUT, "full rescan", || {
-        index
-            .statuses
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|status| status.state == IndexState::Indexing)
-            .count()
-            >= 2
+        indexing_runs(&index) > runs_before_drop
     });
     index.wait_state(IndexState::UpToDate);
 }
 
 #[test]
 fn unvisited_protected_folders_are_unknown_until_visited() {
-    let mut index = Harness::new();
-    index.start();
-    index.wait_state(IndexState::UpToDate);
+    let mut index = up_to_date_index();
 
     let home = index.answer_for("home", RequestMode::Auto);
     assert_eq!(home.size_bytes, Some(7));
@@ -463,9 +485,7 @@ fn unvisited_protected_folders_are_unknown_until_visited() {
 
 #[test]
 fn full_disk_access_lifts_the_skip_list() {
-    let mut index = Harness::new();
-    index.start();
-    index.wait_state(IndexState::UpToDate);
+    let mut index = up_to_date_index();
     assert!(!index.opened("home/Documents"));
 
     index.platform.set_full_disk_access(true);
@@ -638,9 +658,7 @@ fn replay_fallbacks_force_a_full_rescan() {
 
 #[test]
 fn blur_writes_the_snapshot_only_when_changed() {
-    let mut index = Harness::new();
-    index.start();
-    index.wait_state(IndexState::UpToDate);
+    let index = up_to_date_index();
     let written = fs::metadata(&index.snapshot).unwrap().modified().unwrap();
 
     index.service().window_focus_changed(false);
@@ -685,9 +703,7 @@ fn a_failed_stream_makes_the_index_unavailable_and_routes_manually() {
 
 #[test]
 fn missing_and_failed_walks_report_errors() {
-    let mut index = Harness::new();
-    index.start();
-    index.wait_state(IndexState::UpToDate);
+    let index = up_to_date_index();
     let missing = index.answer_for("never/there", RequestMode::Auto);
     assert_eq!(missing.state, SizeStateKind::Error);
 
@@ -731,8 +747,12 @@ fn excluded_paths_are_never_indexed_walked_or_watched() {
     assert!(!index.opened("s"), "events inside an exclusion are dropped");
 }
 
-#[test]
-fn symlinked_folders_are_sized_as_their_resolved_target() {
+struct SymlinkedIndex {
+    index: Harness,
+    outside: PathBuf,
+}
+
+fn symlinked_index() -> SymlinkedIndex {
     let mut index = Harness::new();
     let outside = index.root.parent().unwrap().join("outside");
     fs::create_dir_all(&outside).unwrap();
@@ -753,36 +773,154 @@ fn symlinked_folders_are_sized_as_their_resolved_target() {
     // Walks never follow links, so the root counts `a` once.
     assert_eq!(ready(&index, ""), fresh_total(&index.root) - 1000);
     index.forget_opened_folders();
+    SymlinkedIndex { index, outside }
+}
 
-    let check = |relative: &str, mode, state, source, bytes| {
-        let update = index.answer_for(relative, mode);
+struct ExpectedAnswer {
+    relative: &'static str,
+    mode: RequestMode,
+    state: SizeStateKind,
+    source: SizeSource,
+    size_bytes: Option<u64>,
+}
+
+fn assert_answers(index: &Harness, expected_answers: &[ExpectedAnswer]) {
+    for expected in expected_answers {
+        let update = index.answer_for(expected.relative, expected.mode);
         assert_eq!(
             (update.state, update.source, update.size_bytes),
-            (state, source, bytes),
-            "{relative} {mode:?}"
+            (expected.state, expected.source, expected.size_bytes),
+            "{} {:?}",
+            expected.relative,
+            expected.mode
         );
-    };
-    use RequestMode::{Auto, Manual};
-    use SizeSource::{Index, Manual as Walked};
-    use SizeStateKind::{Error, Ready, Unknown};
-    check("link-a", Auto, Ready, Index, Some(110));
-    check("link-a/b", Auto, Ready, Index, Some(100));
+    }
+}
+
+#[test]
+fn symlinked_folders_inside_the_index_are_served_from_the_index() {
+    let SymlinkedIndex { index, .. } = symlinked_index();
+    use RequestMode::Auto;
+    use SizeSource::Index;
+    use SizeStateKind::Ready;
+    assert_answers(
+        &index,
+        &[
+            ExpectedAnswer {
+                relative: "link-a",
+                mode: Auto,
+                state: Ready,
+                source: Index,
+                size_bytes: Some(110),
+            },
+            ExpectedAnswer {
+                relative: "link-a/b",
+                mode: Auto,
+                state: Ready,
+                source: Index,
+                size_bytes: Some(100),
+            },
+        ],
+    );
     assert!(
         index.opened.lock().unwrap().is_empty(),
         "served from the index"
     );
-    // A link into an unvisited protected folder is never read.
-    check("link-docs", Auto, Unknown, Index, None);
-    check("link-docs", Manual, Unknown, Index, None);
-    assert!(!index.opened("home/Documents"));
-    check("link-out", Auto, Unknown, Walked, None);
-    check("link-out", Manual, Ready, Walked, Some(9));
-    check("link-file", Auto, Unknown, Walked, None);
-    check("link-file", Manual, Ready, Walked, Some(0));
-    check("link-gone", Auto, Unknown, Walked, None);
-    check("link-gone", Manual, Error, Walked, None);
-    check("loop-1", Manual, Error, Walked, None);
+}
 
+#[test]
+fn a_symlink_into_an_unvisited_protected_folder_is_never_read() {
+    let SymlinkedIndex { index, .. } = symlinked_index();
+    use RequestMode::{Auto, Manual};
+    use SizeSource::Index;
+    use SizeStateKind::Unknown;
+    assert_answers(
+        &index,
+        &[
+            ExpectedAnswer {
+                relative: "link-docs",
+                mode: Auto,
+                state: Unknown,
+                source: Index,
+                size_bytes: None,
+            },
+            ExpectedAnswer {
+                relative: "link-docs",
+                mode: Manual,
+                state: Unknown,
+                source: Index,
+                size_bytes: None,
+            },
+        ],
+    );
+    assert!(!index.opened("home/Documents"));
+}
+
+#[test]
+fn symlinks_leaving_the_index_are_walked_only_on_manual_requests() {
+    let SymlinkedIndex { index, .. } = symlinked_index();
+    use RequestMode::{Auto, Manual};
+    use SizeSource::Manual as Walked;
+    use SizeStateKind::{Error, Ready, Unknown};
+    assert_answers(
+        &index,
+        &[
+            ExpectedAnswer {
+                relative: "link-out",
+                mode: Auto,
+                state: Unknown,
+                source: Walked,
+                size_bytes: None,
+            },
+            ExpectedAnswer {
+                relative: "link-out",
+                mode: Manual,
+                state: Ready,
+                source: Walked,
+                size_bytes: Some(9),
+            },
+            ExpectedAnswer {
+                relative: "link-file",
+                mode: Auto,
+                state: Unknown,
+                source: Walked,
+                size_bytes: None,
+            },
+            ExpectedAnswer {
+                relative: "link-file",
+                mode: Manual,
+                state: Ready,
+                source: Walked,
+                size_bytes: Some(0),
+            },
+            ExpectedAnswer {
+                relative: "link-gone",
+                mode: Auto,
+                state: Unknown,
+                source: Walked,
+                size_bytes: None,
+            },
+            ExpectedAnswer {
+                relative: "link-gone",
+                mode: Manual,
+                state: Error,
+                source: Walked,
+                size_bytes: None,
+            },
+            ExpectedAnswer {
+                relative: "loop-1",
+                mode: Manual,
+                state: Error,
+                source: Walked,
+                size_bytes: None,
+            },
+        ],
+    );
+}
+
+#[test]
+fn a_subscribed_symlink_row_follows_its_target_live_total() {
+    let SymlinkedIndex { index, outside } = symlinked_index();
     // A subscribed link row follows its target's live total; paths outside
     // the index are never resolved.
     index.service().set_subscriptions(PaneSubscriptions {
@@ -835,9 +973,7 @@ fn blocked_now(index: &Harness) -> Vec<PathBuf> {
 
 #[test]
 fn search_reads_the_tree_hiding_protected_roots_until_visited() {
-    let mut index = Harness::new();
-    index.start();
-    index.wait_state(IndexState::UpToDate);
+    let index = up_to_date_index();
     let tree_index = index.service().folder_size_index().expect("index attached");
     let nodes = tree_index
         .read_index(|view| view.tree.node_count())
@@ -894,9 +1030,7 @@ fn search_cannot_read_an_index_whose_stream_failed() {
 
 #[test]
 fn search_finds_folders_and_files_through_the_live_index() {
-    let mut index = Harness::new();
-    index.start();
-    index.wait_state(IndexState::UpToDate);
+    let index = up_to_date_index();
     let search = SearchService::new(SearchBackend::from_sizes(index.service()), None);
     assert_eq!(search.capabilities().backend, SearchBackendKind::MacIndex);
     assert!(!search.capabilities().folders_only);
@@ -973,9 +1107,7 @@ fn try_again_after_the_stream_recovers_starts_the_full_scan() {
 
 #[test]
 fn try_again_resumes_from_the_saved_snapshot_when_it_is_resumable() {
-    let mut index = Harness::new();
-    index.start();
-    index.wait_state(IndexState::UpToDate);
+    let mut index = up_to_date_index();
     index.stop();
 
     index.platform.fail_stream();

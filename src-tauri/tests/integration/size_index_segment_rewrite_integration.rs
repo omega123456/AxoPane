@@ -10,6 +10,7 @@ use axopane_lib::size::index::segment::{
 use axopane_lib::size::index::tree::{DirectoryListing, FolderSizeTree};
 
 use crate::common::fs_fixtures::TempTree;
+use crate::common::search::UnsavedIndex;
 use crate::common::segment::{
     Compaction, SEGMENT_HEADER_BYTES, SegmentBackedIndex, compacted, corrupt_byte_at, index_over,
 };
@@ -60,7 +61,7 @@ impl Fixture {
         SegmentPaths::numbered(self.temp.directory(), sequence)
     }
 
-    fn heap_index(&self) -> (FolderSizeTree, FileNameStore) {
+    fn heap_index(&self) -> UnsavedIndex {
         let mut tree = FolderSizeTree::default();
         assert!(tree.add_root(self.temp.root()));
         let children: Vec<String> = (0..FOLDER_COUNT).map(folder_name).collect();
@@ -75,11 +76,11 @@ impl Fixture {
                 .expect("folder");
             names.set_names(slot, names_for(number));
         }
-        (tree, names)
+        UnsavedIndex { tree, names }
     }
 
     fn base(&self, block_target: usize) -> SegmentBackedIndex {
-        let (tree, names) = self.heap_index();
+        let UnsavedIndex { tree, names } = self.heap_index();
         let segment = compacted(Compaction {
             tree: &tree,
             names: &names,

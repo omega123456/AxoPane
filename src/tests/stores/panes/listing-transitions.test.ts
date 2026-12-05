@@ -31,6 +31,14 @@ import { panesData, panesDataWithLeft } from './pane-fixtures'
 
 const NO_SELECTION = { focusedId: null, selectedIds: [] }
 
+const SORTED_ROOT_ENTRIES = [directoryEntry('/root/a'), directoryEntry('/root/b')]
+const BASE_ROOT_LISTING = {
+  paneId: 'left' as const,
+  path: '/root',
+  sortedEntries: SORTED_ROOT_ENTRIES,
+  selection: NO_SELECTION,
+}
+
 describe('listing transitions', () => {
   it('initializes both panes from their active tabs and keeps a newer index status', () => {
     const newerStatus = EVERYTHING_INDEX_READY
@@ -66,50 +74,63 @@ describe('listing transitions', () => {
     expect(findRevealEntry(entries, undefined)).toBeUndefined()
   })
 
-  it('starts, resolves and fails a listing', () => {
-    const started = listingStarted(panesDataWithLeft({ listingGeneration: 2 }), 'left')
+  it('starts and fails a listing', () => {
+    const initialGeneration = 2
+    const nextGeneration = 3
+    const started = listingStarted(
+      panesDataWithLeft({ listingGeneration: initialGeneration }),
+      'left',
+    )
     expect(started.panes.left).toMatchObject({
       loading: true,
-      listingGeneration: 3,
+      listingGeneration: nextGeneration,
       listRequestId: 0,
     })
 
+    const state = panesDataWithLeft({ focusedEntryId: '/root/b', historyIndex: -1 })
+    const nonErrorFailure = 42
+    expect(listingFailed(state, 'left', new Error('nope')).panes.left.error).toBe('nope')
+    expect(listingFailed(state, 'left', nonErrorFailure).panes.left.error).toBe(
+      'Failed to load directory',
+    )
+  })
+
+  it('resolves a directory listing and applies reveal scroll requests', () => {
+    const firstRequestId = 5
+    const secondRequestId = 6
+    const revealScrollId = 3
     const state = panesDataWithLeft(
       { focusedEntryId: '/root/b', historyIndex: -1 },
       { passiveItemCountRequests: { 'left::t::1::/x': true } },
     )
-    const sortedEntries = [directoryEntry('/root/a'), directoryEntry('/root/b')]
-    const listing = {
-      paneId: 'left' as const,
-      path: '/root',
-      sortedEntries: sortedEntries,
-      selection: NO_SELECTION,
-    }
     const resolved = directoryListingResolved(state, {
-      ...listing,
-      requestId: 5,
+      ...BASE_ROOT_LISTING,
+      requestId: firstRequestId,
       revealEntry: undefined,
       revealScrollRequestId: 0,
     })
     expect(resolved.panes?.left).toMatchObject({
       focusedEntryId: '/root/b',
-      listRequestId: 5,
+      listRequestId: firstRequestId,
       history: ['/root'],
       listingComplete: true,
     })
     expect(resolved.passiveItemCountRequests).toEqual({})
     expect(resolved.revealScrollRequests).toBe(state.revealScrollRequests)
-
-    const revealed = directoryListingResolved(state, {
-      ...listing,
-      requestId: 6,
-      revealEntry: sortedEntries[0],
-      revealScrollRequestId: 3,
-    })
-    expect(revealed.panes?.left.focusedEntryId).toBe('/root/a')
-    expect(revealed.revealScrollRequests).toEqual({ left: 3 })
     expect(resolved.treeNodes).toBeUndefined()
 
+    const revealed = directoryListingResolved(state, {
+      ...BASE_ROOT_LISTING,
+      requestId: secondRequestId,
+      revealEntry: SORTED_ROOT_ENTRIES[0],
+      revealScrollRequestId: revealScrollId,
+    })
+    expect(revealed.panes?.left.focusedEntryId).toBe('/root/a')
+    expect(revealed.revealScrollRequests).toEqual({ left: revealScrollId })
+  })
+
+  it('reconciles stale tree nodes on listing resolution and resolves trash listings', () => {
+    const refreshRequestId = 7
     const staleTree = panesDataWithLeft(
       {},
       {
@@ -127,8 +148,8 @@ describe('listing transitions', () => {
       },
     )
     const refreshed = directoryListingResolved(staleTree, {
-      ...listing,
-      requestId: 7,
+      ...BASE_ROOT_LISTING,
+      requestId: refreshRequestId,
       revealEntry: undefined,
       revealScrollRequestId: 0,
     })
@@ -137,17 +158,11 @@ describe('listing transitions', () => {
     const trash = trashListingResolved(
       panesDataWithLeft({ historyIndex: 1, history: ['/a', '/b'] }),
       {
-        ...listing,
+        ...BASE_ROOT_LISTING,
         selection: { focusedId: 'missing', selectedIds: ['/root/b'] },
       },
     )
     expect(trash.panes.left).toMatchObject({ focusedEntryId: '/root/b', historyIndex: 1 })
-
-    const nonErrorFailure = 42
-    expect(listingFailed(state, 'left', new Error('nope')).panes.left.error).toBe('nope')
-    expect(listingFailed(state, 'left', nonErrorFailure).panes.left.error).toBe(
-      'Failed to load directory',
-    )
   })
 
   it('pushes history and resets the filter on a fresh navigation only', () => {

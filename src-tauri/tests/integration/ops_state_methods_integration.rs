@@ -276,11 +276,17 @@ fn ops_service_helpers_cover_default_emitters_and_volume_mapping() {
     assert!(service.snapshot().is_empty());
 }
 
-#[test]
-fn file_operation_helpers_copy_and_move_paths_directly() {
-    let fixture = TempTree::new();
-    let source_dir = fixture.root().join("source");
-    let dest_dir = fixture.root().join("dest");
+struct FileOperationFixture {
+    tree: TempTree,
+    source_dir: PathBuf,
+    dest_dir: PathBuf,
+    source_file: PathBuf,
+}
+
+fn file_operation_fixture() -> FileOperationFixture {
+    let tree = TempTree::new();
+    let source_dir = tree.root().join("source");
+    let dest_dir = tree.root().join("dest");
     std::fs::create_dir_all(&source_dir).expect("source dir");
     std::fs::create_dir_all(&dest_dir).expect("dest dir");
 
@@ -289,46 +295,104 @@ fn file_operation_helpers_copy_and_move_paths_directly() {
     let nested_dir = source_dir.join("nested");
     std::fs::create_dir(&nested_dir).expect("nested dir");
     std::fs::write(nested_dir.join("beta.txt"), b"beta").expect("nested file");
+    FileOperationFixture {
+        tree,
+        source_dir,
+        dest_dir,
+        source_file,
+    }
+}
 
+#[test]
+fn copy_file_with_progress_copies_a_file_directly() {
+    let fixture = file_operation_fixture();
     let harness = WorkerHarness::new(state());
     let context = harness.context();
 
-    copy_file_with_progress(&source_file, &dest_dir.join("copied.txt"), &context)
-        .expect("copy file");
+    copy_file_with_progress(
+        &fixture.source_file,
+        &fixture.dest_dir.join("copied.txt"),
+        &context,
+    )
+    .expect("copy file");
     assert_eq!(
-        std::fs::read(dest_dir.join("copied.txt")).expect("copied file"),
+        std::fs::read(fixture.dest_dir.join("copied.txt")).expect("copied file"),
         b"alpha"
     );
+}
+
+#[test]
+fn copy_path_copies_a_single_file() {
+    let fixture = file_operation_fixture();
+    let harness = WorkerHarness::new(state());
+    let context = harness.context();
 
     copy_path(
-        &source_file,
-        &dest_dir.join("copied-via-path.txt"),
+        &fixture.source_file,
+        &fixture.dest_dir.join("copied-via-path.txt"),
         &context,
     )
     .expect("copy file path");
     assert_eq!(
-        std::fs::read(dest_dir.join("copied-via-path.txt")).expect("copied file path"),
+        std::fs::read(fixture.dest_dir.join("copied-via-path.txt")).expect("copied file path"),
         b"alpha"
     );
+}
 
-    copy_path(&source_dir, &dest_dir.join("copied-tree"), &context).expect("copy tree");
+#[test]
+fn copy_path_copies_a_folder_tree() {
+    let fixture = file_operation_fixture();
+    let harness = WorkerHarness::new(state());
+    let context = harness.context();
+
+    copy_path(
+        &fixture.source_dir,
+        &fixture.dest_dir.join("copied-tree"),
+        &context,
+    )
+    .expect("copy tree");
     assert_eq!(
-        std::fs::read(dest_dir.join("copied-tree").join("nested").join("beta.txt"))
-            .expect("copied nested"),
+        std::fs::read(
+            fixture
+                .dest_dir
+                .join("copied-tree")
+                .join("nested")
+                .join("beta.txt")
+        )
+        .expect("copied nested"),
         b"beta"
     );
+}
 
-    move_path(&source_file, &dest_dir.join("moved.txt"), &context).expect("move file");
-    assert!(!source_file.exists());
+#[test]
+fn move_path_moves_a_single_file() {
+    let fixture = file_operation_fixture();
+    let harness = WorkerHarness::new(state());
+    let context = harness.context();
+
+    move_path(
+        &fixture.source_file,
+        &fixture.dest_dir.join("moved.txt"),
+        &context,
+    )
+    .expect("move file");
+    assert!(!fixture.source_file.exists());
     assert_eq!(
-        std::fs::read(dest_dir.join("moved.txt")).expect("moved file"),
+        std::fs::read(fixture.dest_dir.join("moved.txt")).expect("moved file"),
         b"alpha"
     );
+}
 
-    let source_dir_for_move = fixture.root().join("source-move");
+#[test]
+fn move_path_moves_a_folder_tree() {
+    let fixture = file_operation_fixture();
+    let harness = WorkerHarness::new(state());
+    let context = harness.context();
+
+    let source_dir_for_move = fixture.tree.root().join("source-move");
     std::fs::create_dir(&source_dir_for_move).expect("source move dir");
     std::fs::write(source_dir_for_move.join("gamma.txt"), b"gamma").expect("source move file");
-    let moved_dir = dest_dir.join("moved-tree");
+    let moved_dir = fixture.dest_dir.join("moved-tree");
     move_path(&source_dir_for_move, &moved_dir, &context).expect("move dir");
     assert!(!source_dir_for_move.exists());
     assert_eq!(
@@ -862,9 +926,8 @@ fn ops_service_methods_cover_terminal_and_noop_paths() {
 }
 
 #[test]
-fn process_item_test_hook_covers_cancelled_and_error_paths() {
+fn process_item_test_hook_leaves_a_cancelled_delete_untouched() {
     let fixture = TempTree::new();
-
     let delete_source = fixture.root().join("delete.txt");
     std::fs::write(&delete_source, b"delete").expect("delete source");
     let cancelled_delete = OpState {
@@ -878,7 +941,11 @@ fn process_item_test_hook_covers_cancelled_and_error_paths() {
     let delete_operation = process_only_item(cancelled_delete, None);
     assert!(delete_source.exists());
     assert_eq!(completed_items(&delete_operation), 0);
+}
 
+#[test]
+fn process_item_test_hook_rejects_a_compress_target_without_a_zip_extension() {
+    let fixture = TempTree::new();
     let source_dir = fixture.root().join("source");
     std::fs::create_dir_all(&source_dir).expect("source dir");
     std::fs::write(source_dir.join("inside.txt"), b"payload").expect("inside");
@@ -891,7 +958,11 @@ fn process_item_test_hook_covers_cancelled_and_error_paths() {
         &process_only_item(bad_compress, None),
         ".zip"
     ));
+}
 
+#[test]
+fn process_item_test_hook_rejects_extracting_a_non_zip_source() {
+    let fixture = TempTree::new();
     let source_text = fixture.root().join("plain.txt");
     std::fs::write(&source_text, b"plain").expect("plain");
     let bad_extract = single_item_state(
