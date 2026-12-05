@@ -21,6 +21,16 @@ import {
 
 // A fixed UTC reference; every absolute expectation below is the UTC rendering.
 const SAMPLE = '2026-06-30T14:05:09Z'
+const SUB_MINUTE_SECONDS = 30
+const FIFTEEN_MINUTES = 15
+const TWO_HOURS = 2
+const ONE_DAY_IN_HOURS = 25
+const TWO_DAYS = 2
+const THREE_DAYS = 3
+const FOUR_DAYS = 4
+const SIX_DAYS = 6
+const RELATIVE_CUTOFF_DAYS = 7
+const PAST_CUTOFF_DAYS = 8
 
 type ClockDisplay = { showTime: boolean; showSeconds: boolean }
 
@@ -132,7 +142,7 @@ describe('date-format', () => {
       })
 
     it('shows "just now" for sub-minute ages with the recent tone', () => {
-      expect(rel(subSeconds(nowDate, 30).toISOString())).toEqual({
+      expect(rel(subSeconds(nowDate, SUB_MINUTE_SECONDS).toISOString())).toEqual({
         text: 'just now',
         tone: 'recent',
       })
@@ -143,7 +153,7 @@ describe('date-format', () => {
         text: '1 minute ago',
         tone: 'recent',
       })
-      expect(rel(subMinutes(nowDate, 15).toISOString())).toEqual({
+      expect(rel(subMinutes(nowDate, FIFTEEN_MINUTES).toISOString())).toEqual({
         text: '15 minutes ago',
         tone: 'recent',
       })
@@ -154,45 +164,45 @@ describe('date-format', () => {
         text: '1 hour ago',
         tone: 'today',
       })
-      expect(rel(subHours(nowDate, 2).toISOString())).toEqual({
+      expect(rel(subHours(nowDate, TWO_HOURS).toISOString())).toEqual({
         text: '2 hours ago',
         tone: 'today',
       })
     })
 
     it('uses the yesterday tone for 1-3 day ages before weekday labels take over', () => {
-      expect(rel(subHours(nowDate, 25).toISOString())).toEqual({
+      expect(rel(subHours(nowDate, ONE_DAY_IN_HOURS).toISOString())).toEqual({
         text: '1 day ago',
         tone: 'yesterday',
       })
-      expect(rel(subDays(nowDate, 2).toISOString())).toEqual({
+      expect(rel(subDays(nowDate, TWO_DAYS).toISOString())).toEqual({
         text: '2 days ago',
         tone: 'yesterday',
       })
-      expect(rel(subDays(nowDate, 3).toISOString())).toEqual({
+      expect(rel(subDays(nowDate, THREE_DAYS).toISOString())).toEqual({
         text: '3 days ago',
         tone: 'yesterday',
       })
     })
 
     it('shows weekday labels for older items from the past week and keeps the time when enabled', () => {
-      expect(rel(subDays(nowDate, 4).toISOString())).toEqual({
+      expect(rel(subDays(nowDate, FOUR_DAYS).toISOString())).toEqual({
         text: 'on Friday 14:05:09',
         tone: 'default',
       })
-      expect(rel(subDays(nowDate, 6).toISOString())).toEqual({
+      expect(rel(subDays(nowDate, SIX_DAYS).toISOString())).toEqual({
         text: 'on Wednesday 14:05:09',
         tone: 'default',
       })
     })
 
     it('falls back to the absolute format (honouring showTime) at the 7-day cutoff', () => {
-      const atCutoff = subDays(nowDate, 7).toISOString()
+      const atCutoff = subDays(nowDate, RELATIVE_CUTOFF_DAYS).toISOString()
       expect(rel(atCutoff)).toEqual({ text: '23/06/2026 14:05:09', tone: 'default' })
     })
 
     it('keeps the 3-day label ahead of weekday formatting near the boundary', () => {
-      const justUnderFourDays = addMilliseconds(subDays(nowDate, 4), 1).toISOString()
+      const justUnderFourDays = addMilliseconds(subDays(nowDate, FOUR_DAYS), 1).toISOString()
       expect(rel(justUnderFourDays)).toEqual({
         text: '3 days ago',
         tone: 'yesterday',
@@ -200,12 +210,12 @@ describe('date-format', () => {
     })
 
     it('uses weekday labels again immediately after the 3-day priority window', () => {
-      const atFourDays = subDays(nowDate, 4).toISOString()
+      const atFourDays = subDays(nowDate, FOUR_DAYS).toISOString()
       expect(rel(atFourDays)).toEqual({ text: 'on Friday 14:05:09', tone: 'default' })
     })
 
     it('omits the time from weekday labels when showTime is disabled', () => {
-      const value = subDays(nowDate, 4).toISOString()
+      const value = subDays(nowDate, FOUR_DAYS).toISOString()
       expect(
         formatEntryDate(value, {
           format: 'dmy',
@@ -287,7 +297,7 @@ describe('date-format', () => {
     it('falls through to (and reuses) the cached absolute entry once relative mode is past the cutoff', () => {
       const nowDate = parseISO(SAMPLE)
       const now = getTime(nowDate)
-      const value = subDays(nowDate, 8).toISOString()
+      const value = subDays(nowDate, PAST_CUTOFF_DAYS).toISOString()
       const relativeOptions = {
         format: 'ymd' as const,
         showTime: false,

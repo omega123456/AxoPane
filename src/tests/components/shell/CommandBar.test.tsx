@@ -39,6 +39,9 @@ function renderBar(theme: 'light' | 'dark' = 'light', setTheme = vi.fn()) {
 }
 
 const calculateName = 'Calculate all folder sizes in Left pane'
+const AUTO_SIZE_FOLDER_THRESHOLD = 500
+const OVER_AUTO_SIZE_FOLDER_THRESHOLD = 501
+const TWO_FOLDERS = 2
 
 beforeEach(() => {
   resetAppStores()
@@ -76,8 +79,10 @@ describe('CommandBar', () => {
     expect(goBack).toHaveBeenCalledWith('right')
     expect(goUp).toHaveBeenCalledWith('right')
     expect(refreshSizes).toHaveBeenCalledWith('right')
-    expect(navigatePane).toHaveBeenNthCalledWith(1, 'right', '~')
-    expect(navigatePane).toHaveBeenNthCalledWith(2, 'right', '/')
+    expect(navigatePane.mock.calls).toEqual([
+      ['right', '~'],
+      ['right', '/'],
+    ])
   })
 
   it('disables Back with no history', () => {
@@ -130,11 +135,11 @@ describe('CommandBar', () => {
       folderSizeIndexStatus: macIndexStatus(),
     })
     act(() => useConfigStore.setState({ autoFolderSize: true }))
-    setPaneState('left', { entries: folderEntries(500) })
+    setPaneState('left', { entries: folderEntries(AUTO_SIZE_FOLDER_THRESHOLD) })
     renderBar()
     expect(screen.queryByRole('button', { name: calculateName })).not.toBeInTheDocument()
 
-    setPaneState('left', { entries: folderEntries(501) })
+    setPaneState('left', { entries: folderEntries(OVER_AUTO_SIZE_FOLDER_THRESHOLD) })
     expect(screen.getByRole('button', { name: calculateName })).toBeInTheDocument()
 
     setPaneState('left', { entries: [] })
@@ -146,7 +151,7 @@ describe('CommandBar', () => {
     usePanesStore.setState({
       folderSizeIndexStatus: macIndexStatus(),
     })
-    const entries = folderEntries(2)
+    const entries = folderEntries(TWO_FOLDERS)
     setPaneState('left', { entries })
     renderBar()
     expect(screen.queryByRole('button', { name: calculateName })).not.toBeInTheDocument()

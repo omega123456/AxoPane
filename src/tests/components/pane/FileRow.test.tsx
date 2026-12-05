@@ -8,10 +8,16 @@ import * as configStoreModule from '@/stores/config-store'
 import { useConfigStore } from '@/stores/config-store'
 import { fileRowActions } from '@/tests/utils/file-row-actions'
 import { fileEntry } from '@/tests/utils/entry-fixtures'
+import { TEST_ROOT, windowsChildPath } from '@/tests/utils/fixture-constants'
 import { resetAppStores } from '@/tests/utils/stores'
 
+const DOUBLE_CLICK_DETAIL = 2
+const RENAME_STEM_END = 3
+const SECOND_RENDER_COUNT = 2
+const CONFIG_SELECTORS_PER_RENDER = 4
+
 function makeEntry(overrides: Partial<DirectoryEntry> = {}): DirectoryEntry {
-  return fileEntry('C:\\root\\Doc.txt', {
+  return fileEntry(windowsChildPath(TEST_ROOT, 'Doc.txt'), {
     id: 'doc',
     sizeBytes: 2048,
     typeLabel: 'TXT file',
@@ -107,8 +113,7 @@ describe('FileRow drag-and-drop', () => {
     expect(row).toHaveAttribute('draggable', 'true')
 
     fireEvent.dragStart(row, { dataTransfer: { setData: vi.fn(), effectAllowed: '' } })
-    expect(onDragStart).toHaveBeenCalledOnce()
-    expect(onDragStart.mock.calls[0][0]).toBe('doc')
+    expect(onDragStart.mock.calls).toEqual([['doc', expect.anything()]])
   })
 
   it('highlights the row while it is an active drop target', () => {
@@ -160,7 +165,7 @@ describe('FileRow action dispatcher', () => {
     expect(onClick.mock.calls[0][0]).toBe('doc')
     expect(onContextMenu.mock.calls[0][0]).toBe('doc')
     expect(onActivate.mock.calls[0][0]).toBe('doc')
-    expect(onActivate.mock.calls[0][1]).toBe(2)
+    expect(onActivate.mock.calls[0][1]).toBe(DOUBLE_CLICK_DETAIL)
     expect(onActivate.mock.calls[0][2]).toEqual(expect.any(Number))
   })
 
@@ -181,8 +186,8 @@ describe('FileRow action dispatcher', () => {
     fireEvent.mouseDown(row)
     fireEvent.dragEnd(row, { dataTransfer: { setData: vi.fn(), effectAllowed: '' } })
 
-    expect(onPointerDown).toHaveBeenCalledOnce()
-    expect(onDragEnd).toHaveBeenCalledOnce()
+    expect(onPointerDown.mock.calls).toEqual([[expect.objectContaining({ type: 'mousedown' })]])
+    expect(onDragEnd.mock.calls).toEqual([[expect.objectContaining({ type: 'dragend' })]])
   })
 
   it('invokes middle-click only for directory rows without a trashId', () => {
@@ -279,18 +284,18 @@ describe('FileRow rename mode', () => {
     const input = screen.getByLabelText('Rename Doc.txt')
     expect(input).toHaveFocus()
     expect(input).toHaveProperty('selectionStart', 0)
-    expect(input).toHaveProperty('selectionEnd', 3)
+    expect(input).toHaveProperty('selectionEnd', RENAME_STEM_END)
     fireEvent.change(input, { target: { value: 'Doc2' } })
     expect(onRenameChange).toHaveBeenCalledWith('Doc2')
 
     fireEvent.keyDown(input, { key: 'Enter' })
-    expect(onRenameSubmit).toHaveBeenCalledOnce()
+    expect(onRenameSubmit.mock.calls).toEqual([[]])
 
     fireEvent.keyDown(input, { key: 'Escape' })
-    expect(onRenameCancel).toHaveBeenCalledOnce()
+    expect(onRenameCancel.mock.calls).toEqual([[]])
 
     fireEvent.blur(input)
-    expect(onRenameBlur).toHaveBeenCalledOnce()
+    expect(onRenameBlur.mock.calls).toEqual([[expect.objectContaining({ type: 'blur' })]])
   })
 
   it('shows a renaming-error state without invoking any dispatcher handler', () => {
@@ -350,11 +355,8 @@ describe('FileRow memoization', () => {
     }
 
     render(<Harness />)
-    // FileRowImpl reads 4 fields off useConfigStore per real render (dateFormat,
-    // showTime, showSeconds, relativeDates).
-    const callsPerRender = 4
     const rendersSoFar = () =>
-      (configStoreSpy.mock.calls.length - renderCountAtStart) / callsPerRender
+      (configStoreSpy.mock.calls.length - renderCountAtStart) / CONFIG_SELECTORS_PER_RENDER
 
     expect(rendersSoFar()).toBe(1)
 
@@ -366,6 +368,6 @@ describe('FileRow memoization', () => {
 
     // A genuine prop change (this row becoming focused) must still re-render it.
     fireEvent.click(screen.getByText('focus this row'))
-    expect(rendersSoFar()).toBe(2)
+    expect(rendersSoFar()).toBe(SECOND_RENDER_COUNT)
   })
 })

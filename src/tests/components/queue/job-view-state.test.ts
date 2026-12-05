@@ -5,6 +5,9 @@ import {
   retainedCurrentFile,
 } from '@/components/queue/job-view-state'
 
+const PREVIOUS_TOTAL_BYTES = 10
+const GROWN_TOTAL_BYTES = 20
+
 describe('job view state', () => {
   it('keeps the last known file through a cleared current file', () => {
     expect(retainedCurrentFile('a.txt', null)).toBe('a.txt')
@@ -13,8 +16,8 @@ describe('job view state', () => {
   })
 
   it('reports byte discovery while the total grows', () => {
-    expect(isDiscoveringBytes(20, 10)).toBe(true)
-    expect(isDiscoveringBytes(10, 10)).toBe(false)
+    expect(isDiscoveringBytes(GROWN_TOTAL_BYTES, PREVIOUS_TOTAL_BYTES)).toBe(true)
+    expect(isDiscoveringBytes(PREVIOUS_TOTAL_BYTES, PREVIOUS_TOTAL_BYTES)).toBe(false)
   })
 
   it('publishes only a pending announcement that differs from the live one', () => {

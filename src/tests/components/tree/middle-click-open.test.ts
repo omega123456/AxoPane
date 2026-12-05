@@ -18,7 +18,7 @@ describe('middleClickOpenProps', () => {
     props.onMouseDown(middleDown)
     props.onMouseDown(primaryDown)
 
-    expect(middleDown.preventDefault).toHaveBeenCalledOnce()
+    expect(middleDown.preventDefault.mock.calls).toEqual([[]])
     expect(primaryDown.preventDefault).not.toHaveBeenCalled()
   })
 
@@ -33,7 +33,7 @@ describe('middleClickOpenProps', () => {
     expect(primaryClick.preventDefault).not.toHaveBeenCalled()
 
     props.onAuxClick(middleClick)
-    expect(onOpen).toHaveBeenCalledOnce()
-    expect(middleClick.preventDefault).toHaveBeenCalledOnce()
+    expect(onOpen.mock.calls).toEqual([[]])
+    expect(middleClick.preventDefault.mock.calls).toEqual([[]])
   })
 })

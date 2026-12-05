@@ -8,6 +8,16 @@ import {
   subscribeNativeDragPositions,
 } from '@/lib/native-drag-bridge'
 
+const FIRST_TARGET_X = 10
+const JITTER_X = 11
+const SECOND_TARGET_X = 50
+const OUTSIDE_WINDOW_X = 999
+const TARGET_Y = 20
+const DRAG_STEP_ONE_Y = 21
+const DRAG_STEP_TWO_Y = 22
+const DRAG_FURTHER_Y = 25
+const TITLE_BAR_HEIGHT = 32
+
 /**
  * jsdom has no layout, so `elementFromPoint` is scripted per test: each x maps to
  * the element standing at that spot.
@@ -54,11 +64,11 @@ describe('native drag bridge', () => {
     const row = target('row')
     const events: string[] = []
     record(row, events)
-    hitTest({ 10: row })
+    hitTest({ [FIRST_TARGET_X]: row })
 
     beginNativeDragBridge()
-    await emitPosition(10, 20)
-    await emitPosition(10, 25)
+    await emitPosition(FIRST_TARGET_X, TARGET_Y)
+    await emitPosition(FIRST_TARGET_X, DRAG_FURTHER_Y)
 
     expect(events).toEqual(['row:dragenter', 'row:dragover', 'row:dragover'])
   })
@@ -72,14 +82,14 @@ describe('native drag bridge', () => {
     const hits: number[] = []
     mockElementFromPoint((pointerX: number, pointerY: number) => {
       hits.push(pointerY)
-      const isTitleBarCorrectedHit = pointerX === 10 && pointerY === 20
+      const isTitleBarCorrectedHit = pointerX === FIRST_TARGET_X && pointerY === TARGET_Y
       return isTitleBarCorrectedHit ? row : null
     })
 
     beginNativeDragBridge()
-    await emitPosition(10, 20, { windowChromeHeight: 32 })
+    await emitPosition(FIRST_TARGET_X, TARGET_Y, { windowChromeHeight: TITLE_BAR_HEIGHT })
 
-    expect(hits).toEqual([20])
+    expect(hits).toEqual([TARGET_Y])
     expect(events).toEqual(['row:dragenter', 'row:dragover'])
   })
 
@@ -89,12 +99,12 @@ describe('native drag bridge', () => {
     const events: string[] = []
     record(first, events)
     record(second, events)
-    hitTest({ 10: first, 50: second })
+    hitTest({ [FIRST_TARGET_X]: first, [SECOND_TARGET_X]: second })
 
     beginNativeDragBridge()
-    await emitPosition(10, 20)
+    await emitPosition(FIRST_TARGET_X, TARGET_Y)
     events.length = 0
-    await emitPosition(50, 20)
+    await emitPosition(SECOND_TARGET_X, TARGET_Y)
 
     expect(events).toEqual(['first:dragleave', 'second:dragenter', 'second:dragover'])
   })
@@ -109,13 +119,13 @@ describe('native drag bridge', () => {
     const rerendered = target('row')
     rerendered.dataset.entryId = 'Alpha'
     record(rerendered, events)
-    hitTest({ 10: row, 11: rerendered })
+    hitTest({ [FIRST_TARGET_X]: row, [JITTER_X]: rerendered })
 
     beginNativeDragBridge()
-    await emitPosition(10, 20)
+    await emitPosition(FIRST_TARGET_X, TARGET_Y)
     row.remove()
     events.length = 0
-    await emitPosition(11, 20)
+    await emitPosition(JITTER_X, TARGET_Y)
 
     expect(events).toEqual(['row:dragover'])
   })
@@ -126,14 +136,14 @@ describe('native drag bridge', () => {
     row.append(label)
     const events: string[] = []
     record(row, events)
-    hitTest({ 10: row, 11: label })
+    hitTest({ [FIRST_TARGET_X]: row, [JITTER_X]: label })
 
     beginNativeDragBridge()
-    await emitPosition(10, 20)
+    await emitPosition(FIRST_TARGET_X, TARGET_Y)
     events.length = 0
     // Sub-pixel jitter over the same row resolves to the row, then its text span.
-    await emitPosition(11, 20)
-    await emitPosition(10, 20)
+    await emitPosition(JITTER_X, TARGET_Y)
+    await emitPosition(FIRST_TARGET_X, TARGET_Y)
 
     // Only dragover — a leave/enter pair here clears and re-sets the drop
     // highlight, which reads as flicker at 60 Hz.
@@ -150,11 +160,11 @@ describe('native drag bridge', () => {
     second.addEventListener('dragenter', (event) => {
       related.push((event as MouseEvent).relatedTarget)
     })
-    hitTest({ 10: first, 50: second })
+    hitTest({ [FIRST_TARGET_X]: first, [SECOND_TARGET_X]: second })
 
     beginNativeDragBridge()
-    await emitPosition(10, 20)
-    await emitPosition(50, 20)
+    await emitPosition(FIRST_TARGET_X, TARGET_Y)
+    await emitPosition(SECOND_TARGET_X, TARGET_Y)
 
     // Drop handlers use relatedTarget to tell a real exit from an internal move.
     expect(related).toEqual([second, first])
@@ -164,10 +174,10 @@ describe('native drag bridge', () => {
     const row = target('row')
     const events: string[] = []
     record(row, events)
-    hitTest({ 10: row })
+    hitTest({ [FIRST_TARGET_X]: row })
 
     beginNativeDragBridge()
-    await emitPosition(10, 20)
+    await emitPosition(FIRST_TARGET_X, TARGET_Y)
     events.length = 0
     endNativeDragBridge()
 
@@ -178,12 +188,12 @@ describe('native drag bridge', () => {
     const row = target('row')
     const events: string[] = []
     record(row, events)
-    hitTest({ 10: row, 999: null })
+    hitTest({ [FIRST_TARGET_X]: row, [OUTSIDE_WINDOW_X]: null })
 
     beginNativeDragBridge()
-    await emitPosition(10, 20)
+    await emitPosition(FIRST_TARGET_X, TARGET_Y)
     // Pointer left the webview — this is a drop into another application.
-    await emitPosition(999, 20)
+    await emitPosition(OUTSIDE_WINDOW_X, TARGET_Y)
     events.length = 0
     endNativeDragBridge()
 
@@ -194,11 +204,11 @@ describe('native drag bridge', () => {
     const row = target('row')
     const events: string[] = []
     record(row, events)
-    hitTest({ 10: row })
+    hitTest({ [FIRST_TARGET_X]: row })
 
     beginNativeDragBridge()
     endNativeDragBridge()
-    await emitPosition(10, 20)
+    await emitPosition(FIRST_TARGET_X, TARGET_Y)
 
     expect(events).toEqual([])
   })
@@ -209,13 +219,13 @@ describe('native drag bridge', () => {
     row.addEventListener('dragover', (event) => {
       seen.push((event as MouseEvent).metaKey)
     })
-    hitTest({ 10: row })
+    hitTest({ [FIRST_TARGET_X]: row })
 
     beginNativeDragBridge()
-    await emitPosition(10, 20)
+    await emitPosition(FIRST_TARGET_X, TARGET_Y)
     // Cmd goes down partway through the gesture.
-    await emitPosition(10, 21, { metaKey: true })
-    await emitPosition(10, 22)
+    await emitPosition(FIRST_TARGET_X, DRAG_STEP_ONE_Y, { metaKey: true })
+    await emitPosition(FIRST_TARGET_X, DRAG_STEP_TWO_Y)
 
     expect(seen).toEqual([false, true, false])
   })
@@ -226,11 +236,11 @@ describe('native drag bridge', () => {
     row.addEventListener('drop', (event) => {
       dropMeta = (event as MouseEvent).metaKey
     })
-    hitTest({ 10: row })
+    hitTest({ [FIRST_TARGET_X]: row })
 
     beginNativeDragBridge()
-    await emitPosition(10, 20)
-    await emitPosition(10, 21, { metaKey: true })
+    await emitPosition(FIRST_TARGET_X, TARGET_Y)
+    await emitPosition(FIRST_TARGET_X, DRAG_STEP_ONE_Y, { metaKey: true })
     endNativeDragBridge()
 
     // Copy-vs-move is decided at drop time, so the last known state is the one
@@ -248,10 +258,10 @@ describe('native drag bridge', () => {
         dropEffect = transfer.dropEffect
       }
     })
-    hitTest({ 10: row })
+    hitTest({ [FIRST_TARGET_X]: row })
 
     beginNativeDragBridge()
-    await emitPosition(10, 20)
+    await emitPosition(FIRST_TARGET_X, TARGET_Y)
 
     expect(dropEffect).toBe('move')
   })

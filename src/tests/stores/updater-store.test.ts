@@ -19,6 +19,10 @@ import {
 import { ipc } from '@/tests/ipc-mock'
 
 const WINDOWS_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'
+const UP_TO_DATE_RESET_MS = 4_000
+const LATEST_UPDATE_RID = 7
+const ONE_HOUR_MS = 3_600_000
+const ONE_WEEK_MS = 604_800_000
 
 function serveUpdateCheck(metadata: UpdateMetadataFixture | null) {
   const check = vi.fn(() => metadata)
@@ -77,7 +81,7 @@ describe('updater-store', () => {
     await useUpdaterStore.getState().checkForUpdate(true)
     expect(useUpdaterStore.getState().outcome.status).toBe('up-to-date')
 
-    await vi.advanceTimersByTimeAsync(4_000)
+    await vi.advanceTimersByTimeAsync(UP_TO_DATE_RESET_MS)
     expect(useUpdaterStore.getState().outcome.status).toBe('idle')
   })
 
@@ -135,13 +139,12 @@ describe('updater-store', () => {
 
   it('rechecks and installs the latest available update', async () => {
     const cachedUpdate = appUpdate()
-    const latestRid = 7
     useUpdaterStore.getState().setAvailable(cachedUpdate, AVAILABLE_UPDATE_SUMMARY)
-    serveUpdateCheck(updateMetadata({ rid: latestRid, version: '0.3.0' }))
+    serveUpdateCheck(updateMetadata({ rid: LATEST_UPDATE_RID, version: '0.3.0' }))
     const install = recordInstalls()
 
     await useUpdaterStore.getState().downloadAndInstall()
-    expect(install).toHaveBeenCalledWith(expect.objectContaining({ rid: latestRid }))
+    expect(install).toHaveBeenCalledWith(expect.objectContaining({ rid: LATEST_UPDATE_RID }))
     expect(cachedUpdate.downloadAndInstall).not.toHaveBeenCalled()
     expect(useUpdaterStore.getState().outcome).toMatchObject({
       update: { version: '0.3.0' },
@@ -198,14 +201,15 @@ describe('updater-store', () => {
 
     useUpdaterStore.getState().startPeriodicCheck()
     await vi.advanceTimersByTimeAsync(0)
-    expect(check).toHaveBeenCalledTimes(1)
+    const firstCheckCalls = [...check.mock.calls]
+    expect(firstCheckCalls).toEqual([[expect.any(Object)]])
 
-    await vi.advanceTimersByTimeAsync(3_600_000)
-    expect(check).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(ONE_HOUR_MS)
+    expect(check.mock.calls).toEqual([[expect.any(Object)], [expect.any(Object)]])
 
     useUpdaterStore.getState().stopPeriodicCheck()
-    await vi.advanceTimersByTimeAsync(3_600_000)
-    expect(check).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(ONE_HOUR_MS)
+    expect(check.mock.calls).toEqual([[expect.any(Object)], [expect.any(Object)]])
   })
 
   it('checks once but does not schedule polling when cadence is off', async () => {
@@ -214,10 +218,10 @@ describe('updater-store', () => {
 
     useUpdaterStore.getState().restartPeriodicCheck()
     await vi.advanceTimersByTimeAsync(0)
-    expect(check).toHaveBeenCalledTimes(1)
+    expect(check.mock.calls).toEqual([[expect.any(Object)]])
 
-    await vi.advanceTimersByTimeAsync(604_800_000)
-    expect(check).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(ONE_WEEK_MS)
+    expect(check.mock.calls).toEqual([[expect.any(Object)]])
   })
 
   it('exposes setStatus and dismiss helpers', () => {

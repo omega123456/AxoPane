@@ -2,6 +2,10 @@ import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { useDelayedFlag } from '@/lib/use-delayed-flag'
 
+const FLAG_DELAY_MS = 1000
+const JUST_BEFORE_DELAY_MS = 999
+const HALF_DELAY_MS = 500
+
 beforeEach(() => {
   vi.useFakeTimers()
 })
@@ -11,12 +15,12 @@ afterEach(() => {
 })
 
 it('stays false until the value has been true for the full delay', () => {
-  const { result } = renderHook(() => useDelayedFlag(true, 1000))
+  const { result } = renderHook(() => useDelayedFlag(true, FLAG_DELAY_MS))
 
   expect(result.current).toBe(false)
 
   act(() => {
-    vi.advanceTimersByTime(999)
+    vi.advanceTimersByTime(JUST_BEFORE_DELAY_MS)
   })
   expect(result.current).toBe(false)
 
@@ -27,28 +31,28 @@ it('stays false until the value has been true for the full delay', () => {
 })
 
 it('never turns true when the value clears before the delay elapses', () => {
-  const { result, rerender } = renderHook(({ value }) => useDelayedFlag(value, 1000), {
+  const { result, rerender } = renderHook(({ value }) => useDelayedFlag(value, FLAG_DELAY_MS), {
     initialProps: { value: true },
   })
 
   act(() => {
-    vi.advanceTimersByTime(500)
+    vi.advanceTimersByTime(HALF_DELAY_MS)
   })
   rerender({ value: false })
 
   act(() => {
-    vi.advanceTimersByTime(1000)
+    vi.advanceTimersByTime(FLAG_DELAY_MS)
   })
   expect(result.current).toBe(false)
 })
 
 it('turns false immediately when the value clears after the delay', () => {
-  const { result, rerender } = renderHook(({ value }) => useDelayedFlag(value, 1000), {
+  const { result, rerender } = renderHook(({ value }) => useDelayedFlag(value, FLAG_DELAY_MS), {
     initialProps: { value: true },
   })
 
   act(() => {
-    vi.advanceTimersByTime(1000)
+    vi.advanceTimersByTime(FLAG_DELAY_MS)
   })
   expect(result.current).toBe(true)
 

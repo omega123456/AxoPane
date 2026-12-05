@@ -15,3 +15,12 @@ pub const LEFT_PANE: &str = "left";
 pub const LEFT_TAB: &str = "left-1";
 pub const RIGHT_PANE: &str = "right";
 pub const RIGHT_TAB: &str = "right-1";
+
+pub const FIXTURE_NETWORK_ROOT: &str = if cfg!(windows) {
+    "Z:\\"
+} else {
+    "/Volumes/fixture-network"
+};
+
+pub const UNIX_EPOCH_FILETIME_TICKS: u64 = 116_444_736_000_000_000;
+pub const FILETIME_TICKS_PER_SECOND: u64 = 10_000_000;

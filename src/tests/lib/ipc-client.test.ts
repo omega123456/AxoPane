@@ -37,6 +37,7 @@ import { invokePlaywrightCommand, listenPlaywrightEvent } from '@/lib/ipc/playwr
 import type { DirPatchEvent, ListDirRequest } from '@/lib/types/ipc'
 import type { PlaywrightScenario } from '@/tests/playwright-fixtures'
 import { appConfig } from '@/tests/utils/config-fixtures'
+import { LEFT_TAB_ID } from '@/tests/utils/fixture-constants'
 import { volumeInfo } from '@/tests/utils/volume-fixtures'
 
 const LIST_REQUEST: ListDirRequest = {
@@ -99,7 +100,7 @@ describe('ipc client + command wrappers (Tauri IPC bridge)', () => {
     await expect(requestFolderSizes({ paths: ['C:\\x'] })).resolves.toBeUndefined()
     await expect(
       requestVisibleItemCounts({
-        context: { paneId: 'left', tabId: 'left-1', requestId: 3, path: 'C:\\x' },
+        context: { paneId: 'left', tabId: LEFT_TAB_ID, requestId: 3, path: 'C:\\x' },
         paths: ['C:\\x\\Alpha'],
       }),
     ).resolves.toBeUndefined()
@@ -136,7 +137,7 @@ describe('ipc client + command wrappers (Tauri IPC bridge)', () => {
     echoSavedConfig()
     await expect(
       sortActiveItems({
-        context: { paneId: 'left', tabId: 'left-1', requestId: 4, path: 'C:\\x' },
+        context: { paneId: 'left', tabId: LEFT_TAB_ID, requestId: 4, path: 'C:\\x' },
         sortDirection: 'desc',
         filter: '',
         showHidden: false,
@@ -176,10 +177,10 @@ describe('ipc client + command wrappers (Tauri IPC bridge)', () => {
     const handler = vi.fn()
     const unlisten = await subscribeToEvent('dir://patch', handler)
     ipc.emit('dir://patch', EMPTY_WATCH_PATCH)
-    expect(handler).toHaveBeenCalledOnce()
+    expect(handler.mock.calls).toEqual([[EMPTY_WATCH_PATCH]])
     unlisten()
     ipc.emit('dir://patch', EMPTY_WATCH_PATCH)
-    expect(handler).toHaveBeenCalledOnce()
+    expect(handler.mock.calls).toEqual([[EMPTY_WATCH_PATCH]])
   })
 
   it('exposes typed event subscription helpers', async () => {

@@ -33,6 +33,8 @@ const BARRIER_PANE: &str = "names-barrier";
 const BARRIER_FOLDER: &str = "s";
 const SMALL_OVERLAY_FOLDERS: usize = 8;
 
+pub const MAC_ALWAYS_SKIPPED: [&str; 3] = ["/System/Volumes", "/Volumes", "/dev"];
+
 pub const SMALL_OVERLAY: OverlayThreshold = OverlayThreshold {
     folders: SMALL_OVERLAY_FOLDERS,
     name_bytes: OVERLAY_THRESHOLD_BYTES,

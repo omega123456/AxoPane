@@ -1,3 +1,4 @@
+use crate::common::FIXTURE_NETWORK_ROOT;
 use axopane_lib::volumes::{
     MountEntry, VolumeInfo, add_network_mount_if_missing, list_volumes, path_is_network,
 };
@@ -15,7 +16,7 @@ fn enumerates_test_fixture_volumes_under_test_utils() {
         assert_eq!(volumes[1].mount_root, "D:\\");
         assert!(!volumes[1].is_network);
         assert!(volumes[1].is_removable);
-        assert_eq!(volumes[2].mount_root, "Z:\\");
+        assert_eq!(volumes[2].mount_root, FIXTURE_NETWORK_ROOT);
         assert!(volumes[2].is_network);
         assert!(!volumes[2].is_removable);
     } else {
@@ -24,7 +25,7 @@ fn enumerates_test_fixture_volumes_under_test_utils() {
         assert_eq!(volumes[0].label, "Fixture Root");
         assert!(!volumes[0].is_network);
         assert!(!volumes[0].is_removable);
-        assert_eq!(volumes[1].mount_root, "/Volumes/fixture-network");
+        assert_eq!(volumes[1].mount_root, FIXTURE_NETWORK_ROOT);
         assert!(volumes[1].is_network);
         assert!(!volumes[1].is_removable);
         assert_eq!(volumes[2].mount_root, "/Volumes/Untitled");
@@ -118,12 +119,21 @@ fn adds_missing_network_mounts_from_filesystem_type() {
         },
     ));
 
-    assert_eq!(volumes.len(), 3);
-    assert_eq!(volumes[1].mount_root, "/Volumes/team-share");
+    let mount_roots: Vec<&str> = volumes
+        .iter()
+        .map(|volume| volume.mount_root.as_str())
+        .collect();
+    assert_eq!(
+        mount_roots,
+        vec![
+            volumes[0].mount_root.as_str(),
+            "/Volumes/team-share",
+            "/Volumes/build-cache",
+        ]
+    );
     assert_eq!(volumes[1].label, "team-share");
     assert!(volumes[1].is_network);
     assert!(!volumes[1].is_removable);
-    assert_eq!(volumes[2].mount_root, "/Volumes/build-cache");
     assert_eq!(volumes[2].label, "build-cache");
     assert!(volumes[2].is_network);
 }
@@ -158,5 +168,9 @@ fn skips_duplicate_or_local_supplemental_mounts() {
         },
     ));
 
-    assert_eq!(volumes.len(), 1);
+    let remaining_roots: Vec<&str> = volumes
+        .iter()
+        .map(|volume| volume.mount_root.as_str())
+        .collect();
+    assert_eq!(remaining_roots, vec!["/Volumes/team-share"]);
 }

@@ -113,7 +113,8 @@ describe('config-store', () => {
   it('inserts a forward-dragged favourite before the targeted row', async () => {
     echoSavedConfig()
     useConfigStore.setState({ favourites: ['C:\\A', 'C:\\B', 'C:\\C'] })
-    await useConfigStore.getState().reorderFavourite('C:\\A', 2)
+    const targetSlotIndex = 2
+    await useConfigStore.getState().reorderFavourite('C:\\A', targetSlotIndex)
     expect(useConfigStore.getState().favourites).toEqual(['C:\\B', 'C:\\A', 'C:\\C'])
   })
 

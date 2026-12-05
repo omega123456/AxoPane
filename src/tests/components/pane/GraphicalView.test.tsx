@@ -8,10 +8,16 @@ import { createPane } from '@/stores/panes/pane-state'
 import { mockGridViewport, type Restore } from '@/tests/utils/dom-stubs'
 import { fileRowActions } from '@/tests/utils/file-row-actions'
 import { fileEntry } from '@/tests/utils/entry-fixtures'
+import { TEST_ROOT, windowsChildPath } from '@/tests/utils/fixture-constants'
+
+const DEFAULT_ENTRY_COUNT = 10
+const VIRTUALIZED_ENTRY_COUNT = 200
+const MODE_SWITCH_ENTRY_COUNT = 20
+const LAST_DEFAULT_ENTRY_INDEX = 9
 
 function entries(count: number): DirectoryEntry[] {
   return Array.from({ length: count }, (_, index) =>
-    fileEntry(`C:\\root\\Entry ${index}`, {
+    fileEntry(windowsChildPath(TEST_ROOT, `Entry ${index}`), {
       id: `entry-${index}`,
       name: `Entry ${index}`,
       sizeBytes: index,
@@ -19,9 +25,12 @@ function entries(count: number): DirectoryEntry[] {
   )
 }
 
-function pane(items = entries(10), focusedEntryId: string | null = null): PaneState {
+function pane(
+  items = entries(DEFAULT_ENTRY_COUNT),
+  focusedEntryId: string | null = null,
+): PaneState {
   return {
-    ...createPane('left', 'Left', 'C:\\root'),
+    ...createPane('left', 'Left', TEST_ROOT),
     entries: items,
     focusedEntryId: focusedEntryId,
   }
@@ -84,16 +93,20 @@ describe('GraphicalView', () => {
   })
 
   it('bounds mounted cards to complete visible and overscanned visual rows and reports the entry range', async () => {
-    const { onVisibleRangeChange } = renderView({ pane: pane(entries(200)) })
+    const { onVisibleRangeChange } = renderView({ pane: pane(entries(VIRTUALIZED_ENTRY_COUNT)) })
     await waitFor(() => expect(onVisibleRangeChange).toHaveBeenCalled())
-    expect(screen.getAllByRole('gridcell').length).toBeLessThan(200)
+    const mountedLabels = screen
+      .getAllByRole('gridcell')
+      .map((cell) => cell.getAttribute('aria-label'))
+    expect(mountedLabels).toContain('Entry 0')
+    expect(mountedLabels).not.toContain(`Entry ${VIRTUALIZED_ENTRY_COUNT - 1}`)
     expect(onVisibleRangeChange.mock.calls.at(-1)?.[0].startIndex).toBe(0)
   })
 
   it('reports the true thumbnail viewport separately from two-row prefetch', async () => {
     const onThumbnailRangeChange = vi.fn()
     renderView({
-      pane: pane(entries(200)),
+      pane: pane(entries(VIRTUALIZED_ENTRY_COUNT)),
       mode: 'thumbnails',
       onThumbnailRangeChange: onThumbnailRangeChange,
     })
@@ -108,7 +121,7 @@ describe('GraphicalView', () => {
   })
 
   it('invalidates fixed row measurements when the graphical mode changes', async () => {
-    const view = renderView({ pane: pane(entries(20)) })
+    const view = renderView({ pane: pane(entries(MODE_SWITCH_ENTRY_COUNT)) })
     await waitFor(() =>
       expect(screen.getByRole('gridcell', { name: 'Entry 3' }).closest('[role="row"]')).toHaveStyle(
         {
@@ -118,7 +131,7 @@ describe('GraphicalView', () => {
     )
     view.rerender(
       <GraphicalView
-        pane={pane(entries(20))}
+        pane={pane(entries(MODE_SWITCH_ENTRY_COUNT))}
         mode="thumbnails"
         isActivePane
         selectedIds={new Set()}
@@ -144,7 +157,7 @@ describe('GraphicalView', () => {
     const onKeyboardMove = vi.fn()
     const { onFocusEntry } = renderView({
       ref: handle,
-      pane: pane(entries(10), 'entry-4'),
+      pane: pane(entries(DEFAULT_ENTRY_COUNT), 'entry-4'),
       onKeyboardMove: onKeyboardMove,
     })
     const grid = screen.getByRole('grid')
@@ -153,6 +166,6 @@ describe('GraphicalView', () => {
     expect(onFocusEntry).toHaveBeenCalledWith('entry-7')
     expect(onKeyboardMove).toHaveBeenCalledWith('entry-7', 'down')
     expect(handle.current?.getVisibleRowCount()).toBeGreaterThanOrEqual(1)
-    expect(() => handle.current?.scrollToEntry(9)).not.toThrow()
+    expect(() => handle.current?.scrollToEntry(LAST_DEFAULT_ENTRY_INDEX)).not.toThrow()
   })
 })

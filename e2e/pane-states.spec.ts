@@ -121,7 +121,9 @@ test('tab drag across panes', async ({ page }) => {
     rightTabs.getByRole('tab').last(),
   )
   await page.mouse.up()
-  await expect(rightTabs.getByRole('tab')).toHaveCount(3)
+  await expect
+    .poll(async () => (await rightTabs.getByRole('tab').allTextContents()).sort())
+    .toEqual(['Omega', 'Omega', 'review'])
 })
 
 test('tab drag that would empty a pane is refused', async ({ page }) => {
@@ -130,7 +132,7 @@ test('tab drag that would empty a pane is refused', async ({ page }) => {
   const target = page.getByRole('group', { name: 'Right pane tabs' }).getByRole('tab').first()
   await pressAndDragInWholePixelSteps(page, leftTabs.getByRole('tab'), target)
   await page.mouse.up()
-  await expect(leftTabs.getByRole('tab')).toHaveCount(1)
+  await expect(leftTabs.getByRole('tab')).toHaveText(['Omega'])
 })
 
 test('tab context menu', async ({ page }) => {

@@ -5,11 +5,15 @@ describe('custom icons', () => {
   it('renders the single-pane glyph', () => {
     const { container } = render(<SinglePaneIcon className="h-4 w-4" />)
     expect(container.querySelector('svg')).toBeInTheDocument()
-    expect(container.querySelectorAll('rect')).toHaveLength(1)
+    expect(
+      Array.from(container.querySelectorAll('rect')).map((rect) => rect.getAttribute('x')),
+    ).toEqual(['2'])
   })
 
   it('renders the dual-pane glyph with two rects', () => {
     const { container } = render(<DualPaneIcon className="h-4 w-4" />)
-    expect(container.querySelectorAll('rect')).toHaveLength(2)
+    expect(
+      Array.from(container.querySelectorAll('rect')).map((rect) => rect.getAttribute('x')),
+    ).toEqual(['2', '8.8'])
   })
 })

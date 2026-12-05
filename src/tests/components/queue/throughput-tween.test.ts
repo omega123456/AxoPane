@@ -13,21 +13,33 @@ import {
 
 const FIRST = { percent: 0, rate: 10 }
 const SECOND = { percent: 50, rate: 30 }
+const QUARTER_PROGRESS = 0.25
+const QUARTER_CUBIC_EASE = 0.0625
+const HALF_PROGRESS = 0.5
+const INTERPOLATION_START = 10
+const INTERPOLATION_END = 30
+const INTERPOLATION_MIDPOINT = 20
+const TWEEN_DURATION_MS = 480
+const HALF_ELAPSED_MS = 240
+const OVER_DURATION_ELAPSED_MS = 960
+const NEGATIVE_ELAPSED_MS = -5
 
 describe('throughput tween', () => {
   it('eases and interpolates between endpoints', () => {
     expect(easeInOutCubic(0)).toBe(0)
-    expect(easeInOutCubic(0.25)).toBeCloseTo(0.0625)
+    expect(easeInOutCubic(QUARTER_PROGRESS)).toBeCloseTo(QUARTER_CUBIC_EASE)
     expect(easeInOutCubic(1)).toBe(1)
     expect(easeOutCubic(1)).toBe(1)
-    expect(interpolate(10, 30, 0.5)).toBe(20)
+    expect(interpolate(INTERPOLATION_START, INTERPOLATION_END, HALF_PROGRESS)).toBe(
+      INTERPOLATION_MIDPOINT,
+    )
   })
 
   it('clamps animation progress and snaps under reduced motion', () => {
-    expect(animationProgress(240, 480, false)).toBe(0.5)
-    expect(animationProgress(960, 480, false)).toBe(1)
-    expect(animationProgress(-5, 480, false)).toBe(0)
-    expect(animationProgress(0, 480, true)).toBe(1)
+    expect(animationProgress(HALF_ELAPSED_MS, TWEEN_DURATION_MS, false)).toBe(HALF_PROGRESS)
+    expect(animationProgress(OVER_DURATION_ELAPSED_MS, TWEEN_DURATION_MS, false)).toBe(1)
+    expect(animationProgress(NEGATIVE_ELAPSED_MS, TWEEN_DURATION_MS, false)).toBe(0)
+    expect(animationProgress(0, TWEEN_DURATION_MS, true)).toBe(1)
   })
 
   it('draws an appended point in from the previous point', () => {
@@ -38,7 +50,7 @@ describe('throughput tween', () => {
     expect(appended).toMatchObject({ start: FIRST, end: SECOND, progress: 0 })
     expect(tweenedSamples([FIRST, SECOND], appended)).toEqual([FIRST, FIRST])
 
-    const halfway = advancedTail(appended, appended.identity, 0.5)
+    const halfway = advancedTail(appended, appended.identity, HALF_PROGRESS)
     const [, tweened] = tweenedSamples([FIRST, SECOND], halfway)
     expect(tweened.percent).toBeGreaterThan(FIRST.percent)
     expect(tweened.percent).toBeLessThan(SECOND.percent)

@@ -17,12 +17,13 @@ use tauri::test::mock_builder;
 use crate::common::fs_fixtures::{TempTree, path_text};
 use crate::common::ipc_harness::{build_mock_app, list_request};
 use crate::common::trash::isolated_fake_trash;
-use crate::common::{LEFT_PANE, LEFT_TAB};
+use crate::common::{LEFT_PANE, LEFT_TAB, RIGHT_PANE};
 
 #[test]
 fn exposes_mock_contract_data() {
     let shell = mock::initial_shell();
-    assert_eq!(shell.panes.len(), 2);
+    let pane_ids: Vec<&str> = shell.panes.iter().map(|pane| pane.id.as_str()).collect();
+    assert_eq!(pane_ids, vec![LEFT_PANE, RIGHT_PANE]);
     assert_eq!(shell.tree_roots[0].label, "This PC");
 
     let config = mock::config();
@@ -30,7 +31,7 @@ fn exposes_mock_contract_data() {
     assert!(!config.show_hidden_files);
 
     let session = mock::session();
-    assert_eq!(session.active_pane, "left");
+    assert_eq!(session.active_pane, LEFT_PANE);
     assert_eq!(session.left_path, "C:\\Users\\Omega");
 }
 
@@ -114,8 +115,12 @@ fn list_tree_children_command_returns_directories_only() {
     })
     .expect("tree children");
 
-    assert_eq!(response.children.len(), 1);
-    assert_eq!(response.children[0].name, "Docs");
+    let child_names: Vec<&str> = response
+        .children
+        .iter()
+        .map(|child| child.name.as_str())
+        .collect();
+    assert_eq!(child_names, vec!["Docs"]);
 }
 
 #[test]

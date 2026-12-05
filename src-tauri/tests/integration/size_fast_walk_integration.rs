@@ -8,6 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::common::fs_fixtures::TempTree;
+use crate::common::size_index::MAC_ALWAYS_SKIPPED;
 use axopane_lib::resource_coordinator::parallelism::{walker_helper_budget, walker_job_threads};
 use axopane_lib::size::fast_walk::{
     DirHook, DirRecord, HelperThreadCounts, INDEX_EXCLUDED_ROOTS, Qos, WalkOptions,
@@ -238,18 +239,23 @@ fn per_directory_records_carry_direct_bytes_and_sum_to_the_total() {
 
 #[test]
 fn index_walks_stop_at_exclusions_and_device_boundaries() {
+    const EXCLUDED_BIG_FILE_BYTES: u64 = 5_000;
+    const SECOND_DEVICE_BYTES: u64 = 200;
+    const THIRD_DEVICE_BYTES: u64 = 3_000;
+
     let fixture = TempTree::new();
     let root = fixture.root();
     seed_tree(root);
     fixture.dir("Volumes/External/deep");
-    fs::write(root.join("Volumes/External/deep/big.bin"), vec![1_u8; 5000]).expect("big");
+    fs::write(
+        root.join("Volumes/External/deep/big.bin"),
+        vec![1_u8; EXCLUDED_BIG_FILE_BYTES as usize],
+    )
+    .expect("big");
 
     let index = options().with_index_boundaries();
     assert!(index.stay_on_device);
-    assert_eq!(
-        INDEX_EXCLUDED_ROOTS,
-        ["/System/Volumes", "/Volumes", "/dev"]
-    );
+    assert_eq!(INDEX_EXCLUDED_ROOTS, MAC_ALWAYS_SKIPPED);
     assert!(
         INDEX_EXCLUDED_ROOTS
             .iter()
@@ -285,7 +291,7 @@ fn index_walks_stop_at_exclusions_and_device_boundaries() {
     assert!(by_path.contains_key(&root.join("a")));
     assert_eq!(
         total.expect("total"),
-        previous_total(root) - 5000 - 200 - 3000
+        previous_total(root) - EXCLUDED_BIG_FILE_BYTES - SECOND_DEVICE_BYTES - THIRD_DEVICE_BYTES
     );
 
     // Two allowed devices (macOS 10.15–13): the Data volume's is walked, a
@@ -293,7 +299,10 @@ fn index_walks_stop_at_exclusions_and_device_boundaries() {
     let (by_path, total) = walk_with(2);
     assert!(by_path.contains_key(&root.join("a/b")));
     assert!(!by_path.contains_key(&root.join("a/b/c")));
-    assert_eq!(total.expect("total"), previous_total(root) - 5000 - 3000);
+    assert_eq!(
+        total.expect("total"),
+        previous_total(root) - EXCLUDED_BIG_FILE_BYTES - THIRD_DEVICE_BYTES
+    );
 }
 
 #[test]

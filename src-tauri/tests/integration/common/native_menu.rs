@@ -2,6 +2,8 @@ use axopane_lib::native_menu::types::{LoadNativeMenuRequest, NativeMenuTargetKin
 
 pub const FIXTURE_FOLDER: &str = "C:\\fixture";
 pub const FIXTURE_FILE: &str = "C:\\fixture\\report.txt";
+pub const FIXTURE_NOTES_FILE: &str = "C:\\fixture\\notes.txt";
+pub const FIXTURE_DOCS_FOLDER: &str = "C:\\fixture\\docs";
 const WINDOWS_SEPARATOR: char = '\\';
 
 fn parent_of(path: &str) -> String {

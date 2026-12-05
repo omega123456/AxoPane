@@ -8,6 +8,7 @@ import type {
 } from '@/lib/types/ipc'
 
 const scope = { paneId: 'left', tabId: 'tab-1', path: 'C:\\files', mode: 'thumbnails' as const }
+const SECOND_REVISION = 2
 const candidate: ThumbnailCandidateRequest = {
   path: 'C:\\files\\photo.png',
   modifiedUnixSeconds: 20,
@@ -45,12 +46,11 @@ describe('thumbnail store', () => {
     }))
     ipc.override('request_thumbnails', request)
     await useThumbnailStore.getState().setVisibleCandidates(scope, [candidate, candidate])
-    expect(request).toHaveBeenCalledOnce()
-    expect(request.mock.calls[0]?.[0].candidates).toEqual([candidate])
+    expect(request.mock.calls.map(([payload]) => payload.candidates)).toEqual([[candidate]])
 
     useThumbnailStore.getState().applyThumbnailResults([result()])
     await useThumbnailStore.getState().setVisibleCandidates(scope, [candidate])
-    expect(request).toHaveBeenCalledOnce()
+    expect(request.mock.calls.map(([payload]) => payload.candidates)).toEqual([[candidate]])
     expect(useThumbnailStore.getState().getRecord(candidate)?.dataUrl).toBe(result().dataUrl)
   })
 
@@ -100,7 +100,10 @@ describe('thumbnail store', () => {
     expect(useThumbnailStore.getState().scopes).toMatchObject({
       [`${scope.paneId}\u0000${scope.tabId}`]: { path: nextScope.path, revision: 2 },
     })
-    expect(request.mock.calls.slice(1).map(([payload]) => payload.revision)).toEqual([2, 1])
+    expect(request.mock.calls.slice(1).map(([payload]) => payload.revision)).toEqual([
+      SECOND_REVISION,
+      1,
+    ])
   })
 
   it('rejects stale context and fingerprint results without cache mutation', async () => {
@@ -133,7 +136,6 @@ describe('thumbnail store', () => {
     await useThumbnailStore
       .getState()
       .setVisibleCandidates({ ...scope, path: 'C:\\files-2' }, [candidate])
-    expect(request).toHaveBeenCalledTimes(2)
-    expect(request.mock.calls[1]?.[0].candidates).toEqual([])
+    expect(request.mock.calls.map(([payload]) => payload.candidates)).toEqual([[candidate], []])
   })
 })

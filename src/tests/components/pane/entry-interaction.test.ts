@@ -6,6 +6,9 @@ import { MIDDLE_MOUSE_BUTTON, PRIMARY_MOUSE_BUTTON } from '@/lib/mouse-buttons'
 import { fileRowActions } from '@/tests/utils/file-row-actions'
 import { directoryEntry } from '@/tests/utils/entry-fixtures'
 
+const DOUBLE_CLICK_DETAIL = 2
+const CLICK_TIMESTAMP = 42
+
 const FOLDER: DirectoryEntry = directoryEntry('/root/Folder', {
   id: 'folder-id',
   iconDataUrl: null,
@@ -14,8 +17,8 @@ const FOLDER: DirectoryEntry = directoryEntry('/root/Folder', {
 function mouseEvent(button: number) {
   return {
     button: button,
-    detail: 2,
-    timeStamp: 42,
+    detail: DOUBLE_CLICK_DETAIL,
+    timeStamp: CLICK_TIMESTAMP,
     preventDefault: vi.fn(),
   } as unknown as MouseEvent<HTMLDivElement> & { preventDefault: ReturnType<typeof vi.fn> }
 }
@@ -41,7 +44,11 @@ describe('entryInteractionProps', () => {
     expect(actions.onDragOver).toHaveBeenCalledWith('folder-id', dragEvent)
     expect(actions.onDragLeave).toHaveBeenCalledWith('folder-id')
     expect(actions.onDrop).toHaveBeenCalledWith('folder-id', dragEvent)
-    expect(actions.onActivate).toHaveBeenCalledWith('folder-id', 2, 42)
+    expect(actions.onActivate).toHaveBeenCalledWith(
+      'folder-id',
+      DOUBLE_CLICK_DETAIL,
+      CLICK_TIMESTAMP,
+    )
     expect(actions.onClick).toHaveBeenCalledWith('folder-id', clickEvent)
     expect(actions.onContextMenu).toHaveBeenCalledWith('folder-id', clickEvent)
     expect(props.onDragEnd).toBe(actions.onDragEnd)
@@ -60,6 +67,6 @@ describe('entryInteractionProps', () => {
 
     props.onAuxClick(middleClick)
     expect(actions.onMiddleClick).toHaveBeenCalledWith('folder-id')
-    expect(middleClick.preventDefault).toHaveBeenCalledOnce()
+    expect(middleClick.preventDefault.mock.calls).toEqual([[]])
   })
 })

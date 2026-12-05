@@ -62,8 +62,9 @@ describe('cardHighlightClass', () => {
 
 describe('itemCountLabel', () => {
   it('pluralises counted folders and dashes uncounted ones', () => {
+    const multipleItems = 3
     expect(itemCountLabel(1)).toBe('1 item')
-    expect(itemCountLabel(3)).toBe('3 items')
+    expect(itemCountLabel(multipleItems)).toBe('3 items')
     expect(itemCountLabel(null)).toBe('—')
   })
 })

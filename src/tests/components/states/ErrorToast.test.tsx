@@ -5,6 +5,9 @@ import { ErrorToast } from '@/components/states/ErrorToast'
 import { useActionDialogStore } from '@/stores/action-dialog-store'
 import { useErrorToastStore } from '@/stores/error-toast-store'
 
+const TOAST_AUTO_DISMISS_MS = 6_000
+const HALF_AUTO_DISMISS_MS = 3_000
+
 beforeEach(() => {
   act(() => {
     useErrorToastStore.getState().dismiss()
@@ -56,7 +59,7 @@ describe('ErrorToast', () => {
     expect(screen.getByRole('alert')).toBeInTheDocument()
 
     act(() => {
-      vi.advanceTimersByTime(6_000)
+      vi.advanceTimersByTime(TOAST_AUTO_DISMISS_MS)
     })
     expect(useErrorToastStore.getState().message).toBeNull()
     vi.useRealTimers()
@@ -69,18 +72,18 @@ describe('ErrorToast', () => {
       useErrorToastStore.getState().show('first')
     })
     act(() => {
-      vi.advanceTimersByTime(3_000)
+      vi.advanceTimersByTime(HALF_AUTO_DISMISS_MS)
     })
     act(() => {
       useErrorToastStore.getState().show('second')
     })
     act(() => {
-      vi.advanceTimersByTime(3_000)
+      vi.advanceTimersByTime(HALF_AUTO_DISMISS_MS)
     })
     expect(useErrorToastStore.getState().message).toBe('second')
 
     act(() => {
-      vi.advanceTimersByTime(3_000)
+      vi.advanceTimersByTime(HALF_AUTO_DISMISS_MS)
     })
     expect(useErrorToastStore.getState().message).toBeNull()
     vi.useRealTimers()

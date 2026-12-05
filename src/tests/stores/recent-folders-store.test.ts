@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { MAX_RECENT_FOLDERS, useRecentFoldersStore } from '@/stores/recent-folders-store'
 
+const EXTRA_FOLDERS = 5
+const HYDRATED_OVERSIZED_COUNT = 30
+
 const store = () => useRecentFoldersStore.getState()
 
 beforeEach(() => {
@@ -23,13 +26,23 @@ describe('recent folders store', () => {
   })
 
   it('caps the list when recording and hydrating', () => {
-    for (let index = 0; index < MAX_RECENT_FOLDERS + 5; index += 1) {
+    const totalRecorded = MAX_RECENT_FOLDERS + EXTRA_FOLDERS
+    for (let index = 0; index < totalRecorded; index += 1) {
       store().record(`/folder-${index}`)
     }
-    expect(store().folders).toHaveLength(MAX_RECENT_FOLDERS)
-    expect(store().folders[0]).toBe(`/folder-${MAX_RECENT_FOLDERS + 4}`)
+    const expectedRecorded = Array.from(
+      { length: MAX_RECENT_FOLDERS },
+      (_, offset) => `/folder-${totalRecorded - 1 - offset}`,
+    )
+    expect(store().folders).toEqual(expectedRecorded)
 
-    store().hydrate(Array.from({ length: 30 }, (_, index) => `/saved-${index}`))
-    expect(store().folders).toHaveLength(MAX_RECENT_FOLDERS)
+    store().hydrate(
+      Array.from({ length: HYDRATED_OVERSIZED_COUNT }, (_, index) => `/saved-${index}`),
+    )
+    const expectedHydrated = Array.from(
+      { length: MAX_RECENT_FOLDERS },
+      (_, index) => `/saved-${index}`,
+    )
+    expect(store().folders).toEqual(expectedHydrated)
   })
 })

@@ -11,6 +11,9 @@ use axopane_lib::size::everything::{EverythingQuery, EverythingQueryResult, Ever
 
 use crate::common::search::{WITH_HIDDEN, everything_row, never_control, parse_windows};
 
+const EVERYTHING_RESULT_CAP: u32 = 5_000;
+const EVERYTHING_RESULT_CAP_USIZE: usize = EVERYTHING_RESULT_CAP as usize;
+
 type Respond = dyn Fn(&EverythingQuery) -> Result<EverythingQueryResult, SearchError> + Send + Sync;
 
 /// An Everything source answered by a closure, recording every query.
@@ -106,8 +109,8 @@ fn passes_run_strictest_first_and_merge_without_duplicates() {
     assert!(!batch.truncated);
     assert_eq!(source.searches().len(), 3);
     let seen = source.seen.lock().unwrap();
-    assert_eq!(seen[0].max, 5_000);
-    assert_eq!(seen[1].max, 4_999);
+    assert_eq!(seen[0].max, EVERYTHING_RESULT_CAP);
+    assert_eq!(seen[1].max, EVERYTHING_RESULT_CAP - 1);
 }
 
 #[test]
@@ -131,16 +134,16 @@ fn more_matches_than_returned_mark_the_batch_truncated() {
 
 #[test]
 fn a_full_cap_stops_further_passes() {
-    let full: Vec<String> = (0..5_000)
+    let full: Vec<String> = (0..EVERYTHING_RESULT_CAP_USIZE)
         .map(|index| format!(r"C:\x\invoice-{index}"))
         .collect();
     let source = Source::new(move |_| {
         let refs: Vec<(&str, bool)> = full.iter().map(|path| (path.as_str(), false)).collect();
-        Ok(result(&refs, 5_000))
+        Ok(result(&refs, EVERYTHING_RESULT_CAP))
     });
     let batch = run(&source, "invoice").expect("batch");
     assert!(batch.truncated);
-    assert_eq!(batch.candidates.len(), 5_000);
+    assert_eq!(batch.candidates.len(), EVERYTHING_RESULT_CAP_USIZE);
     assert_eq!(source.searches().len(), 1);
 }
 

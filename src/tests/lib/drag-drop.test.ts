@@ -11,14 +11,21 @@ import {
   setDropEffect,
   type FileTransferDragPayload,
 } from '@/lib/drag-drop'
+import { TEST_ROOT, windowsChildPath } from '@/tests/utils/fixture-constants'
 
 function payload(overrides: Partial<FileTransferDragPayload> = {}): FileTransferDragPayload {
   return {
     kind: 'file-transfer',
     sourcePaneId: 'left',
-    sourceDir: 'C:\\root',
+    sourceDir: TEST_ROOT,
     items: [
-      { id: 'a', name: 'Alpha.txt', path: 'C:\\root\\Alpha.txt', isDir: false, sizeBytes: 10 },
+      {
+        id: 'a',
+        name: 'Alpha.txt',
+        path: windowsChildPath(TEST_ROOT, 'Alpha.txt'),
+        isDir: false,
+        sizeBytes: 10,
+      },
     ],
     ...overrides,
   }
@@ -30,9 +37,11 @@ describe('isSameOrDescendant', () => {
   })
 
   it('matches nested descendants but not sibling prefixes', () => {
-    expect(isSameOrDescendant('C:\\root\\sub\\deep', 'C:\\root', 'windows')).toBe(true)
+    expect(isSameOrDescendant(windowsChildPath(TEST_ROOT, 'sub\\deep'), TEST_ROOT, 'windows')).toBe(
+      true,
+    )
     // A shared textual prefix that is not a path boundary must not match.
-    expect(isSameOrDescendant('C:\\rootstuff', 'C:\\root', 'windows')).toBe(false)
+    expect(isSameOrDescendant('C:\\rootstuff', TEST_ROOT, 'windows')).toBe(false)
   })
 
   it('handles POSIX paths', () => {
@@ -118,15 +127,23 @@ describe('canDropInto', () => {
   })
 
   it('rejects dropping onto the source folder', () => {
-    expect(canDropInto(payload({ sourceDir: 'C:\\root' }), 'C:\\root', 'windows')).toBe(false)
+    expect(canDropInto(payload({ sourceDir: TEST_ROOT }), TEST_ROOT, 'windows')).toBe(false)
   })
 
   it('rejects dropping a folder into itself or its subtree', () => {
     const folder = payload({
-      items: [{ id: 'd', name: 'sub', path: 'C:\\root\\sub', isDir: true, sizeBytes: null }],
+      items: [
+        {
+          id: 'd',
+          name: 'sub',
+          path: windowsChildPath(TEST_ROOT, 'sub'),
+          isDir: true,
+          sizeBytes: null,
+        },
+      ],
     })
-    expect(canDropInto(folder, 'C:\\root\\sub', 'windows')).toBe(false)
-    expect(canDropInto(folder, 'C:\\root\\sub\\deep', 'windows')).toBe(false)
+    expect(canDropInto(folder, windowsChildPath(TEST_ROOT, 'sub'), 'windows')).toBe(false)
+    expect(canDropInto(folder, windowsChildPath(TEST_ROOT, 'sub\\deep'), 'windows')).toBe(false)
   })
 
   it('accepts a valid cross-folder drop', () => {
@@ -140,8 +157,8 @@ describe('performDrop', () => {
     ipc.override('start_op', startOp)
 
     const result = await performDrop(
-      payload({ sourceDir: 'C:\\root' }),
-      { destinationDir: 'C:\\root', modifiers: { ctrlKey: false, shiftKey: false } },
+      payload({ sourceDir: TEST_ROOT }),
+      { destinationDir: TEST_ROOT, modifiers: { ctrlKey: false, shiftKey: false } },
       'windows',
     )
 
@@ -164,7 +181,13 @@ describe('performDrop', () => {
       expect(startOp).toHaveBeenCalledWith({
         kind: 'move',
         destinationDir: 'C:\\dest',
-        items: [{ sourcePath: 'C:\\root\\Alpha.txt', name: 'Alpha.txt', sizeBytes: 10 }],
+        items: [
+          {
+            sourcePath: windowsChildPath(TEST_ROOT, 'Alpha.txt'),
+            name: 'Alpha.txt',
+            sizeBytes: 10,
+          },
+        ],
       })
     })
   })
@@ -190,7 +213,15 @@ describe('performDrop', () => {
 
     await performDrop(
       payload({
-        items: [{ id: 'd', name: 'sub', path: 'C:\\root\\sub', isDir: true, sizeBytes: null }],
+        items: [
+          {
+            id: 'd',
+            name: 'sub',
+            path: windowsChildPath(TEST_ROOT, 'sub'),
+            isDir: true,
+            sizeBytes: null,
+          },
+        ],
       }),
       { destinationDir: 'C:\\dest', modifiers: { ctrlKey: false, shiftKey: false } },
       'windows',

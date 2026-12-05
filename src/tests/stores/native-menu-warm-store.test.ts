@@ -6,6 +6,7 @@ import type { DirectoryEntry, WarmNativeMenusRequest } from '@/lib/types/ipc'
 import { directoryEntry, fileEntry } from '@/tests/utils/entry-fixtures'
 import { stubNavigatorPlatform, type Restore } from '@/tests/utils/dom-stubs'
 import { setPaneState } from '@/tests/utils/stores'
+import { TEST_ROOT, windowsChildPath } from '@/tests/utils/fixture-constants'
 
 let restorePlatform: Restore = () => {}
 
@@ -23,7 +24,7 @@ function setPaneEntries(path: string, entries: DirectoryEntry[]) {
 beforeEach(() => {
   restorePlatform = stubNavigatorPlatform('Win32')
   useNativeMenuWarmStore.getState().resetWarmedTypeKeys()
-  setPaneEntries('C:\\root', [])
+  setPaneEntries(TEST_ROOT, [])
 })
 
 afterEach(() => {
@@ -34,53 +35,83 @@ describe('warmVisibleNativeMenus', () => {
   it('fires one warm request per distinct un-warmed type among visible entries', async () => {
     const warm = vi.fn<(payload: WarmNativeMenusRequest) => void>(() => undefined)
     ipc.override('warm_native_menus', warm)
-    setPaneEntries('C:\\root', [
-      entryAt('C:\\root\\a.pdf'),
-      entryAt('C:\\root\\b.pdf'),
-      entryAt('C:\\root\\Documents', true),
+    setPaneEntries(TEST_ROOT, [
+      entryAt(windowsChildPath(TEST_ROOT, 'a.pdf')),
+      entryAt(windowsChildPath(TEST_ROOT, 'b.pdf')),
+      entryAt(windowsChildPath(TEST_ROOT, 'Documents'), true),
     ])
 
     await useNativeMenuWarmStore
       .getState()
-      .warmVisibleNativeMenus('left', ['C:\\root\\a.pdf', 'C:\\root\\b.pdf', 'C:\\root\\Documents'])
+      .warmVisibleNativeMenus('left', [
+        windowsChildPath(TEST_ROOT, 'a.pdf'),
+        windowsChildPath(TEST_ROOT, 'b.pdf'),
+        windowsChildPath(TEST_ROOT, 'Documents'),
+      ])
 
-    expect(warm).toHaveBeenCalledTimes(1)
-    const payload = warm.mock.calls[0]?.[0]
-    expect(payload).toBeDefined()
-    expect(payload?.requests).toHaveLength(2)
-    expect(payload?.requests).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ targetKind: 'file', selectedPaths: ['C:\\root\\a.pdf'] }),
-        expect.objectContaining({ targetKind: 'folder', selectedPaths: ['C:\\root\\Documents'] }),
-      ]),
-    )
+    expect(warm.mock.calls).toEqual([
+      [
+        {
+          requests: [
+            expect.objectContaining({
+              targetKind: 'file',
+              selectedPaths: [windowsChildPath(TEST_ROOT, 'a.pdf')],
+            }),
+            expect.objectContaining({
+              targetKind: 'folder',
+              selectedPaths: [windowsChildPath(TEST_ROOT, 'Documents')],
+            }),
+          ],
+        },
+      ],
+    ])
   })
 
   it('skips types already warmed this session and dedupes duplicates within a batch', async () => {
     const warm = vi.fn<(payload: WarmNativeMenusRequest) => void>(() => undefined)
     ipc.override('warm_native_menus', warm)
-    setPaneEntries('C:\\root', [entryAt('C:\\root\\a.pdf'), entryAt('C:\\root\\b.pdf')])
+    setPaneEntries(TEST_ROOT, [
+      entryAt(windowsChildPath(TEST_ROOT, 'a.pdf')),
+      entryAt(windowsChildPath(TEST_ROOT, 'b.pdf')),
+    ])
 
     await useNativeMenuWarmStore
       .getState()
-      .warmVisibleNativeMenus('left', ['C:\\root\\a.pdf', 'C:\\root\\a.pdf', 'C:\\root\\b.pdf'])
-    expect(warm).toHaveBeenCalledTimes(1)
-    expect(warm.mock.calls[0]?.[0]?.requests).toHaveLength(1)
+      .warmVisibleNativeMenus('left', [
+        windowsChildPath(TEST_ROOT, 'a.pdf'),
+        windowsChildPath(TEST_ROOT, 'a.pdf'),
+        windowsChildPath(TEST_ROOT, 'b.pdf'),
+      ])
+    expect(warm.mock.calls).toEqual([
+      [
+        {
+          requests: [
+            expect.objectContaining({
+              targetKind: 'file',
+              selectedPaths: [windowsChildPath(TEST_ROOT, 'a.pdf')],
+            }),
+          ],
+        },
+      ],
+    ])
 
     warm.mockClear()
     await useNativeMenuWarmStore
       .getState()
-      .warmVisibleNativeMenus('left', ['C:\\root\\a.pdf', 'C:\\root\\b.pdf'])
+      .warmVisibleNativeMenus('left', [
+        windowsChildPath(TEST_ROOT, 'a.pdf'),
+        windowsChildPath(TEST_ROOT, 'b.pdf'),
+      ])
     expect(warm).not.toHaveBeenCalled()
   })
 
   it('marks types warmed optimistically before the IPC call resolves', () => {
     ipc.override('warm_native_menus', () => undefined)
-    setPaneEntries('C:\\root', [entryAt('C:\\root\\a.pdf')])
+    setPaneEntries(TEST_ROOT, [entryAt(windowsChildPath(TEST_ROOT, 'a.pdf'))])
 
     const promise = useNativeMenuWarmStore
       .getState()
-      .warmVisibleNativeMenus('left', ['C:\\root\\a.pdf'])
+      .warmVisibleNativeMenus('left', [windowsChildPath(TEST_ROOT, 'a.pdf')])
     expect(useNativeMenuWarmStore.getState().warmedTypeKeys['file::pdf']).toBe(true)
 
     return promise
@@ -91,17 +122,32 @@ describe('warmVisibleNativeMenus', () => {
       throw new Error('transport failure')
     })
     ipc.override('warm_native_menus', warm)
-    setPaneEntries('C:\\root', [entryAt('C:\\root\\a.pdf')])
+    setPaneEntries(TEST_ROOT, [entryAt(windowsChildPath(TEST_ROOT, 'a.pdf'))])
 
     await expect(
-      useNativeMenuWarmStore.getState().warmVisibleNativeMenus('left', ['C:\\root\\a.pdf']),
+      useNativeMenuWarmStore
+        .getState()
+        .warmVisibleNativeMenus('left', [windowsChildPath(TEST_ROOT, 'a.pdf')]),
     ).rejects.toThrow('transport failure')
     expect(useNativeMenuWarmStore.getState().warmedTypeKeys['file::pdf']).toBeUndefined()
 
     warm.mockReset()
     warm.mockImplementation(() => undefined)
-    await useNativeMenuWarmStore.getState().warmVisibleNativeMenus('left', ['C:\\root\\a.pdf'])
-    expect(warm).toHaveBeenCalledTimes(1)
+    await useNativeMenuWarmStore
+      .getState()
+      .warmVisibleNativeMenus('left', [windowsChildPath(TEST_ROOT, 'a.pdf')])
+    expect(warm.mock.calls).toEqual([
+      [
+        {
+          requests: [
+            expect.objectContaining({
+              targetKind: 'file',
+              selectedPaths: [windowsChildPath(TEST_ROOT, 'a.pdf')],
+            }),
+          ],
+        },
+      ],
+    ])
     expect(useNativeMenuWarmStore.getState().warmedTypeKeys['file::pdf']).toBe(true)
   })
 
@@ -110,29 +156,33 @@ describe('warmVisibleNativeMenus', () => {
     restorePlatform = stubNavigatorPlatform('MacIntel')
     const warm = vi.fn(() => undefined)
     ipc.override('warm_native_menus', warm)
-    setPaneEntries('C:\\root', [entryAt('C:\\root\\a.pdf')])
+    setPaneEntries(TEST_ROOT, [entryAt(windowsChildPath(TEST_ROOT, 'a.pdf'))])
 
-    await useNativeMenuWarmStore.getState().warmVisibleNativeMenus('left', ['C:\\root\\a.pdf'])
+    await useNativeMenuWarmStore
+      .getState()
+      .warmVisibleNativeMenus('left', [windowsChildPath(TEST_ROOT, 'a.pdf')])
     expect(warm).not.toHaveBeenCalled()
   })
 
   it('issues zero warm requests for a trash pane', async () => {
     const warm = vi.fn(() => undefined)
     ipc.override('warm_native_menus', warm)
-    setPaneEntries(TRASH_PATH, [entryAt('C:\\root\\a.pdf')])
+    setPaneEntries(TRASH_PATH, [entryAt(windowsChildPath(TEST_ROOT, 'a.pdf'))])
 
-    await useNativeMenuWarmStore.getState().warmVisibleNativeMenus('left', ['C:\\root\\a.pdf'])
+    await useNativeMenuWarmStore
+      .getState()
+      .warmVisibleNativeMenus('left', [windowsChildPath(TEST_ROOT, 'a.pdf')])
     expect(warm).not.toHaveBeenCalled()
   })
 
   it('ignores paths that no longer resolve to an entry in the pane', async () => {
     const warm = vi.fn(() => undefined)
     ipc.override('warm_native_menus', warm)
-    setPaneEntries('C:\\root', [entryAt('C:\\root\\a.pdf')])
+    setPaneEntries(TEST_ROOT, [entryAt(windowsChildPath(TEST_ROOT, 'a.pdf'))])
 
     await useNativeMenuWarmStore
       .getState()
-      .warmVisibleNativeMenus('left', ['C:\\root\\missing.pdf'])
+      .warmVisibleNativeMenus('left', [windowsChildPath(TEST_ROOT, 'missing.pdf')])
     expect(warm).not.toHaveBeenCalled()
   })
 })

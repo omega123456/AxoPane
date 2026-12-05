@@ -41,12 +41,14 @@ describe('formatItemPreview', () => {
   })
 
   it('joins all names when total is 2 or fewer', () => {
+    const pairCount = 2
     expect(formatItemPreview(['a.txt'], 1)).toBe('a.txt')
-    expect(formatItemPreview(['a.txt', 'b.txt'], 2)).toBe('a.txt, b.txt')
+    expect(formatItemPreview(['a.txt', 'b.txt'], pairCount)).toBe('a.txt, b.txt')
   })
 
   it('previews the first two names and counts the rest as "+K more"', () => {
-    expect(formatItemPreview(['a.txt', 'b.txt'], 5)).toBe('a.txt, b.txt, +3 more')
+    const fiveItems = 5
+    expect(formatItemPreview(['a.txt', 'b.txt'], fiveItems)).toBe('a.txt, b.txt, +3 more')
   })
 })
 

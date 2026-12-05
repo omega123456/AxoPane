@@ -39,7 +39,13 @@ describe('EverythingBanner', () => {
     await user.click(screen.getByRole('button', { name: 'Dismiss Everything banner' }))
 
     expect(useConfigStore.getState().dismissedEverythingBanner).toBe(true)
-    expect(saveConfig).toHaveBeenCalledOnce()
+    expect(saveConfig.mock.calls).toEqual([
+      [
+        expect.objectContaining({
+          config: expect.objectContaining({ dismissedEverythingBanner: true }),
+        }),
+      ],
+    ])
     expect(screen.queryByRole('status', { name: 'Everything unavailable' })).not.toBeInTheDocument()
   })
 

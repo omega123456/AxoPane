@@ -19,11 +19,21 @@ fn persistence_defaults_match_the_frontend_contract() {
     assert_eq!(default_sort_direction(), "asc");
 
     let columns = default_columns();
-    assert_eq!(columns.len(), 6);
-    assert_eq!(columns[0].key, "name");
-    assert!(columns[0].visible);
-    assert_eq!(columns[5].key, "created");
-    assert!(!columns[5].visible);
+    let column_summary: Vec<(&str, bool)> = columns
+        .iter()
+        .map(|column| (column.key.as_str(), column.visible))
+        .collect();
+    assert_eq!(
+        column_summary,
+        vec![
+            ("name", true),
+            ("size", true),
+            ("items", true),
+            ("type", true),
+            ("modified", true),
+            ("created", false),
+        ]
+    );
 
     let config = Config::default();
     assert_eq!(config.theme, "system");

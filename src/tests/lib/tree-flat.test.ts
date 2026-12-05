@@ -12,6 +12,17 @@ import { TRASH_PATH } from '@/lib/trash'
 import { treeNode, treeOf } from '@/tests/utils/tree-fixtures'
 import { volumeInfo } from '@/tests/utils/volume-fixtures'
 
+const FLOAT_PRECISION_DIGITS = 5
+const STANDARD_ROW_COUNT = 2
+const CHILD_ROW_INDEX = 2
+const TRASH_ROW_INDEX = 3
+const FOLDED_TRASH_ROW_INDEX = 4
+const INDENT_DEPTH_ZERO_PX = 8
+const INDENT_DEPTH_TWO = 2
+const INDENT_DEPTH_TWO_PX = 40
+const INDENT_MAX_PX = 72
+const BEYOND_INDENT_CAP_OFFSET = 5
+
 function rowShapes(rows: TreeFlatRow[]) {
   return rows.map((row) => {
     if (row.kind === 'header') {
@@ -111,7 +122,9 @@ describe('buildTreeFlatModel', () => {
       .filter((row): row is Extract<TreeFlatRow, { kind: 'node' }> => row.kind === 'node')
       .map((row) => ({ path: row.path, depth: row.depth, volume: row.volume }))
 
-    expect(untitledRows).toHaveLength(1)
+    expect(untitledRows.map((row) => ({ path: row.path, depth: row.depth }))).toEqual([
+      { path: '/Volumes/Untitled', depth: 0 },
+    ])
     expect(nodeRows).toEqual([
       { path: '/', depth: 0, volume: volumes[0] },
       { path: '/Volumes', depth: 1, volume: undefined },
@@ -159,17 +172,17 @@ describe('buildTreeFlatModel', () => {
     const { rows, offsets } = buildTreeFlatModel(treeNodes, volumes)
 
     // drives header, C:\ (a drive with a capacity bar), C:\aa, trash
-    expect(offsets).toHaveLength(rows.length + 1)
-    expect(offsets[0]).toBe(0)
-    for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
-      expect(offsets[rowIndex + 1] - offsets[rowIndex]).toBeCloseTo(
-        treeRowHeight(rows[rowIndex]),
-        5,
-      )
-    }
+    const expectedOffsets = rows.reduce<number[]>(
+      (accumulator, row) => [
+        ...accumulator,
+        accumulator[accumulator.length - 1] + treeRowHeight(row),
+      ],
+      [0],
+    )
+    expect(offsets).toEqual(expectedOffsets)
     expect(offsets[rows.length]).toBeCloseTo(
-      TREE_HEADER_HEIGHT_PX + TREE_DRIVE_ROW_HEIGHT_PX + TREE_ROW_HEIGHT_PX * 2,
-      5,
+      TREE_HEADER_HEIGHT_PX + TREE_DRIVE_ROW_HEIGHT_PX + TREE_ROW_HEIGHT_PX * STANDARD_ROW_COUNT,
+      FLOAT_PRECISION_DIGITS,
     )
   })
 
@@ -183,8 +196,8 @@ describe('buildTreeFlatModel', () => {
     const { indexByPath } = buildTreeFlatModel(treeNodes, volumes)
 
     expect(indexByPath.get('C:\\')).toBe(1)
-    expect(indexByPath.get('C:\\aa')).toBe(2)
-    expect(indexByPath.get(TRASH_PATH)).toBe(3)
+    expect(indexByPath.get('C:\\aa')).toBe(CHILD_ROW_INDEX)
+    expect(indexByPath.get(TRASH_PATH)).toBe(TRASH_ROW_INDEX)
   })
 
   it('sizes header rows and node/trash rows from their tokens', () => {
@@ -263,7 +276,7 @@ describe('buildTreeFlatModel', () => {
     ])
     expect(rows[3].renderKey).toBe('fold-siblings-C:\\')
     expect(indexByPath.has('C:\\aa')).toBe(false)
-    expect(indexByPath.get(TRASH_PATH)).toBe(4)
+    expect(indexByPath.get(TRASH_PATH)).toBe(FOLDED_TRASH_ROW_INDEX)
   })
 
   it('keys a folded run of levels by its volume', () => {
@@ -295,10 +308,10 @@ describe('buildTreeFlatModel', () => {
   })
 
   it('stops indenting after the indent cap', () => {
-    expect(treeIndentPx(0)).toBe(8)
-    expect(treeIndentPx(2)).toBe(40)
-    expect(treeIndentPx(TREE_INDENT_MAX_DEPTH)).toBe(72)
-    expect(treeIndentPx(TREE_INDENT_MAX_DEPTH + 5)).toBe(72)
+    expect(treeIndentPx(0)).toBe(INDENT_DEPTH_ZERO_PX)
+    expect(treeIndentPx(INDENT_DEPTH_TWO)).toBe(INDENT_DEPTH_TWO_PX)
+    expect(treeIndentPx(TREE_INDENT_MAX_DEPTH)).toBe(INDENT_MAX_PX)
+    expect(treeIndentPx(TREE_INDENT_MAX_DEPTH + BEYOND_INDENT_CAP_OFFSET)).toBe(INDENT_MAX_PX)
   })
 
   it('keeps virtual row heights on whole CSS pixels', () => {

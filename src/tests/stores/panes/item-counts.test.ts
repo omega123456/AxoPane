@@ -120,9 +120,18 @@ describe('item counts', () => {
   it('applies counts only to the matching listing and keeps unchanged panes', () => {
     const state = panesDataWithLeft(LISTED)
     const context = itemCountContext('left', state.panes.left, TAB_ID)
-    const events = [{ context: context, results: [{ path: '/root/a', itemCount: 3 }], done: true }]
+    const expectedItemCount = 3
+    const events = [
+      {
+        context: context,
+        results: [{ path: '/root/a', itemCount: expectedItemCount }],
+        done: true,
+      },
+    ]
     const tabs = { left: TAB_ID, right: 'right-tab-1' }
-    expect(appliedItemCounts(state, events, tabs)?.panes.left.entries[0].itemCount).toBe(3)
+    expect(appliedItemCounts(state, events, tabs)?.panes.left.entries[0].itemCount).toBe(
+      expectedItemCount,
+    )
     expect(appliedItemCounts(state, events, { ...tabs, left: 'other' })).toBeNull()
     expect(appliedItemCounts(state, [], tabs)).toBeNull()
   })

@@ -7,7 +7,11 @@ import {
 import { useConfigStore } from '@/stores/config-store'
 import { stubStoreAction } from '@/tests/utils/stores'
 
-const SLOT = { path: '/fav', index: 2 }
+const SLOT_INDEX = 2
+const NEXT_SLOT_INDEX = 3
+const END_OF_THREE_FAVOURITES = 3
+const SECOND_APPEND_INDEX = 2
+const SLOT = { path: '/fav', index: SLOT_INDEX }
 const ORIGINAL_CONFIG = useConfigStore.getState()
 
 function fileTransfer(items: { path: string; isDir: boolean }[]) {
@@ -36,8 +40,7 @@ describe('favourite drop', () => {
     onTestFinished(stubStoreAction(useConfigStore, 'reorderFavourite', reorderFavourite))
     await dropOntoFavourite({ kind: 'favourite', path: '/a' }, SLOT)
     await dropOntoFavourite({ kind: 'favourite', path: '/fav' }, SLOT)
-    expect(reorderFavourite).toHaveBeenCalledTimes(1)
-    expect(reorderFavourite).toHaveBeenCalledWith('/a', 2)
+    expect(reorderFavourite.mock.calls).toEqual([['/a', SLOT_INDEX]])
   })
 
   it('adds dropped folders in order at the slot and ignores files', async () => {
@@ -51,8 +54,8 @@ describe('favourite drop', () => {
     await dropOntoFavourite(drag, SLOT)
     await dropOntoFavourite(null, SLOT)
     expect(addFavourite.mock.calls).toEqual([
-      ['/one', 2],
-      ['/two', 3],
+      ['/one', SLOT_INDEX],
+      ['/two', NEXT_SLOT_INDEX],
     ])
   })
 
@@ -60,7 +63,7 @@ describe('favourite drop', () => {
     const reorderFavourite = vi.fn(async () => undefined)
     useConfigStore.setState({ favourites: ['/a', '/b', '/c'], reorderFavourite: reorderFavourite })
     await dropAtFavouritesEnd({ kind: 'favourite', path: '/a' })
-    expect(reorderFavourite).toHaveBeenCalledWith('/a', 3)
+    expect(reorderFavourite).toHaveBeenCalledWith('/a', END_OF_THREE_FAVOURITES)
   })
 
   it('appends dropped folders in order after the existing favourites', async () => {
@@ -75,7 +78,7 @@ describe('favourite drop', () => {
     await dropAtFavouritesEnd(null)
     expect(addFavourite.mock.calls).toEqual([
       ['/one', 1],
-      ['/two', 2],
+      ['/two', SECOND_APPEND_INDEX],
     ])
   })
 })

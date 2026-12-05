@@ -14,6 +14,6 @@ describe('ErrorState', () => {
     expect(screen.queryByRole('button', { name: 'Go up' })).toBeNull()
     await user.click(screen.getByRole('button', { name: 'Try again' }))
 
-    expect(onRetry).toHaveBeenCalledOnce()
+    expect(onRetry.mock.calls).toEqual([[expect.objectContaining({ type: 'click' })]])
   })
 })

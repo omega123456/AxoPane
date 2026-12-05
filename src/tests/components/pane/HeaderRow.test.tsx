@@ -82,6 +82,7 @@ describe('HeaderRow', () => {
       flex: '0 0 184px',
       width: '184px',
     })
+    const expectedTwoColumnContentWidth = 502
     expect(
       paneContentWidth(
         [
@@ -90,7 +91,7 @@ describe('HeaderRow', () => {
         ],
         { name: 384, size: 96 },
       ),
-    ).toBe(502)
+    ).toBe(expectedTwoColumnContentWidth)
   })
 
   it('resizes a column by dragging its header divider', () => {
@@ -102,7 +103,8 @@ describe('HeaderRow', () => {
     fireEvent.pointerMove(divider, { clientX: 140, pointerId: 1 })
     fireEvent.pointerUp(divider, { pointerId: 1 })
 
-    expect(useLayoutStore.getState().columnWidths.type).toBe(176)
+    const expectedResizedTypeWidth = 176
+    expect(useLayoutStore.getState().columnWidths.type).toBe(expectedResizedTypeWidth)
   })
 
   it('relabels the Modified column to Deleted when browsing the trash pane', () => {

@@ -33,7 +33,8 @@ fn list_trash_reflects_items_moved_in_with_original_path_and_kind() {
     let mut entries = list_trash_for_tests(trash_dir.root()).expect("list trash");
     entries.sort_by(|left, right| left.name.cmp(&right.name));
 
-    assert_eq!(entries.len(), 2);
+    let entry_names: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
+    assert_eq!(entry_names, vec!["archive", "notes.txt"]);
 
     let folder_entry = entries
         .iter()
@@ -85,12 +86,17 @@ fn list_trash_keeps_opening_when_one_entry_has_no_metadata() {
     let mut entries = list_trash_for_tests(trash_dir.root()).expect("list trash");
     entries.sort_by(|left, right| left.name.cmp(&right.name));
 
-    assert_eq!(entries.len(), 2);
-    assert_eq!(entries[0].name, "orphan-link");
-    assert!(!entries[0].is_dir);
-    assert_eq!(entries[0].size_bytes, None);
-    assert_eq!(entries[1].name, "visible.txt");
-    assert_eq!(entries[1].size_bytes, Some(7));
+    let summary: Vec<(&str, bool, Option<u64>)> = entries
+        .iter()
+        .map(|entry| (entry.name.as_str(), entry.is_dir, entry.size_bytes))
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            ("orphan-link", false, None),
+            ("visible.txt", false, Some(7)),
+        ]
+    );
 }
 
 #[test]
@@ -106,7 +112,8 @@ fn restore_from_trash_moves_the_item_back_and_removes_it_from_the_listing() {
         .expect("move into isolated trash");
 
     let entries = list_trash_for_tests(trash_dir.root()).expect("list trash");
-    assert_eq!(entries.len(), 1);
+    let entry_names: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
+    assert_eq!(entry_names, vec!["restore-me.txt"]);
     let id = entries[0].id.clone();
 
     restore_from_trash_for_tests(&[id], trash_dir.root()).expect("restore");

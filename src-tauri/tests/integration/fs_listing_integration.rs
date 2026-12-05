@@ -165,8 +165,12 @@ fn list_dir_returns_canonical_absolute_path() {
     assert_eq!(Path::new(&response.path), expected.as_path());
     assert!(Path::new(&response.path).is_absolute());
     assert!(!response.path.starts_with("\\\\?\\"));
-    assert_eq!(response.entries.len(), 1);
-    assert_eq!(response.entries[0].name, "child");
+    let entry_names: Vec<&str> = response
+        .entries
+        .iter()
+        .map(|entry| entry.name.as_str())
+        .collect();
+    assert_eq!(entry_names, vec!["child"]);
 }
 
 #[test]

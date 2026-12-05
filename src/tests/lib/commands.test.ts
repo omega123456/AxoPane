@@ -21,6 +21,8 @@ import { stubStoreAction, resetAppStores, setPaneState, selectEntries } from '@/
 
 const ENTRY_SIZE_BYTES = 10
 const ENTRY_ITEM_COUNT = 1
+const NO_ORIGINAL_LOCATION_MESSAGE =
+  "'report.txt' has no known original location and cannot be restored"
 
 function folder(name: string) {
   return testRootFolder(name, { itemCount: ENTRY_ITEM_COUNT })
@@ -52,7 +54,7 @@ beforeEach(() => {
   useInlineRenameStore.getState().reset()
   usePropertiesDialogStore.getState().close()
   useSettingsStore.getState().close()
-  setPaneState('left', { path: 'C:\\root', entries: [folder('Alpha'), file('Beta')] })
+  setPaneState('left', { path: TEST_ROOT, entries: [folder('Alpha'), file('Beta')] })
   setPaneState('right', { path: 'D:\\dest' })
 })
 
@@ -79,7 +81,7 @@ describe('executeCommand file actions', () => {
 
     executeCommand('open', 'left', 'Beta')
 
-    expect(openPath).toHaveBeenCalledWith({ path: 'C:\\root\\Beta' })
+    expect(openPath).toHaveBeenCalledWith({ path: windowsChildPath(TEST_ROOT, 'Beta') })
   })
 
   it('navigates folders and parent rows through the pane store', () => {
@@ -91,7 +93,7 @@ describe('executeCommand file actions', () => {
     executeCommand('open', 'left', 'Alpha')
     executeCommand('open', 'left', '..')
 
-    expect(navigatePane).toHaveBeenCalledWith('left', 'C:\\root\\Alpha')
+    expect(navigatePane).toHaveBeenCalledWith('left', windowsChildPath(TEST_ROOT, 'Alpha'))
     expect(goUp).toHaveBeenCalledWith('left')
   })
 
@@ -131,8 +133,7 @@ describe('executeCommand file actions', () => {
     executeCommand('calculateSize', 'left', 'Alpha')
     executeCommand('calculateSize', 'left')
 
-    expect(requestManualSize).toHaveBeenCalledWith('left', 'Alpha')
-    expect(requestManualSize).toHaveBeenCalledOnce()
+    expect(requestManualSize.mock.calls).toEqual([['left', 'Alpha']])
   })
 
   it('opens directories in a new tab in the current or opposite pane', () => {
@@ -144,9 +145,10 @@ describe('executeCommand file actions', () => {
     executeCommand('openInOtherPane', 'left', 'Alpha')
     executeCommand('openInOtherPane', 'left', 'Beta')
 
-    expect(openTabFromPath).toHaveBeenCalledTimes(2)
-    expect(openTabFromPath).toHaveBeenNthCalledWith(1, 'left', 'C:\\root\\Alpha')
-    expect(openTabFromPath).toHaveBeenNthCalledWith(2, 'right', 'C:\\root\\Alpha')
+    expect(openTabFromPath.mock.calls).toEqual([
+      ['left', windowsChildPath(TEST_ROOT, 'Alpha')],
+      ['right', windowsChildPath(TEST_ROOT, 'Alpha')],
+    ])
   })
 
   it('starts an inline rename seeded with the target name', () => {
@@ -155,7 +157,7 @@ describe('executeCommand file actions', () => {
       paneId: 'left',
       entryId: 'Alpha',
       initialValue: 'Alpha',
-      path: 'C:\\root\\Alpha',
+      path: windowsChildPath(TEST_ROOT, 'Alpha'),
     })
   })
 
@@ -178,10 +180,11 @@ describe('executeCommand file actions', () => {
 
     executeCommand('delete', 'left')
 
-    await waitFor(() => expect(moveToTrash).toHaveBeenCalledOnce())
-    expect(moveToTrash).toHaveBeenCalledWith({
-      paths: ['C:\\root\\Alpha', 'C:\\root\\Beta'],
-    })
+    await waitFor(() =>
+      expect(moveToTrash.mock.calls).toEqual([
+        [{ paths: [windowsChildPath(TEST_ROOT, 'Alpha'), windowsChildPath(TEST_ROOT, 'Beta')] }],
+      ]),
+    )
     expect(useActionDialogStore.getState().dialog).toBeNull()
   })
 
@@ -239,8 +242,8 @@ describe('executeCommand file actions', () => {
     expect(dialog?.kind).toBe('delete')
     expect(dialog).toMatchObject({
       targets: [
-        { id: 'Alpha', path: 'C:\\root\\Alpha' },
-        { id: 'Beta', path: 'C:\\root\\Beta' },
+        { id: 'Alpha', path: windowsChildPath(TEST_ROOT, 'Alpha') },
+        { id: 'Beta', path: windowsChildPath(TEST_ROOT, 'Beta') },
       ],
     })
   })
@@ -256,10 +259,11 @@ describe('executeCommand file actions', () => {
       sourcePaneId: 'left',
       entries: [{ id: 'Beta' }],
     })
-    expect(writeFileClipboard).toHaveBeenNthCalledWith(1, {
+    const copyPayload = {
       mode: 'copy',
-      paths: ['C:\\root\\Beta'],
-    })
+      paths: [windowsChildPath(TEST_ROOT, 'Beta')],
+    }
+    expect(writeFileClipboard.mock.calls).toEqual([[copyPayload]])
 
     executeCommand('cut', 'left', 'Alpha')
     expect(useClipboardStore.getState().snapshot).toMatchObject({
@@ -267,10 +271,15 @@ describe('executeCommand file actions', () => {
       sourcePaneId: 'left',
       entries: [{ id: 'Alpha' }],
     })
-    expect(writeFileClipboard).toHaveBeenNthCalledWith(2, {
-      mode: 'move',
-      paths: ['C:\\root\\Alpha'],
-    })
+    expect(writeFileClipboard.mock.calls).toEqual([
+      [copyPayload],
+      [
+        {
+          mode: 'move',
+          paths: [windowsChildPath(TEST_ROOT, 'Alpha')],
+        },
+      ],
+    ])
   })
 
   it('pastes clipboard entries through the queue and clears moved items after enqueue', async () => {
@@ -283,15 +292,25 @@ describe('executeCommand file actions', () => {
       .setClipboard({ mode: 'move', sourcePaneId: 'right', entries: [file('Beta')] })
 
     executeCommand('paste', 'left')
-    await waitFor(() => expect(startOp).toHaveBeenCalledOnce())
-
-    expect(startOp).toHaveBeenCalledWith({
-      kind: 'move',
-      destinationDir: 'C:\\root',
-      items: [{ sourcePath: 'C:\\root\\Beta', name: 'Beta', sizeBytes: 10 }],
-    })
+    await waitFor(() =>
+      expect(startOp.mock.calls).toEqual([
+        [
+          {
+            kind: 'move',
+            destinationDir: TEST_ROOT,
+            items: [
+              {
+                sourcePath: windowsChildPath(TEST_ROOT, 'Beta'),
+                name: 'Beta',
+                sizeBytes: ENTRY_SIZE_BYTES,
+              },
+            ],
+          },
+        ],
+      ]),
+    )
     expect(clipboardEntries(useClipboardStore.getState().snapshot)).toEqual([])
-    expect(clearFileClipboard).toHaveBeenCalledOnce()
+    expect(clearFileClipboard.mock.calls).toEqual([[undefined]])
   })
 
   it('does not paste with an empty clipboard', () => {
@@ -312,11 +331,11 @@ describe('executeCommand file actions', () => {
     expect(useActionDialogStore.getState().dialog).toMatchObject({
       kind: 'transferConfirm',
       operation: 'copy',
-      sourceDir: 'C:\\root',
+      sourceDir: TEST_ROOT,
       destinationDir: 'D:\\dest',
       targets: [
-        { id: 'Alpha', path: 'C:\\root\\Alpha' },
-        { id: 'Beta', path: 'C:\\root\\Beta' },
+        { id: 'Alpha', path: windowsChildPath(TEST_ROOT, 'Alpha') },
+        { id: 'Beta', path: windowsChildPath(TEST_ROOT, 'Beta') },
       ],
     })
   })
@@ -329,7 +348,7 @@ describe('executeCommand file actions', () => {
     expect(useActionDialogStore.getState().dialog).toMatchObject({
       kind: 'transferConfirm',
       operation: 'move',
-      targets: [{ id: 'Alpha', path: 'C:\\root\\Alpha' }],
+      targets: [{ id: 'Alpha', path: windowsChildPath(TEST_ROOT, 'Alpha') }],
     })
   })
 
@@ -366,7 +385,7 @@ describe('executeCommand file actions', () => {
     expect(selectedEntriesForPane('left')).toEqual([
       expect.objectContaining({
         id: 'Beta',
-        path: 'C:\\root\\Beta',
+        path: windowsChildPath(TEST_ROOT, 'Beta'),
       }),
     ])
   })
@@ -378,15 +397,15 @@ describe('archive and properties helpers', () => {
 
     await expect(
       runCompressCommand({
-        paths: ['C:\\root\\Alpha'],
-        destinationDir: 'C:\\root',
+        paths: [windowsChildPath(TEST_ROOT, 'Alpha')],
+        destinationDir: TEST_ROOT,
       }),
     ).resolves.toBe('op-archive-1')
 
     await expect(
       runExtractCommand({
-        paths: ['C:\\root\\Alpha.zip'],
-        destinationDir: 'C:\\root',
+        paths: [windowsChildPath(TEST_ROOT, 'Alpha.zip')],
+        destinationDir: TEST_ROOT,
       }),
     ).resolves.toBe('op-archive-1')
   })
@@ -397,7 +416,7 @@ describe('archive and properties helpers', () => {
     await showPropertiesDialog([toPropertiesDialogItem(file('Beta'))])
 
     expect(usePropertiesDialogStore.getState().dialog).toMatchObject({
-      items: [expect.objectContaining({ path: 'C:\\root\\Beta' })],
+      items: [expect.objectContaining({ path: windowsChildPath(TEST_ROOT, 'Beta') })],
     })
   })
 
@@ -411,7 +430,7 @@ describe('archive and properties helpers', () => {
     ])
 
     expect(nativeProperties).toHaveBeenCalledWith({
-      paths: ['C:\\root\\Alpha', 'C:\\root\\Beta'],
+      paths: [windowsChildPath(TEST_ROOT, 'Alpha'), windowsChildPath(TEST_ROOT, 'Beta')],
     })
     expect(usePropertiesDialogStore.getState().dialog).toBeNull()
   })
@@ -429,7 +448,7 @@ describe('trash pane commands', () => {
   })
 
   it('is a no-op outside the trash pane and gates restore/emptyTrash there', () => {
-    setPaneState('left', { path: 'C:\\root' })
+    setPaneState('left', { path: TEST_ROOT })
     expect(canExecuteCommand('restore', 'left', 'report.txt')).toBe(false)
     expect(canExecuteCommand('emptyTrash', 'left')).toBe(false)
   })
@@ -459,17 +478,12 @@ describe('trash pane commands', () => {
   })
 
   it('shows an error toast when restore fails', async () => {
-    ipc.reject(
-      'restore_from_trash',
-      new Error("'report.txt' has no known original location and cannot be restored"),
-    )
+    ipc.reject('restore_from_trash', new Error(NO_ORIGINAL_LOCATION_MESSAGE))
 
     executeCommand('restore', 'left', 'report.txt')
 
     await waitFor(() =>
-      expect(useErrorToastStore.getState().message).toBe(
-        "'report.txt' has no known original location and cannot be restored",
-      ),
+      expect(useErrorToastStore.getState().message).toBe(NO_ORIGINAL_LOCATION_MESSAGE),
     )
   })
 
@@ -521,7 +535,7 @@ describe('command failure logging', () => {
 
   it('logs and toasts a failed launch of the focused file without the admin prompt', async () => {
     const frontendLog = captureFrontendLog()
-    const failure = 'Failed to open "C:\\root\\Beta": Access is denied. (os error 5)'
+    const failure = `Failed to open "${windowsChildPath(TEST_ROOT, 'Beta')}": Access is denied. (os error 5)`
     ipc.reject('open_path', failure)
 
     executeCommand('open', 'left', 'Beta')

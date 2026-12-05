@@ -16,6 +16,7 @@ use crate::common::segment::{
     rewrite_as_format_one, strings, walked, walked_segment,
 };
 
+const VOLUME_UUID: &str = "0A1B-UUID";
 const BUILD: &str = "25A123";
 const TOKEN: u64 = 77;
 const OVERLAY_ID_BIT: u32 = 1 << 31;
@@ -29,7 +30,7 @@ const NAMES_FILE: &str = "unused-names.bin";
 
 fn meta() -> SnapshotMeta {
     SnapshotMeta {
-        volume_uuid: "0A1B-UUID".into(),
+        volume_uuid: VOLUME_UUID.into(),
         os_build: BUILD.into(),
         event_id: 500,
         last_full_scan_secs: 1_760_000_000,
@@ -488,7 +489,7 @@ fn a_manifest_over_a_format_one_tree_segment_takes_the_full_rescan_path() {
     assert!(decode(&bytes, directory.path()).is_none());
     let loaded = load(&path);
     assert!(loaded.is_none());
-    let same = current("0A1B-UUID", BUILD, 900);
+    let same = current(VOLUME_UUID, BUILD, 900);
     let saved_meta = loaded.as_ref().map(|snapshot| &snapshot.meta);
     assert_eq!(
         launch_rescan_reason(launch(saved_meta, same)),
@@ -735,7 +736,7 @@ fn must_scan(parts: &[&str]) -> ChangeEvent {
 #[test]
 fn catch_up_identical_id_is_up_to_date() {
     assert_eq!(
-        plan_catch_up(&meta(), current("0A1B-UUID", BUILD, 500), &[],),
+        plan_catch_up(&meta(), current(VOLUME_UUID, BUILD, 500), &[],),
         ReplayOutcome::UpToDate
     );
 }
@@ -744,14 +745,14 @@ fn catch_up_identical_id_is_up_to_date() {
 fn catch_up_advanced_id_rereads_reported_directories() {
     let events = [plain(&["b"]), plain(&["a"]), plain(&["b"])];
     assert_eq!(
-        plan_catch_up(&meta(), current("0A1B-UUID", BUILD, 900), &events,),
+        plan_catch_up(&meta(), current(VOLUME_UUID, BUILD, 900), &events,),
         ReplayOutcome::Apply {
             reread: vec![path_of(&["a"]), path_of(&["b"])],
             rescan: vec![],
         }
     );
     assert_eq!(
-        plan_catch_up(&meta(), current("0A1B-UUID", BUILD, 900), &[],),
+        plan_catch_up(&meta(), current(VOLUME_UUID, BUILD, 900), &[],),
         ReplayOutcome::UpToDate
     );
 }
@@ -799,7 +800,7 @@ const FLAG_REASONS: [RescanReason; 4] = [
 #[test]
 fn catch_up_falls_back_to_a_full_rescan_and_names_why() {
     let saved = meta();
-    let uuid = "0A1B-UUID";
+    let uuid = VOLUME_UUID;
     assert_eq!(
         plan_catch_up(&saved, current("OTHER", BUILD, 900), &[],),
         volume_rescan(RescanReason::VolumeChanged)
@@ -832,11 +833,11 @@ fn catch_up_falls_back_to_a_full_rescan_and_names_why() {
 fn a_different_os_build_forces_a_full_rescan() {
     let saved = meta();
     assert_eq!(
-        plan_catch_up(&saved, current("0A1B-UUID", "25B456", 500), &[],),
+        plan_catch_up(&saved, current(VOLUME_UUID, "25B456", 500), &[],),
         volume_rescan(RescanReason::OsBuildChanged)
     );
     assert_eq!(
-        plan_catch_up(&saved, current("0A1B-UUID", "", 900), &[plain(&["a"])],),
+        plan_catch_up(&saved, current(VOLUME_UUID, "", 900), &[plain(&["a"])],),
         volume_rescan(RescanReason::OsBuildChanged)
     );
 }
@@ -880,11 +881,11 @@ fn the_first_flag_that_forces_a_rescan_wins_in_a_fixed_order() {
 fn volume_state_is_checked_uuid_first_then_os_build_then_history() {
     let saved = meta();
     assert_eq!(
-        volume_rescan_reason(&saved, current("0A1B-UUID", BUILD, 500)),
+        volume_rescan_reason(&saved, current(VOLUME_UUID, BUILD, 500)),
         None
     );
     assert_eq!(
-        volume_rescan_reason(&saved, current("0A1B-UUID", BUILD, 900)),
+        volume_rescan_reason(&saved, current(VOLUME_UUID, BUILD, 900)),
         None
     );
     assert_eq!(
@@ -892,11 +893,11 @@ fn volume_state_is_checked_uuid_first_then_os_build_then_history() {
         Some(RescanReason::VolumeChanged)
     );
     assert_eq!(
-        volume_rescan_reason(&saved, current("0A1B-UUID", "25B456", 1)),
+        volume_rescan_reason(&saved, current(VOLUME_UUID, "25B456", 1)),
         Some(RescanReason::OsBuildChanged)
     );
     assert_eq!(
-        volume_rescan_reason(&saved, current("0A1B-UUID", BUILD, 1)),
+        volume_rescan_reason(&saved, current(VOLUME_UUID, BUILD, 1)),
         Some(RescanReason::HistoryRewound)
     );
 }
@@ -915,7 +916,7 @@ fn launch<'launch>(
 #[test]
 fn a_launch_resumes_only_a_matching_snapshot_and_otherwise_names_why() {
     let saved = meta();
-    let same = current("0A1B-UUID", BUILD, 900);
+    let same = current(VOLUME_UUID, BUILD, 900);
     assert_eq!(launch_rescan_reason(launch(Some(&saved), same)), None);
     assert_eq!(
         launch_rescan_reason(launch(None, same)),
@@ -926,11 +927,11 @@ fn a_launch_resumes_only_a_matching_snapshot_and_otherwise_names_why() {
         Some(RescanReason::VolumeChanged)
     );
     assert_eq!(
-        launch_rescan_reason(launch(Some(&saved), current("0A1B-UUID", "25B456", 900))),
+        launch_rescan_reason(launch(Some(&saved), current(VOLUME_UUID, "25B456", 900))),
         Some(RescanReason::OsBuildChanged)
     );
     assert_eq!(
-        launch_rescan_reason(launch(Some(&saved), current("0A1B-UUID", BUILD, 499))),
+        launch_rescan_reason(launch(Some(&saved), current(VOLUME_UUID, BUILD, 499))),
         Some(RescanReason::HistoryRewound)
     );
     let without_names = SnapshotMeta {

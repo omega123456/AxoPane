@@ -5,6 +5,9 @@ import { LogViewer } from '@/components/dialogs/LogViewer'
 import { ipc } from '@/tests/ipc-mock'
 import type { LogEntry } from '@/lib/types/ipc'
 
+const THIRD_ENTRY_ID = 2
+const AUTO_REFRESH_INTERVAL_MS = 5000
+
 function entry(id: number, level: string, message: string): LogEntry {
   return {
     id: id,
@@ -23,10 +26,10 @@ describe('LogViewer', () => {
 
     await screen.findByText('newest line')
     const rows = screen.getAllByRole('row')
-    // Header row + 2 data rows.
-    expect(rows).toHaveLength(3)
-    expect(within(rows[1]).getByText('newest line')).toBeInTheDocument()
-    expect(within(rows[2]).getByText('oldest line')).toBeInTheDocument()
+    expect(rows.slice(1).map((row) => within(row).getByText(/line$/).textContent)).toEqual([
+      'newest line',
+      'oldest line',
+    ])
   })
 
   it('formats the timestamp in UTC', async () => {
@@ -39,7 +42,7 @@ describe('LogViewer', () => {
     ipc.override('read_logs', [
       entry(0, 'debug', 'debug line'),
       entry(1, 'info', 'info line'),
-      entry(2, 'error', 'error line'),
+      entry(THIRD_ENTRY_ID, 'error', 'error line'),
     ])
     const user = userEvent.setup()
     render(<LogViewer />)
@@ -98,7 +101,7 @@ describe('LogViewer', () => {
       expect(screen.getByText('tick 1')).toBeInTheDocument()
 
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(5000)
+        await vi.advanceTimersByTimeAsync(AUTO_REFRESH_INTERVAL_MS)
         // advanceTimersByTimeAsync flushes one microtask level internally (.then);
         // flush one more to capture the .finally state updates.
         await Promise.resolve()
@@ -112,7 +115,7 @@ describe('LogViewer', () => {
       expect(toggle).toHaveAttribute('aria-pressed', 'false')
 
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(5000)
+        await vi.advanceTimersByTimeAsync(AUTO_REFRESH_INTERVAL_MS)
       })
       // No further fetches after disabling auto-refresh.
       expect(screen.getByText('tick 2')).toBeInTheDocument()

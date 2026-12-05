@@ -13,6 +13,19 @@ use crate::common::fs_fixtures::temp_dir_with_files;
 use crate::common::wait::{WAIT_TIMEOUT, wait_until};
 use crate::common::{LEFT_PANE, LEFT_TAB, RIGHT_PANE, RIGHT_TAB};
 
+const FULL_PAGE_COUNT: usize = 3;
+const REMAINDER_ROWS: usize = 42;
+const STALE_SESSION_OFFSET: u64 = 999;
+const OUT_OF_RANGE_PAGE: u64 = 999;
+
+fn left_baseline(service: &DirectorySessionService) -> Option<SessionBaseline> {
+    service.current_baseline(&LEFT_PANE.to_string())
+}
+
+fn resnapshot_left(service: &DirectorySessionService) -> Option<SessionPatch> {
+    service.resnapshot(&LEFT_PANE.to_string())
+}
+
 fn view_params() -> ViewParams {
     ViewParams {
         sort_key: SortKey::Name,
@@ -71,16 +84,22 @@ fn idempotent_forward_and_backward_page_reads_return_identical_content() {
     // A few pages' worth of entries proves the mechanism without needing a
     // literally huge fixture (repository timing rules require this suite to
     // stay well under 1s).
-    let temp_dir = temp_dir_with_files(SESSION_PAGE_SIZE * 3 + 42);
+    let total_entries = SESSION_PAGE_SIZE * FULL_PAGE_COUNT + REMAINDER_ROWS;
+    let temp_dir = temp_dir_with_files(total_entries);
 
     let service = DirectorySessionService::default();
     let navigation = begin_left_pane(&service, &temp_dir.root_text());
 
     let request_for = |page_index: u64| range_request(navigation.baseline, page_index);
+    let last_page_index = FULL_PAGE_COUNT as u64;
 
-    let page3_first = service.get_range(&request_for(3)).expect("page 3");
+    let page3_first = service
+        .get_range(&request_for(last_page_index))
+        .expect("page 3");
     let page0 = service.get_range(&request_for(0)).expect("page 0");
-    let page3_second = service.get_range(&request_for(3)).expect("page 3 again");
+    let page3_second = service
+        .get_range(&request_for(last_page_index))
+        .expect("page 3 again");
 
     assert_eq!(
         page3_first, page3_second,
@@ -88,10 +107,9 @@ fn idempotent_forward_and_backward_page_reads_return_identical_content() {
     );
     assert_eq!(page0.page.page_index, 0);
     assert_eq!(page0.page.entries.len(), SESSION_PAGE_SIZE);
-    assert_eq!(page3_first.page.page_index, 3);
-    // Total is 3 full pages + 42, so page 3 (0-indexed, 4th page) has 42 rows.
-    assert_eq!(page3_first.page.entries.len(), 42);
-    assert_eq!(page0.total_rows, (SESSION_PAGE_SIZE * 3 + 42) as u64);
+    assert_eq!(page3_first.page.page_index, last_page_index);
+    assert_eq!(page3_first.page.entries.len(), REMAINDER_ROWS);
+    assert_eq!(page0.total_rows, total_entries as u64);
     assert_eq!(page3_first.total_rows, page0.total_rows);
 }
 
@@ -230,8 +248,9 @@ fn stale_range_revisions_are_rejected_not_served() {
 
     // Superseded session id (as if begin_navigation had run again).
     let mut stale_session = navigation.baseline;
-    stale_session.session_id =
-        axopane_lib::directory_session::SessionId(stale_session.session_id.0 + 999);
+    stale_session.session_id = axopane_lib::directory_session::SessionId(
+        stale_session.session_id.0 + STALE_SESSION_OFFSET,
+    );
     let result = service.get_range(&range_request(stale_session, 0));
     assert_eq!(result, Err(SessionRejection::StaleSession));
 
@@ -245,7 +264,7 @@ fn stale_range_revisions_are_rejected_not_served() {
     assert_eq!(result, Err(SessionRejection::NoActiveSession));
 
     // Out-of-range page index.
-    let result = service.get_range(&range_request(navigation.baseline, 999));
+    let result = service.get_range(&range_request(navigation.baseline, OUT_OF_RANGE_PAGE));
     assert_eq!(result, Err(SessionRejection::PageOutOfRange));
 
     // A newer navigation on the same pane must make the previous baseline
@@ -397,7 +416,7 @@ fn revise_view_rejects_missing_session_wrong_tab_and_stale_session_id() {
         pane_id: LEFT_PANE.to_string(),
         tab_id: LEFT_TAB.to_string(),
         session_id: axopane_lib::directory_session::SessionId(
-            navigation.baseline.session_id.0 + 999,
+            navigation.baseline.session_id.0 + STALE_SESSION_OFFSET,
         ),
         view: view_params(),
     });
@@ -409,16 +428,13 @@ fn current_baseline_reflects_active_and_absent_sessions() {
     let temp_dir = temp_dir_with_files(3);
     let service = DirectorySessionService::default();
 
-    assert!(service.current_baseline(&LEFT_PANE.to_string()).is_none());
+    assert!(left_baseline(&service).is_none());
 
     let navigation = begin_left_pane(&service, &temp_dir.root_text());
-    assert_eq!(
-        service.current_baseline(&LEFT_PANE.to_string()),
-        Some(navigation.baseline)
-    );
+    assert_eq!(left_baseline(&service), Some(navigation.baseline));
 
     service.release_session(&release_request(navigation.baseline));
-    assert!(service.current_baseline(&LEFT_PANE.to_string()).is_none());
+    assert!(left_baseline(&service).is_none());
 }
 
 #[test]
@@ -514,9 +530,7 @@ fn apply_watch_mutation_produces_a_delta_patch_for_a_single_insert() {
     }
 
     // The session's own baseline must have advanced to match.
-    let advanced = service
-        .current_baseline(&LEFT_PANE.to_string())
-        .expect("session still active");
+    let advanced = left_baseline(&service).expect("session still active");
     assert_ne!(advanced.watch_revision, navigation.baseline.watch_revision);
     assert_ne!(advanced.view_revision, navigation.baseline.view_revision);
 }
@@ -594,10 +608,7 @@ fn apply_watch_mutation_is_a_no_op_when_view_is_unchanged() {
         },
     );
     assert!(patch.is_none());
-    assert_eq!(
-        service.current_baseline(&LEFT_PANE.to_string()).unwrap(),
-        navigation.baseline
-    );
+    assert_eq!(left_baseline(&service).unwrap(), navigation.baseline);
 }
 
 #[test]
@@ -690,7 +701,7 @@ fn apply_metadata_only_builds_a_metadata_patch_and_rejects_bad_input() {
 #[test]
 fn resnapshot_returns_none_when_no_session_active() {
     let service = DirectorySessionService::default();
-    assert!(service.resnapshot(&LEFT_PANE.to_string()).is_none());
+    assert!(resnapshot_left(&service).is_none());
 }
 
 #[test]
@@ -705,9 +716,7 @@ fn resnapshot_rereads_the_directory_and_produces_a_replace_view_patch() {
     // apply_watch_mutation, then force a resnapshot.
     fs::write(temp_dir.root().join("file-00002.txt"), b"x").expect("write extra file");
 
-    let patch = service
-        .resnapshot(&LEFT_PANE.to_string())
-        .expect("resnapshot should produce a patch");
+    let patch = resnapshot_left(&service).expect("resnapshot should produce a patch");
 
     match patch {
         SessionPatch::ReplaceView {
@@ -727,9 +736,7 @@ fn resnapshot_rereads_the_directory_and_produces_a_replace_view_patch() {
         other => panic!("expected ReplaceView, got {other:?}"),
     }
 
-    let advanced = service
-        .current_baseline(&LEFT_PANE.to_string())
-        .expect("session still active");
+    let advanced = left_baseline(&service).expect("session still active");
     assert_eq!(
         advanced.watch_revision.0,
         navigation.baseline.watch_revision.0 + 1

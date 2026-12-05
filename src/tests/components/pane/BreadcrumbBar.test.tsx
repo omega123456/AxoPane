@@ -95,8 +95,10 @@ describe('BreadcrumbBar navigation', () => {
     await user.click(screen.getByRole('button', { name: '\\\\raspberry.pi\\share' }))
     await user.click(screen.getByRole('button', { name: 'TV' }))
 
-    expect(navigatePane).toHaveBeenNthCalledWith(1, 'left', '\\\\raspberry.pi\\share')
-    expect(navigatePane).toHaveBeenNthCalledWith(2, 'left', '\\\\raspberry.pi\\share\\TV')
+    expect(navigatePane.mock.calls).toEqual([
+      ['left', '\\\\raspberry.pi\\share'],
+      ['left', '\\\\raspberry.pi\\share\\TV'],
+    ])
   })
 
   it('turns the breadcrumbs into a full-path editor from the trailing empty area', async () => {
@@ -131,9 +133,10 @@ describe('BreadcrumbBar navigation', () => {
   it('renders a visual collapse marker and title tooltip for truncated crumbs when measured widths are narrow', () => {
     const originalGetComputedStyle = window.getComputedStyle
 
+    const charWidthPx = 10
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
       font: '',
-      measureText: (label: string) => ({ width: label.length * 10 }) as TextMetrics,
+      measureText: (label: string) => ({ width: label.length * charWidthPx }) as TextMetrics,
     } as CanvasRenderingContext2D)
     vi.spyOn(window, 'getComputedStyle').mockImplementation((element: Element) => {
       const style = originalGetComputedStyle(element)

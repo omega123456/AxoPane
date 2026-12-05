@@ -56,14 +56,13 @@ fn missing_root_yields_empty_without_erroring() {
 fn dedupes_and_sorts_across_multiple_roots() {
     let root_a = tempdir().expect("tempdir a");
     let root_b = tempdir().expect("tempdir b");
-    make_app(root_a.path(), "Zeta.app");
-    make_app(root_a.path(), "Alpha.app");
-    make_app(root_b.path(), "Mid.app");
+    let zeta = make_app(root_a.path(), "Zeta.app");
+    let alpha = make_app(root_a.path(), "Alpha.app");
+    let mid = make_app(root_b.path(), "Mid.app");
 
     let found = scan_app_roots(&[root_a.path().to_path_buf(), root_b.path().to_path_buf()]);
 
-    let mut sorted_clone = found.clone();
-    sorted_clone.sort();
-    assert_eq!(found, sorted_clone, "results must already be sorted");
-    assert_eq!(found.len(), 3);
+    let mut expected = vec![zeta, alpha, mid];
+    expected.sort();
+    assert_eq!(found, expected, "results must already be sorted");
 }

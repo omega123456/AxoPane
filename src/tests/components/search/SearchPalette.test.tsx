@@ -14,6 +14,18 @@ import { resetAppStores, stubStoreAction } from '@/tests/utils/stores'
 
 type PanesState = ReturnType<typeof usePanesStore.getState>
 
+const DEFAULT_QUERY_LENGTH = 3
+const MATCH_HIGHLIGHT_END = 3
+const INITIAL_SCANNED_ITEMS = 42
+const LARGE_SCANNED_ITEMS = 1_204_388
+const TWO_MATCHED_RESULTS = 2
+const FIRST_PROGRESS_SCAN_COUNT = 10
+const SECOND_PROGRESS_SCAN_COUNT = 20
+const SHORT_PAGE_COUNT = 5
+const SHORT_PAGE_TOTAL = 6
+const LARGE_PAGE_COUNT = 50
+const LARGE_PAGE_TOTAL = 60
+
 let restorePaneActions: Restore[] = []
 let navigatePane: ReturnType<typeof vi.fn<PanesState['navigatePane']>>
 let openTabFromPath: ReturnType<typeof vi.fn<PanesState['openTabFromPath']>>
@@ -25,7 +37,7 @@ function hit(name: string, isDir = false, parent = 'C:\\Work'): SearchHit {
     parentPath: parent,
     isDir: isDir,
     modifiedAt: null,
-    nameRanges: [[0, 3]],
+    nameRanges: [[0, MATCH_HIGHLIGHT_END]],
     parentRanges: [],
   }
 }
@@ -214,7 +226,7 @@ describe('SearchPalette', () => {
     await user.keyboard('{F4}')
     expect(screen.getByRole('dialog')).toBeInTheDocument()
     expect((input() as HTMLInputElement).selectionStart).toBe(0)
-    expect((input() as HTMLInputElement).selectionEnd).toBe(3)
+    expect((input() as HTMLInputElement).selectionEnd).toBe(DEFAULT_QUERY_LENGTH)
   })
 
   it('activates rows with the mouse and follows the hover', async () => {
@@ -230,19 +242,20 @@ describe('SearchPalette', () => {
     await user.keyboard('{Shift>}')
     await user.click(options()[1])
     await user.keyboard('{/Shift}')
-    expect(opened).toHaveLength(1)
+    expect(opened).toEqual(['C:\\Users\\alex\\Documents\\invoice-0412.pdf'])
 
     await openPalette()
     await search(user, 'inv')
     await user.keyboard('{Control>}')
     await user.click(options()[0])
     await user.keyboard('{/Control}')
-    expect(openTabFromPath).toHaveBeenCalledTimes(1)
+    const expectedOpenCall = ['left', 'C:\\Users\\alex\\Invoices', { revealPath: undefined }]
+    expect(openTabFromPath.mock.calls).toEqual([expectedOpenCall])
 
     await openPalette()
     await search(user, 'inv')
     await user.click(options()[0])
-    expect(openTabFromPath).toHaveBeenCalledTimes(2)
+    expect(openTabFromPath.mock.calls).toEqual([expectedOpenCall, expectedOpenCall])
     expect(navigatePane).not.toHaveBeenCalled()
   })
 
@@ -272,7 +285,7 @@ describe('SearchPalette', () => {
   })
 
   it('offers files on macOS as soon as file names exist, before any query', async () => {
-    setIndexStatus(macIndexStatus({ state: 'indexing', itemsScanned: 42 }))
+    setIndexStatus(macIndexStatus({ state: 'indexing', itemsScanned: INITIAL_SCANNED_ITEMS }))
     await renderPalette()
     expect(screen.getByRole('button', { name: 'Files' })).toBeEnabled()
     expect(input()).toHaveAttribute(
@@ -376,12 +389,12 @@ describe('SearchPalette', () => {
 
   it('reports macOS indexing, pauses and updates in the footer', async () => {
     const user = userEvent.setup()
-    setIndexStatus(macIndexStatus({ state: 'indexing', itemsScanned: 1_204_388 }))
+    setIndexStatus(macIndexStatus({ state: 'indexing', itemsScanned: LARGE_SCANNED_ITEMS }))
     ipc.override(
       'search_query',
       page(
         [hit('Projects', true, '/Users/alex'), hit('projects.md', false, '/Users/alex')],
-        2,
+        TWO_MATCHED_RESULTS,
         macPage,
       ),
     )
@@ -402,10 +415,10 @@ describe('SearchPalette', () => {
   })
 
   it('announces once when file names become ready', async () => {
-    setIndexStatus(macIndexStatus({ state: 'indexing', itemsScanned: 10 }))
+    setIndexStatus(macIndexStatus({ state: 'indexing', itemsScanned: FIRST_PROGRESS_SCAN_COUNT }))
     await renderPalette()
     expect(screen.queryByText('File names are ready.')).toBeNull()
-    setIndexStatus(macIndexStatus({ state: 'indexing', itemsScanned: 20 }))
+    setIndexStatus(macIndexStatus({ state: 'indexing', itemsScanned: SECOND_PROGRESS_SCAN_COUNT }))
     expect(screen.queryByText('File names are ready.')).toBeNull()
     setIndexStatus(macIndexStatus())
     expect(screen.getByText('File names are ready.')).toHaveAttribute('aria-live', 'polite')
@@ -415,23 +428,40 @@ describe('SearchPalette', () => {
 
   it('loads more results at the end of the list', async () => {
     const user = userEvent.setup()
-    const first = Array.from({ length: 5 }, (_, index) => hit(`report-${index}.docx`))
-    ipc.override('search_query', page(first, 6, { truncated: true }))
-    ipc.override('search_page', () => page([hit('report-5.docx')], 6, { offset: 5 }))
+    const first = Array.from({ length: SHORT_PAGE_COUNT }, (_, index) =>
+      hit(`report-${index}.docx`),
+    )
+    const sixthReport = hit('report-5.docx')
+    ipc.override('search_query', page(first, SHORT_PAGE_TOTAL, { truncated: true }))
+    ipc.override('search_page', () =>
+      page([sixthReport], SHORT_PAGE_TOTAL, { offset: SHORT_PAGE_COUNT }),
+    )
     await renderPalette()
     await search(user, 'report')
-    await waitFor(() => expect(options()).toHaveLength(6))
+    await waitFor(() =>
+      expect(options().map((option) => option.getAttribute('aria-posinset'))).toEqual([
+        '1',
+        '2',
+        '3',
+        '4',
+        '5',
+        '6',
+      ]),
+    )
     expect(screen.getByText('Everything · 6 results · refine your search')).toBeInTheDocument()
 
-    const many = Array.from({ length: 50 }, (_, index) => hit(`item-${index}.txt`))
+    const many = Array.from({ length: LARGE_PAGE_COUNT }, (_, index) => hit(`item-${index}.txt`))
+    const nextPageItem = hit(`item-${LARGE_PAGE_COUNT}.txt`)
     let pageRequests = 0
     let release: () => void = () => {}
-    ipc.override('search_query', page(many, 60))
+    ipc.override('search_query', page(many, LARGE_PAGE_TOTAL))
     ipc.override('search_page', (request) => {
       pageRequests += 1
       return new Promise<SearchPage>((resolve) => {
         release = () =>
-          resolve(page([hit(`item-${request.offset}.txt`)], 60, { offset: request.offset }))
+          resolve(
+            page([hit(`item-${request.offset}.txt`)], LARGE_PAGE_TOTAL, { offset: request.offset }),
+          )
       })
     })
     await search(user, 'item')
@@ -439,7 +469,12 @@ describe('SearchPalette', () => {
     await user.keyboard('{Control>}{End}{/Control}')
     await waitFor(() => expect(useSearchPaletteStore.getState().loadingMore).toBe(true))
     await act(async () => release())
-    await waitFor(() => expect(useSearchPaletteStore.getState().items).toHaveLength(51))
+    await waitFor(() =>
+      expect(useSearchPaletteStore.getState().items.map((item) => item.name)).toEqual([
+        ...many.map((item) => item.name),
+        nextPageItem.name,
+      ]),
+    )
     expect(pageRequests).toBe(1)
   })
 

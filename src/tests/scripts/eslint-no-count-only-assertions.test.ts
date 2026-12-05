@@ -1,4 +1,5 @@
 import { joinLines, lintWithLocalRules } from './local-rule-lint'
+import { EXPECTED_COUNT_ONLY_LINES } from './eslint-no-count-only-assertions.expected'
 
 const RULE_ID = 'local/no-count-only-assertions'
 
@@ -22,7 +23,7 @@ describe('no-count-only-assertions rule', () => {
       'expect(rows).toHaveLength()',
     )
 
-    expect(reportedLines(source)).toEqual([1, 2, 3, 4, 5, 6, 7])
+    expect(reportedLines(source)).toEqual(EXPECTED_COUNT_ONLY_LINES.nonZeroMatchers)
   })
 
   it('reports assertions on a length property with any matcher', () => {
@@ -32,7 +33,7 @@ describe('no-count-only-assertions rule', () => {
       'expect(rows.length).toBeGreaterThan(0)',
     )
 
-    expect(reportedLines(source)).toEqual([1, 2, 3])
+    expect(reportedLines(source)).toEqual(EXPECTED_COUNT_ONLY_LINES.lengthPropertyAssertions)
   })
 
   it('allows exact zero counts because they state the full value', () => {
@@ -51,7 +52,7 @@ describe('no-count-only-assertions rule', () => {
   it('reports negated zero counts because they only prove non-emptiness', () => {
     const source = joinLines('expect(rows).not.toHaveLength(0)', 'expect(rows.length).not.toBe(0)')
 
-    expect(reportedLines(source)).toEqual([1, 2])
+    expect(reportedLines(source)).toEqual(EXPECTED_COUNT_ONLY_LINES.negatedZeroCounts)
   })
 
   it('follows modifiers and expect variants to the asserted subject', () => {
@@ -63,7 +64,7 @@ describe('no-count-only-assertions rule', () => {
       '}',
     )
 
-    expect(reportedLines(source)).toEqual([2, 3, 4])
+    expect(reportedLines(source)).toEqual(EXPECTED_COUNT_ONLY_LINES.modifiersAndVariants)
   })
 
   it('ignores full-value assertions and calls that are not expect chains', () => {

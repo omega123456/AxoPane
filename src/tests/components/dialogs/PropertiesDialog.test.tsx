@@ -13,6 +13,7 @@ import { createDeferred } from '@/tests/utils/deferred'
 import { stubNavigatorPlatform } from '@/tests/utils/dom-stubs'
 import { directoryEntry, fileEntry } from '@/tests/utils/entry-fixtures'
 import { resetAppStores } from '@/tests/utils/stores'
+import { TEST_ROOT, windowsChildPath } from '@/tests/utils/fixture-constants'
 
 beforeEach(() => {
   usePropertiesDialogStore.getState().close()
@@ -29,7 +30,7 @@ describe('PropertiesDialog', () => {
     const user = userEvent.setup()
     usePropertiesDialogStore.getState().open({
       items: [
-        fileEntry('C:\\root\\Report.txt', {
+        fileEntry(windowsChildPath(TEST_ROOT, 'Report.txt'), {
           id: 'report',
           sizeBytes: 2048,
           typeLabel: 'TXT file',
@@ -45,7 +46,7 @@ describe('PropertiesDialog', () => {
     expect(screen.getByText('Report.txt')).toBeInTheDocument()
     expect(screen.getByText('2.0 KB')).toBeInTheDocument()
     expect(screen.getByText('TXT file')).toBeInTheDocument()
-    expect(screen.getAllByText('—').length).toBeGreaterThan(0)
+    expect(screen.getByText('—')).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Close' }))
     expect(usePropertiesDialogStore.getState().dialog).toBeNull()
@@ -55,16 +56,24 @@ describe('PropertiesDialog', () => {
     const user = userEvent.setup()
     usePropertiesDialogStore.getState().open({
       items: [
-        fileEntry('C:\\root\\Alpha.txt', { id: 'a', sizeBytes: 12, typeLabel: 'TXT file' }),
-        fileEntry('C:\\root\\Beta.zip', { id: 'b', sizeBytes: 24, typeLabel: 'ZIP archive' }),
+        fileEntry(windowsChildPath(TEST_ROOT, 'Alpha.txt'), {
+          id: 'a',
+          sizeBytes: 12,
+          typeLabel: 'TXT file',
+        }),
+        fileEntry(windowsChildPath(TEST_ROOT, 'Beta.zip'), {
+          id: 'b',
+          sizeBytes: 24,
+          typeLabel: 'ZIP archive',
+        }),
       ],
     })
 
     render(<PropertiesDialog />)
 
     expect(screen.getByText('2 items selected')).toBeInTheDocument()
-    expect(screen.getByText('C:\\root\\Alpha.txt')).toBeInTheDocument()
-    expect(screen.getByText('C:\\root\\Beta.zip')).toBeInTheDocument()
+    expect(screen.getByText(windowsChildPath(TEST_ROOT, 'Alpha.txt'))).toBeInTheDocument()
+    expect(screen.getByText(windowsChildPath(TEST_ROOT, 'Beta.zip'))).toBeInTheDocument()
 
     await user.keyboard('{Escape}')
     expect(usePropertiesDialogStore.getState().dialog).toBeNull()
@@ -79,7 +88,7 @@ describe('PropertiesDialog', () => {
     })
     usePropertiesDialogStore.getState().open({
       items: [
-        fileEntry('C:\\root\\Report.txt', {
+        fileEntry(windowsChildPath(TEST_ROOT, 'Report.txt'), {
           id: 'report',
           sizeBytes: 2048,
           typeLabel: 'TXT file',
@@ -106,7 +115,7 @@ describe('PropertiesDialog', () => {
     })
     usePropertiesDialogStore.getState().open({
       items: [
-        fileEntry('C:\\root\\Fresh.txt', {
+        fileEntry(windowsChildPath(TEST_ROOT, 'Fresh.txt'), {
           id: 'fresh',
           sizeBytes: 10,
           typeLabel: 'TXT file',
@@ -125,13 +134,18 @@ describe('PropertiesDialog', () => {
 
   it('renders folder fallback details when native properties are unavailable', () => {
     usePropertiesDialogStore.getState().open({
-      items: [directoryEntry('C:\\root\\Projects', { id: 'folder', itemCount: 5 })],
+      items: [
+        directoryEntry(windowsChildPath(TEST_ROOT, 'Projects'), { id: 'folder', itemCount: 5 }),
+      ],
     })
 
     render(<PropertiesDialog />)
 
     expect(screen.getByText('Projects')).toBeInTheDocument()
-    expect(screen.getAllByText('5 items')).toHaveLength(2)
+    expect(screen.getAllByText('5 items').map((node) => node.textContent)).toEqual([
+      '5 items',
+      '5 items',
+    ])
     expect(screen.getByText('Folder')).toBeInTheDocument()
   })
 })

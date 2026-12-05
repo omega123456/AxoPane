@@ -24,6 +24,7 @@ import { fileTypesListDir } from './file-types'
 import { itemsSortPendingListDir, itemsSortPendingSession } from './item-counts'
 import { relativeDatesListDir } from './relative-dates'
 import { fixtures } from '@/tests/fixtures'
+import { OMEGA_HOME, PROJECTS_ROOT, windowsChildPath } from '@/tests/utils/fixture-constants'
 import { sessionTab } from '@/tests/utils/tab-fixtures'
 import {
   capacityLevelVolumes,
@@ -115,6 +116,14 @@ type ThemedScenarioSpec = {
 
 const BREADCRUMB_PANE_SPLIT = 0.18
 const ACCESS_DENIED_MESSAGE = 'Access is denied.'
+const DIRECTORY_TIMEOUT_MESSAGE = 'Directory refresh failed: device timeout.'
+const OMEGA_DOCUMENTS_PATH = windowsChildPath(OMEGA_HOME, 'Documents')
+const OMEGA_MEDIA_PATH = windowsChildPath(OMEGA_HOME, 'Media')
+const FAVOURITES_FIXTURE = [OMEGA_DOCUMENTS_PATH, PROJECTS_ROOT, 'E:\\']
+const COLLAPSED_FAVOURITES_COUNT = 3
+const LOADING_DELAY_MS = 1_500
+const ITEMS_SORT_PENDING_DELAY_MS = 5_000
+const HELD_OPEN_DELAY_MS = 30_000
 
 declare global {
   interface Window {
@@ -125,7 +134,7 @@ declare global {
 const rootSession: SessionState = {
   activePane: 'left',
   leftPath: 'C:\\',
-  rightPath: 'D:\\projects',
+  rightPath: PROJECTS_ROOT,
 }
 
 const lightConfig: AppConfig = { ...fixtures.load_config, theme: 'light' }
@@ -156,19 +165,19 @@ const emptyRootListDir: ListDirResponse = {
 const trashSession: SessionState = {
   activePane: 'left',
   leftPath: TRASH_PATH,
-  rightPath: 'D:\\projects',
+  rightPath: PROJECTS_ROOT,
 }
 
 // A left pane with several tabs whose locations exercise every LocationIcon
 // branch: an active folder tab plus inactive fixed / removable / network roots.
 const multiTabSession: SessionState = {
   activePane: 'left',
-  leftPath: 'C:\\Users\\Omega',
-  rightPath: 'D:\\projects',
+  leftPath: OMEGA_HOME,
+  rightPath: PROJECTS_ROOT,
   left: {
     activeTabIndex: 0,
     tabs: [
-      sessionTab('C:\\Users\\Omega', { locked: true }),
+      sessionTab(OMEGA_HOME, { locked: true }),
       sessionTab('C:\\'),
       sessionTab('E:\\'),
       sessionTab('Z:\\'),
@@ -178,19 +187,19 @@ const multiTabSession: SessionState = {
 
 const tabDragSession: SessionState = {
   activePane: 'left',
-  leftPath: 'C:\\Users\\Omega',
-  rightPath: 'D:\\projects',
+  leftPath: OMEGA_HOME,
+  rightPath: PROJECTS_ROOT,
   left: {
     activeTabIndex: 0,
     tabs: [
-      sessionTab('C:\\Users\\Omega'),
+      sessionTab(OMEGA_HOME),
       sessionTab('C:\\Archive', { locked: true }),
       sessionTab('C:\\Media'),
     ],
   },
   right: {
     activeTabIndex: 0,
-    tabs: [sessionTab('D:\\projects'), sessionTab('D:\\review')],
+    tabs: [sessionTab(PROJECTS_ROOT), sessionTab('D:\\review')],
   },
 }
 
@@ -198,7 +207,7 @@ const invalidTabDragSession: SessionState = {
   ...tabDragSession,
   left: {
     activeTabIndex: 0,
-    tabs: [sessionTab('C:\\Users\\Omega', { locked: true })],
+    tabs: [sessionTab(OMEGA_HOME, { locked: true })],
   },
 }
 
@@ -210,7 +219,7 @@ const sizeBoundEvents: EventMap = {
   'size://state': [
     [
       {
-        path: 'C:\\Users\\Omega\\Documents',
+        path: OMEGA_DOCUMENTS_PATH,
         state: 'ready',
         source: 'index',
         sizeBytes: 987_654_321,
@@ -219,14 +228,14 @@ const sizeBoundEvents: EventMap = {
         skippedMore: 2,
       },
       {
-        path: 'C:\\Users\\Omega\\Media',
+        path: OMEGA_MEDIA_PATH,
         state: 'na',
         source: 'index',
         sizeBytes: null,
         naReason: 'denied',
       },
       {
-        path: 'C:\\Users\\Omega\\Documents',
+        path: OMEGA_DOCUMENTS_PATH,
         state: 'calculating',
         source: 'index',
         sizeBytes: null,
@@ -428,15 +437,15 @@ export const screenshotScenarios = {
   favourites: themedScenario(
     {},
     { load_session: multiTabSession, queue_snapshot: emptyQueueSnapshot },
-    { favourites: ['C:\\Users\\Omega\\Documents', 'D:\\projects', 'E:\\'] },
+    { favourites: FAVOURITES_FIXTURE },
   ),
   favouritesCollapsed: favouritesTreeScenario({
-    favourites: overflowFavourites.slice(0, 3),
+    favourites: overflowFavourites.slice(0, COLLAPSED_FAVOURITES_COUNT),
     favouritesCollapsed: true,
   }),
   favouritesPanel: favouritesTreeScenario({
     favourites: overflowFavourites,
-    favouriteNames: { 'D:\\projects': 'Code' },
+    favouriteNames: { [PROJECTS_ROOT]: 'Code' },
   }),
   breadcrumbs: themedScenario(
     { platform: 'windows' },
@@ -473,7 +482,7 @@ export const screenshotScenarios = {
   loading: themedScenario(
     {
       delaysMs: {
-        list_dir: 1_500,
+        list_dir: LOADING_DELAY_MS,
       },
     },
     {},
@@ -482,7 +491,7 @@ export const screenshotScenarios = {
   error: themedScenario(
     {
       commandErrors: {
-        list_dir: 'Directory refresh failed: device timeout.',
+        list_dir: DIRECTORY_TIMEOUT_MESSAGE,
       },
     },
     {},
@@ -494,13 +503,13 @@ export const screenshotScenarios = {
         'size://state': [
           [
             {
-              path: 'C:\\Users\\Omega\\Documents',
+              path: OMEGA_DOCUMENTS_PATH,
               state: 'calculating',
               source: 'manual',
               sizeBytes: null,
             },
             {
-              path: 'C:\\Users\\Omega\\Media',
+              path: OMEGA_MEDIA_PATH,
               state: 'ready',
               source: 'everything',
               sizeBytes: 987_654_321,
@@ -515,7 +524,7 @@ export const screenshotScenarios = {
   itemsSortPending: themedScenario(
     {
       delaysMs: {
-        sort_active_items: 5_000,
+        sort_active_items: ITEMS_SORT_PENDING_DELAY_MS,
       },
     },
     {
@@ -530,7 +539,7 @@ export const screenshotScenarios = {
   nativeDrag: themedScenario(
     {
       delaysMs: {
-        start_native_drag: 30_000,
+        start_native_drag: HELD_OPEN_DELAY_MS,
       },
     },
     {},
@@ -538,7 +547,7 @@ export const screenshotScenarios = {
   // Same, zoomed: the badge is positioned in viewport pixels but rendered inside
   // the zoomed root, so its offsets have to cancel the zoom factor.
   nativeDragZoomed: zoomedScenario(
-    { delaysMs: { start_native_drag: 30_000 } },
+    { delaysMs: { start_native_drag: HELD_OPEN_DELAY_MS } },
     {},
     { light: { zoom: '150' }, dark: { zoom: '80' } },
   ),
@@ -579,7 +588,7 @@ export const screenshotScenarios = {
   rowContextMenuLoading: themedScenario(
     {
       delaysMs: {
-        load_native_menu: 1_500,
+        load_native_menu: LOADING_DELAY_MS,
       },
       platform: 'windows',
     },
@@ -708,7 +717,7 @@ export const screenshotScenarios = {
     { commandErrors: { search_query: { kind: 'unavailable' } } },
   ),
   searchLoadingMore: searchScenario({ search_query: searchMoreResults }, 'windows', {
-    delaysMs: { search_page: 30_000 },
+    delaysMs: { search_page: HELD_OPEN_DELAY_MS },
   }),
   permissionWindows: permissionDeniedScenario({ platform: 'windows' }),
   permissionMacos: permissionDeniedScenario({ platform: 'macos' }),

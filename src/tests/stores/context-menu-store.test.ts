@@ -127,7 +127,9 @@ describe('context-menu-store', () => {
     useContextMenuStore.getState().moveActive(1)
     useContextMenuStore.getState().activateCurrent()
 
-    expect(useContextMenuStore.getState().menu?.sections[0]?.rows).toHaveLength(1)
+    expect(useContextMenuStore.getState().menu?.sections[0]?.rows.map((row) => row.id)).toEqual([
+      'disabled',
+    ])
     expect(useContextMenuStore.getState().activeItemId).toBeNull()
   })
 

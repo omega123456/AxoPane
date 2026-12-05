@@ -55,13 +55,13 @@ afterEach(() => {
 describe('activateSearchHit', () => {
   it('opens folders and reveals files in a new tab of the active pane', async () => {
     await activateSearchHit(folder, 'default')
-    expect(openTabFromPath).toHaveBeenCalledWith('left', folder.path, { revealPath: undefined })
     await activateSearchHit(folder, 'open')
-    expect(openTabFromPath).toHaveBeenCalledTimes(2)
     await activateSearchHit(file, 'default')
-    expect(openTabFromPath).toHaveBeenLastCalledWith('left', folder.path, {
-      revealPath: file.path,
-    })
+    expect(openTabFromPath.mock.calls).toEqual([
+      ['left', folder.path, { revealPath: undefined }],
+      ['left', folder.path, { revealPath: undefined }],
+      ['left', folder.path, { revealPath: file.path }],
+    ])
     expect(navigatePane).not.toHaveBeenCalled()
   })
 

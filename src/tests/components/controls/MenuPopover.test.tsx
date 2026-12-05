@@ -42,7 +42,7 @@ describe('MenuPopover', () => {
       expect(screen.getByRole('menuitemradio', { name: 'Details' })).toHaveFocus(),
     )
     await user.keyboard('{ArrowDown}{Enter}')
-    expect(selectIcons).toHaveBeenCalledOnce()
+    expect(selectIcons.mock.calls).toEqual([[]])
     await waitFor(() => expect(trigger).toHaveFocus())
 
     trigger.focus()

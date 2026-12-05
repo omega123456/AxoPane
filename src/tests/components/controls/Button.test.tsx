@@ -16,6 +16,6 @@ describe('Button', () => {
 
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
 
-    expect(onClick).toHaveBeenCalledTimes(1)
+    expect(onClick.mock.calls).toEqual([[expect.objectContaining({ type: 'click' })]])
   })
 })

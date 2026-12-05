@@ -16,6 +16,7 @@ import { resetAppStores, setPaneState, stubStoreAction } from '@/tests/utils/sto
 import { treeNode, treeOf } from '@/tests/utils/tree-fixtures'
 import { volumeInfo } from '@/tests/utils/volume-fixtures'
 import { openContextMenuRowLabels } from '@/tests/utils/context-menu'
+import { TEST_ROOT, windowsChildPath } from '@/tests/utils/fixture-constants'
 
 const WINDOWS_VOLUMES = [
   volumeInfo(),
@@ -27,6 +28,7 @@ const MAC_VOLUMES = [
   volumeInfo({ mountRoot: '/', label: 'Macintosh HD' }),
   volumeInfo({ mountRoot: '/Volumes/Untitled', label: 'Untitled', isRemovable: true }),
 ]
+const SCROLL_PAST_CHAIN_PX = 420
 
 function treeRow(label: string) {
   const row = screen.getByText(label, { selector: 'span' }).closest('[data-tree-row]')
@@ -119,23 +121,42 @@ describe('FolderTree', () => {
     useDragStore.getState().begin({
       kind: 'file-transfer',
       sourcePaneId: 'left',
-      sourceDir: 'C:\\root',
+      sourceDir: TEST_ROOT,
       items: [
-        { id: 'dir', name: 'Alpha', path: 'C:\\root\\Alpha', isDir: true, sizeBytes: null },
-        { id: 'file', name: 'a.txt', path: 'C:\\root\\a.txt', isDir: false, sizeBytes: 1 },
+        {
+          id: 'dir',
+          name: 'Alpha',
+          path: windowsChildPath(TEST_ROOT, 'Alpha'),
+          isDir: true,
+          sizeBytes: null,
+        },
+        {
+          id: 'file',
+          name: 'a.txt',
+          path: windowsChildPath(TEST_ROOT, 'a.txt'),
+          isDir: false,
+          sizeBytes: 1,
+        },
       ],
     })
     fireEvent.drop(screen.getByText('Drop folders here'), { dataTransfer: { dropEffect: '' } })
-    await waitFor(() => expect(useConfigStore.getState().favourites).toEqual(['C:\\root\\Alpha']))
+    await waitFor(() =>
+      expect(useConfigStore.getState().favourites).toEqual([windowsChildPath(TEST_ROOT, 'Alpha')]),
+    )
     expect(startOp).not.toHaveBeenCalled()
 
-    await act(async () => useConfigStore.getState().addFavourite('C:\\root\\Beta'))
-    useDragStore.getState().begin({ kind: 'favourite', path: 'C:\\root\\Beta' })
+    await act(async () =>
+      useConfigStore.getState().addFavourite(windowsChildPath(TEST_ROOT, 'Beta')),
+    )
+    useDragStore.getState().begin({ kind: 'favourite', path: windowsChildPath(TEST_ROOT, 'Beta') })
     fireEvent.drop(screen.getByRole('button', { name: 'Alpha' }).closest('[data-favourite-row]')!, {
       dataTransfer: { dropEffect: '' },
     })
     await waitFor(() =>
-      expect(useConfigStore.getState().favourites).toEqual(['C:\\root\\Beta', 'C:\\root\\Alpha']),
+      expect(useConfigStore.getState().favourites).toEqual([
+        windowsChildPath(TEST_ROOT, 'Beta'),
+        windowsChildPath(TEST_ROOT, 'Alpha'),
+      ]),
     )
     expect(startOp).not.toHaveBeenCalled()
   })
@@ -178,7 +199,7 @@ describe('FolderTree', () => {
     // Nothing is pinned until the chain is actually scrolled past.
     expect(pinnedRows()).toHaveLength(0)
 
-    scrollTreeTo(420)
+    scrollTreeTo(SCROLL_PAST_CHAIN_PX)
 
     const pinned = pinnedRows()
     expect(pinned.map((row) => row.textContent)).toEqual(['Windows (C:)', 'aa', 'bb'])
@@ -279,13 +300,17 @@ describe('FolderTree', () => {
     await user.click(within(treeRow('Volumes')).getByRole('button', { name: /Toggle/ }))
 
     expect(await screen.findByText('AxoPane', { selector: 'span' })).toBeInTheDocument()
-    expect(screen.getAllByText('Untitled', { selector: 'span' })).toHaveLength(1)
+    expect(
+      screen.getAllByText('Untitled', { selector: 'span' }).map((node) => node.textContent),
+    ).toEqual(['Untitled'])
 
     await user.click(within(treeRow('Volumes')).getByRole('button', { name: /Toggle/ }))
 
     await waitFor(() => {
       expect(screen.queryByText('AxoPane', { selector: 'span' })).not.toBeInTheDocument()
-      expect(screen.getAllByText('Untitled', { selector: 'span' })).toHaveLength(1)
+      expect(
+        screen.getAllByText('Untitled', { selector: 'span' }).map((node) => node.textContent),
+      ).toEqual(['Untitled'])
     })
     expect(treeRow('Trash').parentElement).toHaveClass('bg-light-base', 'overflow-hidden')
     expect(treeRow('Untitled').parentElement).toHaveClass('bg-light-base', 'overflow-hidden')
@@ -299,7 +324,7 @@ describe('FolderTree', () => {
 
     render(<FolderTree />)
     await screen.findByText('aa', { selector: 'span' })
-    scrollTreeTo(420)
+    scrollTreeTo(SCROLL_PAST_CHAIN_PX)
 
     const pinnedOverlay = pinnedRows()[0]?.parentElement
     expect(pinnedOverlay).toHaveClass('right-3')
@@ -365,12 +390,11 @@ describe('FolderTree', () => {
     render(<FolderTree />)
     await screen.findByText('e', { selector: 'span' })
 
-    scrollTreeTo(420)
+    scrollTreeTo(SCROLL_PAST_CHAIN_PX)
 
     // The band is capped: the volume root plus the nearest three path folders.
     const pinned = pinnedRows()
-    expect(pinned).toHaveLength(4)
-    expect(pinned.slice(1).map((row) => row.textContent)).toEqual(['c', 'd', 'e'])
+    expect(pinned.map((row) => row.textContent)).toEqual(['Windows (C:)', 'c', 'd', 'e'])
     // Pinned rows are visual copies, hidden from assistive tech.
     expect(pinned[0].parentElement).toHaveAttribute('aria-hidden', 'true')
 
@@ -452,8 +476,16 @@ describe('FolderTree', () => {
     useDragStore.getState().begin({
       kind: 'file-transfer',
       sourcePaneId: 'left',
-      sourceDir: 'C:\\root',
-      items: [{ id: 'a', name: 'Alpha', path: 'C:\\root\\Alpha', isDir: false, sizeBytes: 10 }],
+      sourceDir: TEST_ROOT,
+      items: [
+        {
+          id: 'a',
+          name: 'Alpha',
+          path: windowsChildPath(TEST_ROOT, 'Alpha'),
+          isDir: false,
+          sizeBytes: 10,
+        },
+      ],
     })
 
     render(<FolderTree />)
@@ -467,7 +499,7 @@ describe('FolderTree', () => {
       expect(startOp).toHaveBeenCalledWith({
         kind: 'move',
         destinationDir: 'C:\\cc',
-        items: [{ sourcePath: 'C:\\root\\Alpha', name: 'Alpha', sizeBytes: 10 }],
+        items: [{ sourcePath: windowsChildPath(TEST_ROOT, 'Alpha'), name: 'Alpha', sizeBytes: 10 }],
       })
     })
     expect(useDragStore.getState().drag).toBeNull()

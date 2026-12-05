@@ -553,7 +553,7 @@ describe('ContextMenu', () => {
     view.rerender(<ContextMenu />)
 
     await waitFor(() => {
-      expect(requestIds).toHaveLength(2)
+      expect(requestIds).toEqual([expect.any(String), expect.any(String)])
     })
 
     await act(async () => {

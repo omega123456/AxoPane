@@ -96,7 +96,7 @@ describe('dedupeNativeMenuItems', () => {
       }),
     ])
 
-    expect(items).toHaveLength(1)
+    expect(items.map((entry) => entry.id)).toEqual(['archive-tools'])
     expect(items[0]?.children.map((entry) => entry.id)).toEqual(['keep-share'])
   })
 
@@ -118,8 +118,9 @@ describe('dedupeNativeMenuItems', () => {
       }),
     ])
 
-    expect(items).toHaveLength(1)
-    expect(items[0]?.label).toBe('New')
+    expect(items.map((entry) => ({ id: entry.id, label: entry.label }))).toEqual([
+      { id: 'new-submenu', label: 'New' },
+    ])
     expect(items[0]?.children.map((entry) => entry.id)).toEqual(['new-text-document'])
   })
 

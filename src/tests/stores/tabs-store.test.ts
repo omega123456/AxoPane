@@ -31,7 +31,7 @@ describe('tabs-store', () => {
     const id = store.addTab('left', tabInput('C:\\a'))
 
     const pane = useTabsStore.getState().panes.left
-    expect(pane.tabs).toHaveLength(2)
+    expect(pane.tabs.map((tab) => tab.path)).toEqual(['.', 'C:\\a'])
     expect(pane.tabs[pane.activeTabIndex].id).toBe(id)
     expect(activeTab('left').path).toBe('C:\\a')
     expect(activeTab('left').viewMode).toBe('details')
@@ -51,14 +51,14 @@ describe('tabs-store', () => {
     // active is the third tab (index 2). Close it -> active falls back to index 1.
     useTabsStore.getState().closeTab('left', second)
     const pane = useTabsStore.getState().panes.left
-    expect(pane.tabs).toHaveLength(2)
+    expect(pane.tabs.map((tab) => tab.path)).toEqual(['.', 'C:\\a'])
     expect(pane.activeTabIndex).toBe(1)
   })
 
   it('refuses to close the last remaining tab', () => {
     const onlyTab = useTabsStore.getState().panes.left.tabs[0].id
     useTabsStore.getState().closeTab('left', onlyTab)
-    expect(useTabsStore.getState().panes.left.tabs).toHaveLength(1)
+    expect(useTabsStore.getState().panes.left.tabs.map((tab) => tab.id)).toEqual([onlyTab])
   })
 
   it('guards locked tabs from store-level close routes and allows closing after unlock', () => {
@@ -236,7 +236,7 @@ describe('tabs-store', () => {
     const store = useTabsStore.getState()
     store.addTab('left', { path: 'C:\\a', sortKey: 'size', sortDirection: 'desc', filter: 'q' })
     const session = toSessionPane('left')
-    expect(session.tabs).toHaveLength(2)
+    expect(session.tabs.map((tab) => tab.path)).toEqual(['.', 'C:\\a'])
     expect(session.activeTabIndex).toBe(1)
 
     useTabsStore.getState().hydrate('right', fromSessionPane('right', session))
@@ -320,7 +320,7 @@ describe('tabs-store', () => {
 
   it('falls back to a single tab when hydrating an empty pane', () => {
     useTabsStore.getState().hydrate('left', { activeTabIndex: 5, tabs: [] })
-    expect(useTabsStore.getState().panes.left.tabs).toHaveLength(1)
+    expect(useTabsStore.getState().panes.left.tabs.map((tab) => tab.path)).toEqual(['.'])
     expect(useTabsStore.getState().panes.left.activeTabIndex).toBe(0)
   })
 })

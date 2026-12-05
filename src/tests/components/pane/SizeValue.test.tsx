@@ -48,10 +48,11 @@ describe('SizeValue', () => {
         skippedRoots: skippedRoots,
         skippedMore: skippedMore,
       }) as const
+    const extraSkippedRoots = 2
     usePanesStore.setState({
       sizeStates: {
         'C:\\calc': { state: 'calculating', sizeBytes: null, source: 'index' },
-        'C:\\many': bound(['Documents', 'Desktop', 'Downloads'], 2),
+        'C:\\many': bound(['Documents', 'Desktop', 'Downloads'], extraSkippedRoots),
         'C:\\one': bound(['Documents']),
         'C:\\two': bound(['Documents', 'Desktop']),
         'C:\\denied-below': bound(undefined),

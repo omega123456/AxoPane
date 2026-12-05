@@ -7,10 +7,14 @@ import {
 } from '@/stores/thumbnails/cache-policy'
 import { utf16ByteWeight } from '@/lib/numbers'
 
+const THREE_ASCII_UTF16_BYTES = 6
+const EVICTION_CHECK_NOW = 100
+const PROTECTED_CHECK_NOW = 10
+
 describe('thumbnail cache policy', () => {
   it('estimates UTF-16 data-url storage and expires unprotected negative records', () => {
     const now = 100_000
-    expect(utf16ByteWeight('abc')).toBe(6)
+    expect(utf16ByteWeight('abc')).toBe(THREE_ASCII_UTF16_BYTES)
     const cache = {
       expired: {
         state: 'failed' as const,
@@ -45,9 +49,8 @@ describe('thumbnail cache policy', () => {
         },
       ]),
     )
-    const result = pruneThumbnailCache(cache, new Set(), 100)
-    expect(Object.keys(result)).toHaveLength(1)
-    expect(result[`record-${MAX_THUMBNAIL_CACHE_ENTRIES}`]).toBeDefined()
+    const result = pruneThumbnailCache(cache, new Set(), EVICTION_CHECK_NOW)
+    expect(Object.keys(result)).toEqual([`record-${MAX_THUMBNAIL_CACHE_ENTRIES}`])
   })
 
   it('retains protected visible records while pruning ordinary candidates', () => {
@@ -67,6 +70,8 @@ describe('thumbnail cache policy', () => {
         weight: MAX_THUMBNAIL_CACHE_BYTES,
       },
     }
-    expect(pruneThumbnailCache(cache, new Set(['visible']), 10)).toEqual({ visible: cache.visible })
+    expect(pruneThumbnailCache(cache, new Set(['visible']), PROTECTED_CHECK_NOW)).toEqual({
+      visible: cache.visible,
+    })
   })
 })

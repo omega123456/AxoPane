@@ -20,10 +20,11 @@ use axopane_lib::size::{IndexState, RequestMode, SizeSource, SizeStateKind};
 use tempfile::tempdir;
 
 use crate::common::ipc_harness::as_state;
-use crate::common::size_index::{Harness, fresh_total, live_search, ready, terminal};
+use crate::common::size_index::{
+    Harness, MAC_ALWAYS_SKIPPED, fresh_total, live_search, ready, terminal,
+};
 use crate::common::wait::{WAIT_TIMEOUT, wait_until};
 
-const MAC_ALWAYS_SKIPPED: [&str; 3] = ["/System/Volumes", "/Volumes", "/dev"];
 const COMPOSED_CAFE: &str = "caf\u{e9}";
 const DECOMPOSED_CAFE: &str = "cafe\u{301}";
 const CURRENT_EVENT_ID: u64 = 100;

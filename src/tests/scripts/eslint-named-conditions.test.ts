@@ -4,6 +4,7 @@ import path from 'node:path'
 import { Linter } from 'eslint'
 import tseslint from 'typescript-eslint'
 import { localRulesPlugin } from '../../../scripts/eslint-local-rules.mjs'
+import { EXPECTED_NAMED_CONDITION_LINES } from './eslint-named-conditions.expected'
 
 const RULE_ID = 'local/named-conditions'
 const virtualFileName = 'named-conditions-fixture.ts'
@@ -79,7 +80,7 @@ describe('named-conditions rule', () => {
       'const label = !open && count > 1 ? "many" : "few"',
     )
 
-    expect(reportedLines(source)).toEqual([2, 3, 4])
+    expect(reportedLines(source)).toEqual(EXPECTED_NAMED_CONDITION_LINES.compoundLogical)
   })
 
   it('allows one operator joining two plain references', () => {
@@ -102,7 +103,7 @@ describe('named-conditions rule', () => {
       'if (pane.entries!.length > 0) {}',
     )
 
-    expect(reportedLines(source)).toEqual([3, 4])
+    expect(reportedLines(source)).toEqual(EXPECTED_NAMED_CONDITION_LINES.computedMembers)
   })
 
   it('reports comparisons against a call result or a member chain', () => {
@@ -115,7 +116,7 @@ describe('named-conditions rule', () => {
       'if (list.length > 0) {}',
     )
 
-    expect(reportedLines(source)).toEqual([4, 5])
+    expect(reportedLines(source)).toEqual(EXPECTED_NAMED_CONDITION_LINES.callOrChainComparisons)
   })
 
   it('reports a negated chained call but not a negated named predicate', () => {
@@ -128,7 +129,7 @@ describe('named-conditions rule', () => {
       'if (!sessions.left.apply()) {}',
     )
 
-    expect(reportedLines(source)).toEqual([6])
+    expect(reportedLines(source)).toEqual(EXPECTED_NAMED_CONDITION_LINES.negatedChainedCall)
   })
 
   it('treats members of this as one level shallower', () => {
@@ -157,7 +158,9 @@ describe('named-conditions rule', () => {
       'function bare() { return }',
     )
 
-    expect(reportedLines(source)).toEqual([2])
+    expect(reportedLines(source)).toEqual(
+      EXPECTED_NAMED_CONDITION_LINES.compoundReturnOutsidePredicate,
+    )
   })
 
   it('reports compound returns inside anonymous callbacks', () => {
@@ -166,7 +169,7 @@ describe('named-conditions rule', () => {
       'items.some(function (item) { return item.done && item.count > 0 })',
     )
 
-    expect(reportedLines(source)).toEqual([2])
+    expect(reportedLines(source)).toEqual(EXPECTED_NAMED_CONDITION_LINES.compoundReturnInCallback)
   })
 
   it('exempts boolean-returning named functions and non-boolean returns when typed', () => {
@@ -178,6 +181,8 @@ describe('named-conditions rule', () => {
       'export const anonymous = [1].map(function () { return ready && count > 0 })',
     )
 
-    expect(reportedLines(source, typedTarget)).toEqual([4, 5])
+    expect(reportedLines(source, typedTarget)).toEqual(
+      EXPECTED_NAMED_CONDITION_LINES.typedNonPredicateReturns,
+    )
   })
 })

@@ -22,6 +22,9 @@ import {
   THROUGHPUT_EMA_FACTOR,
 } from '@/stores/queue/throughput'
 
+const DEFAULT_RATE = 100
+const RATE_STEP_DELTA = 100
+
 function progress(overrides: Partial<OpProgress> = {}): OpProgress {
   return {
     operationId: 'op',
@@ -64,7 +67,9 @@ describe('throughput track', () => {
       lastRawRate: 100,
       smoothedRate: 100,
     })
-    expect(foldedThroughputTrack(CLEARED_THROUGHPUT_TRACK, progress()).history).toHaveLength(1)
+    expect(foldedThroughputTrack(CLEARED_THROUGHPUT_TRACK, progress()).history).toEqual([
+      { percent: 40, rate: DEFAULT_RATE },
+    ])
   })
 
   it('steps the EMA only on a new raw rate and commits only on a new bucket', () => {
@@ -74,7 +79,7 @@ describe('throughput track', () => {
       progress({ progressPercent: 40.1, bytesPerSecond: 200 }),
     )
     expect(sameBucket.history).toBe(seeded.history)
-    expect(sameBucket.smoothedRate).toBe(100 + 100 * THROUGHPUT_EMA_FACTOR)
+    expect(sameBucket.smoothedRate).toBe(DEFAULT_RATE + RATE_STEP_DELTA * THROUGHPUT_EMA_FACTOR)
     const heldRate = foldedThroughputTrack(
       sameBucket,
       progress({ progressPercent: 40.2, bytesPerSecond: 200 }),
@@ -91,7 +96,7 @@ describe('throughput track', () => {
   it('keeps an in-flight track on hydrate', () => {
     const seeded = freshThroughputTrack(progress())
     expect(hydratedThroughputTrack(seeded, progress({ bytesPerSecond: 999 }))).toEqual(seeded)
-    expect(hydratedThroughputTrack(undefined, progress()).peak).toBe(100)
+    expect(hydratedThroughputTrack(undefined, progress()).peak).toBe(DEFAULT_RATE)
   })
 
   it('restarts on any regression or a return to pending', () => {

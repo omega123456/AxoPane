@@ -1,4 +1,5 @@
 import { findIfElseLines } from '../../../scripts/rust-else-scanner.mjs'
+import { EXPECTED_RUST_ELSE_LINES } from './rust-else-scanner.expected'
 
 function rustSource(lines: string[]) {
   return lines.join('\n')
@@ -19,7 +20,7 @@ describe('findIfElseLines', () => {
       '}',
     ])
 
-    expect(findIfElseLines(source)).toEqual([2, 5, 7])
+    expect(findIfElseLines(source)).toEqual(EXPECTED_RUST_ELSE_LINES.ifElseAndElseIf)
   })
 
   it('allows let-else on one or several lines', () => {
@@ -70,7 +71,7 @@ describe('findIfElseLines', () => {
       'fn pick(flag: bool) -> u8 { if flag { 1 } else { 2 } }',
     ])
 
-    expect(findIfElseLines(source)).toEqual([4])
+    expect(findIfElseLines(source)).toEqual(EXPECTED_RUST_ELSE_LINES.afterMultilineString)
   })
 
   it('treats brace and quote char literals as literals', () => {
@@ -83,7 +84,7 @@ describe('findIfElseLines', () => {
       'fn pick(flag: bool) -> u8 { if flag { 1 } else { 2 } }',
     ])
 
-    expect(findIfElseLines(source)).toEqual([6])
+    expect(findIfElseLines(source)).toEqual(EXPECTED_RUST_ELSE_LINES.afterCharLiterals)
   })
 
   it('reads lifetimes and raw identifiers without losing its place', () => {
@@ -94,6 +95,6 @@ describe('findIfElseLines', () => {
       '}',
     ])
 
-    expect(findIfElseLines(source)).toEqual([3])
+    expect(findIfElseLines(source)).toEqual(EXPECTED_RUST_ELSE_LINES.withLifetimesAndRawIdent)
   })
 })

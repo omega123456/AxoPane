@@ -76,12 +76,8 @@ fn snapshot_helper_respects_filter_and_hidden_flags() {
         ..watch_target(root)
     })
     .expect("filtered snapshot");
-    assert_eq!(filtered.len(), 1);
-    assert!(
-        filtered
-            .keys()
-            .any(|path: &String| path.ends_with("alpha.txt"))
-    );
+    let filtered_names: Vec<&str> = filtered.values().map(|entry| entry.name.as_str()).collect();
+    assert_eq!(filtered_names, vec!["alpha.txt"]);
 
     let with_hidden = snapshot_for_target(&watch_target(root)).expect("hidden snapshot");
     assert!(

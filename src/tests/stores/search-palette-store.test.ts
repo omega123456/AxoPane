@@ -10,6 +10,13 @@ import {
   useSearchPaletteStore,
 } from '@/stores/search-palette-store'
 
+const NAME_HIGHLIGHT_END = 6
+const SECOND_FOCUS_REQUEST = 2
+const SECOND_QUERY_ID = 2
+const SECOND_HIT_INDEX = 2
+const NEGATIVE_CLAMP_STEP = -5
+const THIRD_ROW_INDEX = 2
+
 function hit(index: number): SearchHit {
   return {
     path: `C:\\Work\\report-${index}.docx`,
@@ -17,7 +24,7 @@ function hit(index: number): SearchHit {
     parentPath: 'C:\\Work',
     isDir: false,
     modifiedAt: null,
-    nameRanges: [[0, 6]],
+    nameRanges: [[0, NAME_HIGHLIGHT_END]],
     parentRanges: [],
   }
 }
@@ -85,7 +92,7 @@ describe('search palette store', () => {
     ipc.reject('folder_size_index_status', new Error('gone'))
     store().open()
     await vi.runAllTimersAsync()
-    expect(store().focusRequest).toBe(2)
+    expect(store().focusRequest).toBe(SECOND_FOCUS_REQUEST)
   })
 
   it('debounces queries and sends the scope and hidden-files setting', async () => {
@@ -117,14 +124,14 @@ describe('search palette store', () => {
         ? new Promise<SearchPage>((resolve) => {
             releaseFirst = resolve
           })
-        : page({ queryId: 2, items: [hit(2)] }),
+        : page({ queryId: SECOND_QUERY_ID, items: [hit(SECOND_HIT_INDEX)] }),
     )
     await typeAndSettle('first')
     await typeAndSettle('second')
     releaseFirst(page({ queryId: 1, items: [hit(1)] }))
     await vi.runAllTimersAsync()
-    expect(store().queryId).toBe(2)
-    expect(store().items).toEqual([hit(2)])
+    expect(store().queryId).toBe(SECOND_QUERY_ID)
+    expect(store().items).toEqual([hit(SECOND_HIT_INDEX)])
   })
 
   it('maps rejections to states', async () => {
@@ -168,14 +175,14 @@ describe('search palette store', () => {
     store().moveActive(1)
     expect(store().activeIndex).toBe(0)
     await typeAndSettle('report')
-    store().moveActive(-5)
+    store().moveActive(NEGATIVE_CLAMP_STEP)
     expect(store().activeIndex).toBe(0)
     store().moveActive(1)
     expect(store().activeIndex).toBe(1)
     store().moveActive(1)
     await vi.runAllTimersAsync()
-    expect(store().items).toHaveLength(3)
-    expect(store().activeIndex).toBe(2)
+    expect(store().items).toEqual([hit(0), hit(1), hit(SECOND_HIT_INDEX)])
+    expect(store().activeIndex).toBe(THIRD_ROW_INDEX)
     store().setActiveIndex(0)
     expect(store().activeIndex).toBe(0)
   })
@@ -193,7 +200,7 @@ describe('search palette store', () => {
     await store().loadMore()
     await store().loadMore()
     expect(pages).toBe(1)
-    expect(store().items).toHaveLength(2)
+    expect(store().items).toEqual([hit(0), hit(1)])
 
     ipc.override('search_query', page({ queryId: 6, items: [hit(0)], total: 2 }))
     ipc.override('search_page', () => {
@@ -202,7 +209,7 @@ describe('search palette store', () => {
     })
     await typeAndSettle('reports')
     await store().loadMore()
-    expect(store().items).toHaveLength(1)
+    expect(store().items).toEqual([hit(0)])
 
     ipc.override('search_query', page({ queryId: 8, items: [hit(0)], total: 2 }))
     ipc.override('search_page', () => Promise.reject({ kind: 'stale' }))

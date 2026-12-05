@@ -6,35 +6,45 @@ import {
   utf16ByteWeight,
   wrapIndex,
 } from '@/lib/numbers'
+import {
+  CLAMP_CASES,
+  CLAMP_PERCENT_CASES,
+  FRACTION_TO_PERCENT_CASE,
+  PERCENT_TO_FRACTION_CASE,
+  UTF16_FOUR_ASCII_CHARS,
+  WRAP_INDEX_CASES,
+} from './numbers.expected'
 
 describe('numbers', () => {
   it('clamps into an inclusive range', () => {
-    expect(clamp(-5, 0, 10)).toBe(0)
-    expect(clamp(15, 0, 10)).toBe(10)
-    expect(clamp(7, 0, 10)).toBe(7)
+    for (const testCase of CLAMP_CASES) {
+      expect(clamp(testCase.value, testCase.min, testCase.max)).toBe(testCase.expected)
+    }
   })
 
   it('clamps percentages to 0–100', () => {
-    expect(clampPercent(-1)).toBe(0)
-    expect(clampPercent(140)).toBe(100)
-    expect(clampPercent(42.5)).toBe(42.5)
+    for (const testCase of CLAMP_PERCENT_CASES) {
+      expect(clampPercent(testCase.value)).toBe(testCase.expected)
+    }
   })
 
   it('converts between fractions and percentages', () => {
-    expect(fractionToPercent(0.25)).toBe(25)
-    expect(percentToFraction(125)).toBe(1.25)
+    expect(fractionToPercent(FRACTION_TO_PERCENT_CASE.fraction)).toBe(
+      FRACTION_TO_PERCENT_CASE.expected,
+    )
+    expect(percentToFraction(PERCENT_TO_FRACTION_CASE.percent)).toBe(
+      PERCENT_TO_FRACTION_CASE.expected,
+    )
   })
 
   it('weighs UTF-16 strings at two bytes per code unit and null at one', () => {
     expect(utf16ByteWeight(null)).toBe(1)
-    expect(utf16ByteWeight('abcd')).toBe(8)
+    expect(utf16ByteWeight(UTF16_FOUR_ASCII_CHARS.text)).toBe(UTF16_FOUR_ASCII_CHARS.expectedBytes)
   })
 
   it('wraps indexes past either end back into range', () => {
-    expect(wrapIndex(2, 5)).toBe(2)
-    expect(wrapIndex(5, 5)).toBe(0)
-    expect(wrapIndex(-1, 5)).toBe(4)
-    expect(wrapIndex(-6, 5)).toBe(4)
-    expect(wrapIndex(12, 5)).toBe(2)
+    for (const testCase of WRAP_INDEX_CASES) {
+      expect(wrapIndex(testCase.index, testCase.length)).toBe(testCase.expected)
+    }
   })
 })

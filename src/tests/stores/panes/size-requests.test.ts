@@ -87,10 +87,11 @@ describe('size requests', () => {
       pendingSizeRequests: { '/a': true as const, '/b': true as const },
       sizeStates: { '/a': READY },
     }
-    const events = [sizeEvent('/a', 'calculating'), sizeEvent('/b', 'ready', 9)]
+    const readySizeBytes = 9
+    const events = [sizeEvent('/a', 'calculating'), sizeEvent('/b', 'ready', readySizeBytes)]
     const next = appliedSizeStates(state, events)
     expect(next.sizeStates?.['/a']).toEqual({ ...READY, refreshing: true })
-    expect(next.sizeStates?.['/b']?.sizeBytes).toBe(9)
+    expect(next.sizeStates?.['/b']?.sizeBytes).toBe(readySizeBytes)
     expect(next.pendingSizeRequests).toEqual({ '/a': true })
     expect(appliedSizeStates(state, [])).toEqual({})
     expect(appliedSizeStates(state, [sizeEvent('/a', 'calculating')]).pendingSizeRequests).toBe(

@@ -47,7 +47,9 @@ describe('session patch', () => {
       baseline: BASELINE,
       updates: [{ path: '/root/a', entry: fileEntry('/root/a') }],
     }
-    expect(dirPatchFromSessionPatch(metadata).changed).toHaveLength(1)
+    expect(dirPatchFromSessionPatch(metadata).changed).toEqual([
+      { path: '/root/a', entry: fileEntry('/root/a') },
+    ])
     const replaceView: SessionPatchEvent = {
       mode: 'replaceView',
       paneId: 'left',
@@ -82,17 +84,18 @@ describe('session patch', () => {
         passiveItemCountRequests: { 'left::t::1::/x': true },
       },
     )
+    const replacementRequestId = 4
     const next = replacementViewApplied(state, {
       paneId: 'left',
       ...TARGET,
-      requestId: 4,
+      requestId: replacementRequestId,
       loadedEntries: [fileEntry('/root/small', { sizeBytes: 1 }), directoryEntry('/root/kept')],
     })
     expect(next.panes?.left.entries.map((entry) => entry.path)).toEqual([
       '/root/kept',
       '/root/small',
     ])
-    expect(next.panes?.left.listRequestId).toBe(4)
+    expect(next.panes?.left.listRequestId).toBe(replacementRequestId)
     expect(next.panes?.left.focusedEntryId).toBe('/root/kept')
     expect(next.passiveItemCountRequests).toEqual({})
     expect(next.treeNodes?.['/root'].children).toEqual(['/root/kept'])

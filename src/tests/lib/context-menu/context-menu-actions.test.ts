@@ -11,9 +11,10 @@ import { fileEntry } from '@/tests/utils/entry-fixtures'
 import { useConfigStore } from '@/stores/config-store'
 import { useTabsStore } from '@/stores/tabs-store'
 import { stubStoreAction, resetAppStores, setPaneState } from '@/tests/utils/stores'
+import { TEST_ROOT, windowsChildPath } from '@/tests/utils/fixture-constants'
 
 function entry(overrides: Partial<DirectoryEntry> = {}): DirectoryEntry {
-  return fileEntry('C:\\root\\Report.txt', {
+  return fileEntry(windowsChildPath(TEST_ROOT, 'Report.txt'), {
     id: 'report',
     sizeBytes: 2048,
     typeLabel: 'TXT file',
@@ -29,7 +30,7 @@ beforeEach(() => {
   useActionDialogStore.getState().close()
   useErrorToastStore.getState().dismiss()
   usePropertiesDialogStore.getState().close()
-  setPaneState('left', { path: 'C:\\root', entries: [entry()] })
+  setPaneState('left', { path: TEST_ROOT, entries: [entry()] })
 })
 
 describe('dispatchContextMenuAction', () => {
@@ -39,11 +40,11 @@ describe('dispatchContextMenuAction', () => {
     dispatchContextMenuAction('left', { kind: 'set-tab-locked', tabId: tabId, locked: true })
     expect(useTabsStore.getState().panes.left.tabs[0].locked).toBe(true)
 
-    dispatchContextMenuAction('left', { kind: 'add-favourite', path: 'C:\\root' })
-    await waitFor(() => expect(useConfigStore.getState().favourites).toEqual(['C:\\root']))
-    dispatchContextMenuAction('left', { kind: 'rename-favourite', path: 'C:\\root' })
-    expect(useConfigStore.getState().renamingFavourite).toBe('C:\\root')
-    dispatchContextMenuAction('left', { kind: 'remove-favourite', path: 'C:\\root' })
+    dispatchContextMenuAction('left', { kind: 'add-favourite', path: TEST_ROOT })
+    await waitFor(() => expect(useConfigStore.getState().favourites).toEqual([TEST_ROOT]))
+    dispatchContextMenuAction('left', { kind: 'rename-favourite', path: TEST_ROOT })
+    expect(useConfigStore.getState().renamingFavourite).toBe(TEST_ROOT)
+    dispatchContextMenuAction('left', { kind: 'remove-favourite', path: TEST_ROOT })
     await waitFor(() => expect(useConfigStore.getState().favourites).toEqual([]))
   })
 
@@ -62,11 +63,11 @@ describe('dispatchContextMenuAction', () => {
 
     dispatchContextMenuAction('left', {
       kind: 'navigate',
-      path: 'C:\\root\\Sub',
+      path: windowsChildPath(TEST_ROOT, 'Sub'),
       destination: 'current-pane',
     })
 
-    expect(navigatePane).toHaveBeenCalledWith('left', 'C:\\root\\Sub')
+    expect(navigatePane).toHaveBeenCalledWith('left', windowsChildPath(TEST_ROOT, 'Sub'))
   })
 
   it('opens a new tab in the opposite pane for the other-pane destination', () => {
@@ -77,11 +78,11 @@ describe('dispatchContextMenuAction', () => {
 
     dispatchContextMenuAction('left', {
       kind: 'navigate',
-      path: 'C:\\root\\Sub',
+      path: windowsChildPath(TEST_ROOT, 'Sub'),
       destination: 'other-pane',
     })
 
-    expect(openTabFromPath).toHaveBeenCalledWith('right', 'C:\\root\\Sub')
+    expect(openTabFromPath).toHaveBeenCalledWith('right', windowsChildPath(TEST_ROOT, 'Sub'))
     expect(navigatePane).not.toHaveBeenCalled()
   })
 
@@ -91,11 +92,11 @@ describe('dispatchContextMenuAction', () => {
 
     dispatchContextMenuAction('left', {
       kind: 'open-path-in-explicit-pane',
-      path: 'C:\\root\\Sub',
+      path: windowsChildPath(TEST_ROOT, 'Sub'),
       paneId: 'right',
     })
 
-    expect(openTabFromPath).toHaveBeenCalledWith('right', 'C:\\root\\Sub')
+    expect(openTabFromPath).toHaveBeenCalledWith('right', windowsChildPath(TEST_ROOT, 'Sub'))
   })
 
   it('routes tab movement through the shared panes lifecycle', () => {
@@ -126,11 +127,16 @@ describe('dispatchContextMenuAction', () => {
 
     dispatchContextMenuAction('left', {
       kind: 'copy-paths',
-      paths: ['C:\\root\\Report.txt', 'C:\\root\\Archive.zip'],
+      paths: [
+        windowsChildPath(TEST_ROOT, 'Report.txt'),
+        windowsChildPath(TEST_ROOT, 'Archive.zip'),
+      ],
     })
 
     await waitFor(() => {
-      expect(writeText).toHaveBeenCalledWith('C:\\root\\Report.txt\nC:\\root\\Archive.zip')
+      expect(writeText).toHaveBeenCalledWith(
+        `${windowsChildPath(TEST_ROOT, 'Report.txt')}\n${windowsChildPath(TEST_ROOT, 'Archive.zip')}`,
+      )
     })
   })
 
@@ -140,10 +146,10 @@ describe('dispatchContextMenuAction', () => {
 
     dispatchContextMenuAction('left', {
       kind: 'open-with',
-      path: 'C:\\root\\Report.txt',
+      path: windowsChildPath(TEST_ROOT, 'Report.txt'),
     })
 
-    expect(openWith).toHaveBeenCalledWith({ path: 'C:\\root\\Report.txt' })
+    expect(openWith).toHaveBeenCalledWith({ path: windowsChildPath(TEST_ROOT, 'Report.txt') })
   })
 
   it('logs unsupported Open With without falling back to default open', async () => {
@@ -155,7 +161,7 @@ describe('dispatchContextMenuAction', () => {
 
     dispatchContextMenuAction('left', {
       kind: 'open-with',
-      path: 'C:\\root\\Report.txt',
+      path: windowsChildPath(TEST_ROOT, 'Report.txt'),
     })
 
     await waitFor(() => {
@@ -175,7 +181,7 @@ describe('dispatchContextMenuAction', () => {
     })
     await waitFor(() => {
       expect(usePropertiesDialogStore.getState().dialog).toMatchObject({
-        items: [expect.objectContaining({ path: 'C:\\root\\Report.txt' })],
+        items: [expect.objectContaining({ path: windowsChildPath(TEST_ROOT, 'Report.txt') })],
       })
     })
   })
@@ -183,26 +189,28 @@ describe('dispatchContextMenuAction', () => {
   it('opens archive confirmation dialogs for compress and extract actions', () => {
     dispatchContextMenuAction('left', {
       kind: 'compress',
-      paths: ['C:\\root\\Report.txt'],
-      destinationDir: 'C:\\root',
+      paths: [windowsChildPath(TEST_ROOT, 'Report.txt')],
+      destinationDir: TEST_ROOT,
     })
     expect(useActionDialogStore.getState().dialog).toMatchObject({
       kind: 'archiveConfirm',
       operation: 'compress',
-      destinationDir: 'C:\\root',
-      targets: [{ name: 'Report.txt', path: 'C:\\root\\Report.txt' }],
+      destinationDir: TEST_ROOT,
+      targets: [{ name: 'Report.txt', path: windowsChildPath(TEST_ROOT, 'Report.txt') }],
     })
 
     dispatchContextMenuAction('left', {
       kind: 'extract',
-      paths: ['C:\\root\\Archive.zip'],
-      destinationDir: 'C:\\root',
+      paths: [windowsChildPath(TEST_ROOT, 'Archive.zip')],
+      destinationDir: TEST_ROOT,
     })
     expect(useActionDialogStore.getState().dialog).toMatchObject({
       kind: 'archiveConfirm',
       operation: 'extract',
-      destinationDir: 'C:\\root',
-      targets: [{ name: 'Archive.zip', path: 'C:\\root\\Archive.zip', sizeBytes: 0 }],
+      destinationDir: TEST_ROOT,
+      targets: [
+        { name: 'Archive.zip', path: windowsChildPath(TEST_ROOT, 'Archive.zip'), sizeBytes: 0 },
+      ],
     })
   })
 
@@ -213,7 +221,7 @@ describe('dispatchContextMenuAction', () => {
 
     dispatchContextMenuAction('left', {
       kind: 'share',
-      paths: ['C:\\root\\Report.txt'],
+      paths: [windowsChildPath(TEST_ROOT, 'Report.txt')],
     })
     dispatchContextMenuAction('left', {
       kind: 'invoke-native',

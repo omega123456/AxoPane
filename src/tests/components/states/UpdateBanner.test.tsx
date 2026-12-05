@@ -35,7 +35,7 @@ describe('UpdateBanner', () => {
     expect(bar).toHaveTextContent('AxoPane 0.2.0 installs when you restart.')
 
     await user.click(screen.getByRole('button', { name: 'Restart' }))
-    expect(downloadAndInstall).toHaveBeenCalledOnce()
+    expect(downloadAndInstall.mock.calls).toEqual([[]])
   })
 
   it('renders an install failure message', () => {

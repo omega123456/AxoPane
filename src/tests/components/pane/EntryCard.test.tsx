@@ -7,6 +7,8 @@ import { thumbnailFingerprintKey, useThumbnailStore } from '@/stores/thumbnail-s
 import { fileRowActions } from '@/tests/utils/file-row-actions'
 import { fileEntry } from '@/tests/utils/entry-fixtures'
 
+const DOUBLE_CLICK_DETAIL = 2
+
 const entry: DirectoryEntry = fileEntry('C:\\photos\\image.png', {
   id: 'photo',
   name: 'A very long photograph filename.png',
@@ -48,7 +50,11 @@ describe('EntryCard', () => {
     fireEvent.doubleClick(card, { detail: 2 })
     fireEvent.contextMenu(card)
     expect(cardActions.onClick).toHaveBeenCalledWith('photo', expect.anything())
-    expect(cardActions.onActivate).toHaveBeenCalledWith('photo', 2, expect.any(Number))
+    expect(cardActions.onActivate).toHaveBeenCalledWith(
+      'photo',
+      DOUBLE_CLICK_DETAIL,
+      expect.any(Number),
+    )
     expect(cardActions.onContextMenu).toHaveBeenCalledWith('photo', expect.anything())
   })
 
@@ -159,7 +165,7 @@ describe('EntryCard', () => {
         },
       }))
     })
-    expect(firstRender).toHaveBeenCalledOnce()
+    expect(firstRender.mock.calls.map(([id, phase]) => [id, phase])).toEqual([['first', 'update']])
     expect(secondRender).not.toHaveBeenCalled()
   })
 
@@ -248,7 +254,7 @@ describe('EntryCard', () => {
     fireEvent.keyDown(input, { key: 'Enter' })
     fireEvent.keyDown(input, { key: 'Escape' })
     expect(cardActions.onRenameChange).toHaveBeenCalledWith('Changed')
-    expect(cardActions.onRenameSubmit).toHaveBeenCalledOnce()
-    expect(cardActions.onRenameCancel).toHaveBeenCalledOnce()
+    expect(vi.mocked(cardActions.onRenameSubmit).mock.calls).toEqual([[]])
+    expect(vi.mocked(cardActions.onRenameCancel).mock.calls).toEqual([[]])
   })
 })

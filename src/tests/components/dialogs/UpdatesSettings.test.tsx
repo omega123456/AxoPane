@@ -48,7 +48,7 @@ describe('UpdatesSettings', () => {
     render(<UpdatesSettings value="1d" onChange={vi.fn()} />)
     expect(screen.getByTestId('updates-available')).toHaveTextContent('Version 0.2.0 is available')
     await user.click(screen.getByTestId('updates-install-button'))
-    expect(downloadAndInstall).toHaveBeenCalledOnce()
+    expect(downloadAndInstall.mock.calls).toEqual([[]])
   })
 
   it.each([

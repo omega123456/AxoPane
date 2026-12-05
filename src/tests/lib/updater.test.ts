@@ -30,8 +30,8 @@ describe('updater', () => {
 
     expect(await downloadAndInstallAppUpdate(update)).toBe(true)
 
-    expect(update.downloadAndInstall).toHaveBeenCalledOnce()
-    expect(restart).toHaveBeenCalledOnce()
+    expect(vi.mocked(update.downloadAndInstall).mock.calls).toEqual([[]])
+    expect(restart.mock.calls).toEqual([[{}]])
   })
 
   it('does not relaunch after installing on a Windows Tauri runtime', async () => {
@@ -59,7 +59,7 @@ describe('updater', () => {
   it('applies a provided update handle', async () => {
     const update = appUpdate()
     expect(await downloadAndInstallAppUpdate(update)).toBe(true)
-    expect(update.downloadAndInstall).toHaveBeenCalledOnce()
+    expect(vi.mocked(update.downloadAndInstall).mock.calls).toEqual([[]])
   })
 
   it('falls back to the build version outside a Tauri runtime', async () => {

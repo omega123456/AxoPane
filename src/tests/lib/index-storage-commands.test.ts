@@ -24,7 +24,7 @@ describe('index-storage-commands', () => {
 
     await rebuildIndex()
 
-    expect(rebuild).toHaveBeenCalledTimes(1)
+    expect(rebuild.mock.calls).toEqual([[undefined]])
   })
 
   it('degrades to no storage and no rebuild when the commands are unsupported', async () => {

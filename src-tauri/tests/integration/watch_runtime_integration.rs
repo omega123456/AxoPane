@@ -295,23 +295,38 @@ fn raw_mutations_for_event_classifies_every_kind_through_the_public_test_hook() 
     let remove_event =
         Event::new(EventKind::Remove(RemoveKind::File)).add_path(removed_child.clone());
     let removed = raw_mutations_for_event_for_tests(&remove_event, watch_id, target.clone());
-    assert_eq!(removed.len(), 1);
-    assert_eq!(removed[0].kind, MutationKind::Removed);
-    assert_eq!(removed[0].child_path, removed_child);
+    let removed_summary: Vec<(MutationKind, &Path)> = removed
+        .iter()
+        .map(|mutation| (mutation.kind, mutation.child_path.as_path()))
+        .collect();
+    assert_eq!(
+        removed_summary,
+        vec![(MutationKind::Removed, removed_child.as_path())]
+    );
 
     let unresolved_event = Event::new(EventKind::Any).add_path(PathBuf::from("/watched/a.txt"));
     let unresolved = raw_mutations_for_event_for_tests(&unresolved_event, watch_id, target.clone());
-    assert_eq!(unresolved.len(), 1);
-    assert_eq!(unresolved[0].kind, MutationKind::Unresolved);
-    assert_eq!(unresolved[0].child_path, PathBuf::new());
+    let unresolved_summary: Vec<(MutationKind, &Path)> = unresolved
+        .iter()
+        .map(|mutation| (mutation.kind, mutation.child_path.as_path()))
+        .collect();
+    assert_eq!(
+        unresolved_summary,
+        vec![(MutationKind::Unresolved, Path::new(""))]
+    );
 
     let changed_child = PathBuf::from("/watched/changed.txt");
     let changed_event = Event::new(EventKind::Modify(ModifyKind::Data(DataChange::Content)))
         .add_path(changed_child.clone());
     let changed = raw_mutations_for_event_for_tests(&changed_event, watch_id, target);
-    assert_eq!(changed.len(), 1);
-    assert_eq!(changed[0].kind, MutationKind::Changed);
-    assert_eq!(changed[0].child_path, changed_child);
+    let changed_summary: Vec<(MutationKind, &Path)> = changed
+        .iter()
+        .map(|mutation| (mutation.kind, mutation.child_path.as_path()))
+        .collect();
+    assert_eq!(
+        changed_summary,
+        vec![(MutationKind::Changed, changed_child.as_path())]
+    );
 }
 
 #[test]
@@ -322,10 +337,11 @@ fn watched_directory_events_force_an_authoritative_resnapshot() {
         .add_path(fixture.root().to_path_buf());
 
     let mutations = raw_mutations_for_event_for_tests(&root_event, WatchId(11), target);
-
-    assert_eq!(mutations.len(), 1);
-    assert_eq!(mutations[0].kind, MutationKind::Unresolved);
-    assert!(mutations[0].child_path.as_os_str().is_empty());
+    let summary: Vec<(MutationKind, &Path)> = mutations
+        .iter()
+        .map(|mutation| (mutation.kind, mutation.child_path.as_path()))
+        .collect();
+    assert_eq!(summary, vec![(MutationKind::Unresolved, Path::new(""))]);
 }
 
 #[test]

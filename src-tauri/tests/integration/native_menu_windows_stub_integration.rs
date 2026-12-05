@@ -15,10 +15,10 @@ use axopane_lib::native_menu::shell_executor::ShellExecutor;
 use axopane_lib::native_menu::types::LoadNativeMenuRequest;
 use axopane_lib::native_menu::windows::{WindowsNativeMenuProvider, open_with, show_properties};
 
-use crate::common::native_menu::file_request;
+use crate::common::native_menu::{FIXTURE_FILE, file_request};
 
 fn sample_request() -> LoadNativeMenuRequest {
-    file_request("windows-stub", "C:\\fixture\\file.txt")
+    file_request("windows-stub", FIXTURE_FILE)
 }
 
 #[test]
@@ -83,10 +83,10 @@ fn windows_provider_invoke_reports_unsupported_under_test_utils() {
 #[test]
 fn windows_show_properties_and_open_with_fall_back_to_unsupported() {
     let properties = show_properties(&ShowPropertiesRequest {
-        paths: vec!["C:\\fixture\\file.txt".to_string()],
+        paths: vec![FIXTURE_FILE.to_string()],
     });
     let open = open_with(&OpenWithRequest {
-        path: "C:\\fixture\\file.txt".to_string(),
+        path: FIXTURE_FILE.to_string(),
     });
 
     let unsupported = MenuActionStatus::unsupported("unsupported");

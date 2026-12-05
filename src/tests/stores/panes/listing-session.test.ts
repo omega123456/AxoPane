@@ -22,7 +22,10 @@ import {
   sessionView,
 } from '@/tests/utils/session-fixtures'
 
-type PendingRanges = Array<Deferred<SessionRangeResponse>>
+type PendingRange = {
+  pageIndex: number
+  deferred: Deferred<SessionRangeResponse>
+}
 
 type ListingSessionSpec = {
   totalRows: number
@@ -33,14 +36,37 @@ type ListingSessionSpec = {
 const SECOND_TAB_ID = 'left-2'
 const OLD_PATH = 'C:\\old'
 const NEW_PATH = 'C:\\new'
+const OTHER_PATH = 'C:\\other'
+const EMPTY_PATH = 'C:\\empty'
 const MAX_FLUSH_ITERATIONS = 200
 const MAX_PENDING_WAIT_ITERATIONS = 10
 const PAGE_CACHE_EVICTION_START = 10
 const PAGE_CACHE_EVICTION_PAGE_COUNT = 20
-const EVICTION_TOTAL_ROWS = SESSION_PAGE_SIZE * 40
+const EVICTION_PAGE_MULTIPLIER = 40
+const EVICTION_TOTAL_ROWS = SESSION_PAGE_SIZE * EVICTION_PAGE_MULTIPLIER
+const TWO_PAGES = 2
+const THREE_PAGES = 3
+const FIVE_PAGES = 5
+const TEN_PAGES = 10
+const PAGE_TWO = 2
+const PAGE_THREE = 3
+const PAGE_FOUR = 4
+const PAGE_FIVE = 5
+const PAGE_SIX = 6
+const PAGE_SEVEN = 7
+const OUT_OF_RANGE_PAGE = 5
 const SELECTED_PAGE_INDEX = 2
 const SELECTED_ROW_INDEX = SELECTED_PAGE_INDEX * SESSION_PAGE_SIZE
 const SHORT_PAGE_ROWS = 3
+const TWO_ROWS = 2
+const THREE_DISPATCHES = 3
+const STALE_SESSION_ID = 99
+const SECOND_SESSION_ID = 2
+const SECOND_NAVIGATION_REVISION = 2
+const SECOND_VIEW_REVISION = 2
+const PREFETCH_MAX_PAGE = 20
+const PREFETCH_BEFORE_MAX_PAGE = 19
+const RAPID_SCROLL_PAGES = [PAGE_THREE, PAGE_FOUR, PAGE_FIVE, PAGE_SIX, PAGE_SEVEN]
 
 function entry(index: number): DirectoryEntry {
   return fileEntry(windowsChildPath(TEST_ROOT, `file-${index}.txt`), {
@@ -92,11 +118,11 @@ function serveRangesFrom(totalRows: number) {
 }
 
 function holdRangeRequests() {
-  const pending: PendingRanges = []
-  ipc.override('get_directory_session_range', () => {
-    const next = createDeferred<SessionRangeResponse>()
-    pending.push(next)
-    return next.promise
+  const pending: PendingRange[] = []
+  ipc.override('get_directory_session_range', (request) => {
+    const deferred = createDeferred<SessionRangeResponse>()
+    pending.push({ pageIndex: request.pageIndex, deferred: deferred })
+    return deferred.promise
   })
   return pending
 }
@@ -126,7 +152,7 @@ async function flushListingSession(session: ListingSession) {
   throw new Error('flushListingSession: requests never drained')
 }
 
-async function waitForPendingCount(pending: PendingRanges, count: number) {
+async function waitForPendingCount(pending: PendingRange[], count: number) {
   for (let iteration = 0; iteration < MAX_PENDING_WAIT_ITERATIONS; iteration += 1) {
     if (pending.length >= count) {
       return
@@ -163,7 +189,7 @@ function replaceViewPatch(previousBaseline: SessionBaseline, totalRows: number) 
 function reviseResponse(viewRevision: number): BeginNavigationResponse {
   return beginSessionResponse({
     path: TEST_ROOT,
-    totalRows: SESSION_PAGE_SIZE * 5,
+    totalRows: SESSION_PAGE_SIZE * FIVE_PAGES,
     baseline: sessionBaseline({ viewRevision }),
     entries: pageEntries(0),
   })
@@ -171,10 +197,10 @@ function reviseResponse(viewRevision: number): BeginNavigationResponse {
 
 describe('ListingSession', () => {
   it('begin() installs the first page and total from begin_directory_session', async () => {
-    const session = await beginListingSession({ totalRows: SESSION_PAGE_SIZE * 3 })
+    const session = await beginListingSession({ totalRows: SESSION_PAGE_SIZE * THREE_PAGES })
 
     expect(session.currentStatus).toBe('ready')
-    expect(session.collection.totalRows).toBe(SESSION_PAGE_SIZE * 3)
+    expect(session.collection.totalRows).toBe(SESSION_PAGE_SIZE * THREE_PAGES)
     expect(session.collection.isPageLoaded(0)).toBe(true)
     expect(session.currentBaseline).toEqual(sessionBaseline())
   })
@@ -185,38 +211,42 @@ describe('ListingSession', () => {
       'get_directory_session_range',
       sessionRangeResponse({
         pageIndex: 0,
-        totalRows: 2,
+        totalRows: TWO_ROWS,
         baseline: sessionBaseline({ watchRevision: 1, viewRevision: 1 }),
         entries: [entry(0), entry(1)],
       }),
     )
 
-    expect(session.applyPatch(replaceViewPatch(sessionBaseline({ sessionId: 99 }), 2))).toBe(false)
+    expect(
+      session.applyPatch(
+        replaceViewPatch(sessionBaseline({ sessionId: STALE_SESSION_ID }), TWO_ROWS),
+      ),
+    ).toBe(false)
     expect(session.collection.entryAt(0)).toEqual(entry(0))
 
-    expect(session.applyPatch(replaceViewPatch(sessionBaseline(), 2))).toBe(true)
+    expect(session.applyPatch(replaceViewPatch(sessionBaseline(), TWO_ROWS))).toBe(true)
     await flushListingSession(session)
     expect(session.currentBaseline).toEqual(sessionBaseline({ watchRevision: 1, viewRevision: 1 }))
     expect(session.collection.entryAt(1)).toEqual(entry(1))
   })
 
   it('permits at most two range requests in flight per pane under rapid scroll-simulated page requests', async () => {
-    const totalRows = SESSION_PAGE_SIZE * 10
+    const totalRows = SESSION_PAGE_SIZE * TEN_PAGES
     const session = await beginListingSession({ totalRows })
     const pending = holdRangeRequests()
 
-    for (const pageIndex of [3, 4, 5, 6, 7]) {
+    for (const pageIndex of RAPID_SCROLL_PAGES) {
       session.ensurePageLoaded(pageIndex)
     }
 
     expect(session.inFlightCount).toBeLessThanOrEqual(MAX_IN_FLIGHT_REQUESTS)
-    expect(pending.length).toBe(MAX_IN_FLIGHT_REQUESTS)
+    expect(pending.map((item) => item.pageIndex)).toEqual([PAGE_THREE, PAGE_FOUR])
 
-    pending[0].resolve(pageResponse(3, totalRows))
+    pending[0].deferred.resolve(pageResponse(PAGE_THREE, totalRows))
     await settleMicrotasks()
 
     expect(session.inFlightCount).toBeLessThanOrEqual(MAX_IN_FLIGHT_REQUESTS)
-    expect(session.collection.isPageLoaded(3)).toBe(true)
+    expect(session.collection.isPageLoaded(PAGE_THREE)).toBe(true)
   })
 
   it('forward/backward scrolling refetches an evicted page by index and installs it correctly', async () => {
@@ -238,36 +268,42 @@ describe('ListingSession', () => {
   })
 
   it('discards an in-flight range response that resolves after a newer navigation has already superseded it', async () => {
-    const totalRows = SESSION_PAGE_SIZE * 5
+    const totalRows = SESSION_PAGE_SIZE * FIVE_PAGES
     const session = await beginListingSession({ totalRows })
     const staleRequest = createDeferred<SessionRangeResponse>()
     ipc.override('get_directory_session_range', () => staleRequest.promise)
-    session.ensurePageLoaded(2)
+    session.ensurePageLoaded(PAGE_TWO)
     expect(session.inFlightCount).toBe(1)
 
-    const newerBaseline = sessionBaseline({ sessionId: 2, navigationRevision: 2 })
+    const newerBaseline = sessionBaseline({
+      sessionId: SECOND_SESSION_ID,
+      navigationRevision: SECOND_NAVIGATION_REVISION,
+    })
     ipc.override(
       'begin_directory_session',
       beginSessionResponse({
-        path: 'C:\\other',
+        path: OTHER_PATH,
         totalRows: SESSION_PAGE_SIZE,
         baseline: newerBaseline,
         entries: pageEntries(0, SHORT_PAGE_ROWS),
       }),
     )
-    await session.begin(LEFT_TAB_ID, 'C:\\other', sessionView())
+    await session.begin(LEFT_TAB_ID, OTHER_PATH, sessionView())
     expect(session.currentBaseline).toEqual(newerBaseline)
 
-    staleRequest.resolve(pageResponse(2, totalRows))
+    staleRequest.resolve(pageResponse(PAGE_TWO, totalRows))
     await settleMicrotasks()
 
-    expect(session.collection.isPageLoaded(2)).toBe(false)
+    expect(session.collection.isPageLoaded(PAGE_TWO)).toBe(false)
     expect(session.collection.totalRows).toBe(SESSION_PAGE_SIZE)
   })
 
   it('enters a terminal error state and notifies its owner after a non-protocol range failure', async () => {
     const callbacks = noopCallbacks()
-    const session = await beginListingSession({ totalRows: SESSION_PAGE_SIZE * 2 }, callbacks)
+    const session = await beginListingSession(
+      { totalRows: SESSION_PAGE_SIZE * TWO_PAGES },
+      callbacks,
+    )
 
     ipc.reject('get_directory_session_range', new Error('transport lost'))
     session.ensurePageLoaded(1)
@@ -279,24 +315,24 @@ describe('ListingSession', () => {
   })
 
   it('a view revision change (reviseView) invalidates every sparse page and cannot be filled by a stale in-flight response', async () => {
-    const totalRows = SESSION_PAGE_SIZE * 5
+    const totalRows = SESSION_PAGE_SIZE * FIVE_PAGES
     const session = await beginListingSession({ totalRows })
     const staleRequest = createDeferred<SessionRangeResponse>()
     ipc.override('get_directory_session_range', () => staleRequest.promise)
-    session.ensurePageLoaded(2)
+    session.ensurePageLoaded(PAGE_TWO)
 
     ipc.override('revise_directory_session_view', reviseResponse(1))
     await session.reviseView(sessionView({ sortKey: 'size' }))
     expect(session.currentBaseline).toEqual(sessionBaseline({ viewRevision: 1 }))
 
-    staleRequest.resolve(pageResponse(2, totalRows))
+    staleRequest.resolve(pageResponse(PAGE_TWO, totalRows))
     await settleMicrotasks()
 
-    expect(session.collection.isPageLoaded(2)).toBe(false)
+    expect(session.collection.isPageLoaded(PAGE_TWO)).toBe(false)
   })
 
   it('a stale reviseView response cannot downgrade an already-installed newer same-session view baseline', async () => {
-    const session = await beginListingSession({ totalRows: SESSION_PAGE_SIZE * 5 })
+    const session = await beginListingSession({ totalRows: SESSION_PAGE_SIZE * FIVE_PAGES })
     const firstRevise = createDeferred<BeginNavigationResponse>()
     const secondRevise = createDeferred<BeginNavigationResponse>()
     ipc.override('revise_directory_session_view', respondInCallOrder([firstRevise, secondRevise]))
@@ -304,18 +340,18 @@ describe('ListingSession', () => {
     const firstPromise = session.reviseView(sessionView({ sortKey: 'size' }))
     const secondPromise = session.reviseView(sessionView({ filter: 'x' }))
 
-    secondRevise.resolve(reviseResponse(2))
+    secondRevise.resolve(reviseResponse(SECOND_VIEW_REVISION))
     await secondPromise
-    expect(session.currentBaseline).toEqual(sessionBaseline({ viewRevision: 2 }))
+    expect(session.currentBaseline).toEqual(sessionBaseline({ viewRevision: SECOND_VIEW_REVISION }))
 
     firstRevise.resolve(reviseResponse(1))
     await firstPromise
 
-    expect(session.currentBaseline).toEqual(sessionBaseline({ viewRevision: 2 }))
+    expect(session.currentBaseline).toEqual(sessionBaseline({ viewRevision: SECOND_VIEW_REVISION }))
   })
 
   it('empty directories produce zero rows, zero pages, and no ensurePageLoaded activity', async () => {
-    const session = await beginListingSession({ totalRows: 0, entries: [], path: 'C:\\empty' })
+    const session = await beginListingSession({ totalRows: 0, entries: [], path: EMPTY_PATH })
 
     expect(session.collection.totalRows).toBe(0)
     expect(session.collection.loadedPageCount).toBe(0)
@@ -335,13 +371,19 @@ describe('ListingSession', () => {
     const releaseSpy = vi.fn().mockReturnValue({ released: true })
     ipc.override('release_directory_session', releaseSpy)
 
+    const expectedReleaseRequest = {
+      paneId: 'left',
+      tabId: LEFT_TAB_ID,
+      sessionId: 1,
+      navigationRevision: 1,
+    }
     await session.release()
-    expect(releaseSpy).toHaveBeenCalledTimes(1)
+    expect(releaseSpy.mock.calls).toEqual([[expectedReleaseRequest]])
     expect(session.currentStatus).toBe('idle')
     expect(session.collection.totalRows).toBe(0)
 
     await session.release()
-    expect(releaseSpy).toHaveBeenCalledTimes(1)
+    expect(releaseSpy.mock.calls).toEqual([[expectedReleaseRequest]])
   })
 
   it('selection/focus survive page eviction because they are tracked by path/id, not page residence', async () => {
@@ -363,9 +405,16 @@ describe('ListingSession', () => {
   })
 
   it('prefetchPageIndexes pins the viewport plus one adjacent page on each side, clamped to valid range', () => {
-    expect(prefetchPageIndexes(5, 20)).toEqual([4, 5, 6])
-    expect(prefetchPageIndexes(0, 20)).toEqual([0, 1])
-    expect(prefetchPageIndexes(20, 20)).toEqual([19, 20])
+    expect(prefetchPageIndexes(PAGE_FIVE, PREFETCH_MAX_PAGE)).toEqual([
+      PAGE_FOUR,
+      PAGE_FIVE,
+      PAGE_SIX,
+    ])
+    expect(prefetchPageIndexes(0, PREFETCH_MAX_PAGE)).toEqual([0, 1])
+    expect(prefetchPageIndexes(PREFETCH_MAX_PAGE, PREFETCH_MAX_PAGE)).toEqual([
+      PREFETCH_BEFORE_MAX_PAGE,
+      PREFETCH_MAX_PAGE,
+    ])
   })
 
   it('begin() surfaces a real transport failure as an error status without throwing', async () => {
@@ -409,10 +458,10 @@ describe('ListingSession', () => {
     session.ensurePageLoaded(0)
     expect(rangeSpy).not.toHaveBeenCalled()
 
-    overrideBegin({ totalRows: SESSION_PAGE_SIZE * 2 })
+    overrideBegin({ totalRows: SESSION_PAGE_SIZE * TWO_PAGES })
     await session.begin(LEFT_TAB_ID, TEST_ROOT, sessionView())
 
-    session.ensurePageLoaded(5)
+    session.ensurePageLoaded(OUT_OF_RANGE_PAGE)
     session.ensurePageLoaded(-1)
     expect(rangeSpy).not.toHaveBeenCalled()
 
@@ -421,37 +470,36 @@ describe('ListingSession', () => {
   })
 
   it('a page requested twice while already in flight is not double-dispatched, and the queue skips a page that became loaded before its turn', async () => {
-    const totalRows = SESSION_PAGE_SIZE * 10
+    const totalRows = SESSION_PAGE_SIZE * TEN_PAGES
     const session = await beginListingSession({ totalRows })
-    const dispatchSpy = vi.fn()
-    const pending: PendingRanges = []
+    const dispatchedPages: number[] = []
+    const pending: PendingRange[] = []
     ipc.override('get_directory_session_range', (request) => {
-      dispatchSpy(request.pageIndex)
-      const next = createDeferred<SessionRangeResponse>()
-      pending.push(next)
-      return next.promise
+      dispatchedPages.push(request.pageIndex)
+      const deferred = createDeferred<SessionRangeResponse>()
+      pending.push({ pageIndex: request.pageIndex, deferred: deferred })
+      return deferred.promise
     })
 
-    session.ensurePageLoaded(2)
-    session.ensurePageLoaded(3)
-    session.ensurePageLoaded(2)
-    expect(dispatchSpy).toHaveBeenCalledTimes(2)
-    expect(dispatchSpy.mock.calls.map((call) => call[0]).sort()).toEqual([2, 3])
+    session.ensurePageLoaded(PAGE_TWO)
+    session.ensurePageLoaded(PAGE_THREE)
+    session.ensurePageLoaded(PAGE_TWO)
+    expect([...dispatchedPages].sort()).toEqual([PAGE_TWO, PAGE_THREE])
 
-    session.ensurePageLoaded(4)
+    session.ensurePageLoaded(PAGE_FOUR)
     expect(session.inFlightCount).toBe(MAX_IN_FLIGHT_REQUESTS)
 
-    pending[0].resolve(pageResponse(2, totalRows))
-    pending[1].resolve(pageResponse(3, totalRows))
-    await waitForPendingCount(pending, 3)
-    expect(pending).toHaveLength(3)
-    pending[2].resolve(pageResponse(4, totalRows))
+    pending[0].deferred.resolve(pageResponse(PAGE_TWO, totalRows))
+    pending[1].deferred.resolve(pageResponse(PAGE_THREE, totalRows))
+    await waitForPendingCount(pending, THREE_DISPATCHES)
+    expect(pending.map((item) => item.pageIndex)).toEqual([PAGE_TWO, PAGE_THREE, PAGE_FOUR])
+    pending[2].deferred.resolve(pageResponse(PAGE_FOUR, totalRows))
     await flushListingSession(session)
 
-    expect(session.collection.isPageLoaded(2)).toBe(true)
-    expect(session.collection.isPageLoaded(3)).toBe(true)
-    expect(session.collection.isPageLoaded(4)).toBe(true)
-    expect(dispatchSpy).toHaveBeenCalledTimes(3)
+    expect(session.collection.isPageLoaded(PAGE_TWO)).toBe(true)
+    expect(session.collection.isPageLoaded(PAGE_THREE)).toBe(true)
+    expect(session.collection.isPageLoaded(PAGE_FOUR)).toBe(true)
+    expect(dispatchedPages).toEqual([PAGE_TWO, PAGE_THREE, PAGE_FOUR])
   })
 
   it('loadedEntries() returns the underlying collection snapshot for full-listing consumers', async () => {
@@ -496,26 +544,26 @@ describe('ListingSession', () => {
       beginSessionResponse({
         tabId: SECOND_TAB_ID,
         path: NEW_PATH,
-        baseline: sessionBaseline({ sessionId: 2 }),
+        baseline: sessionBaseline({ sessionId: SECOND_SESSION_ID }),
         entries: [entry(0)],
       }),
     )
     await second
-    const changesAfterCurrentBegin = callbacks.onChange.mock.calls.length
+    callbacks.onChange.mockClear()
 
     beginsByTab[LEFT_TAB_ID].reject(new Error('old tab unavailable'))
     await first
 
     expect(session.currentStatus).toBe('ready')
-    expect(session.currentBaseline).toEqual(sessionBaseline({ sessionId: 2 }))
-    expect(callbacks.onChange).toHaveBeenCalledTimes(changesAfterCurrentBegin)
+    expect(session.currentBaseline).toEqual(sessionBaseline({ sessionId: SECOND_SESSION_ID }))
+    expect(callbacks.onChange).not.toHaveBeenCalled()
   })
 
   it('does not let stale range completion clear current page bookkeeping after a tab switch', async () => {
-    const totalRows = SESSION_PAGE_SIZE * 3
+    const totalRows = SESSION_PAGE_SIZE * THREE_PAGES
     const sessionsByTab: Record<string, { path: string; sessionId: number }> = {
       [LEFT_TAB_ID]: { path: OLD_PATH, sessionId: 1 },
-      [SECOND_TAB_ID]: { path: NEW_PATH, sessionId: 2 },
+      [SECOND_TAB_ID]: { path: NEW_PATH, sessionId: SECOND_SESSION_ID },
     }
     ipc.override('begin_directory_session', (request) =>
       beginSessionResponse({
@@ -542,14 +590,14 @@ describe('ListingSession', () => {
     await Promise.resolve()
     expect(session.inFlightCount).toBe(1)
 
-    newRange.resolve(pageResponse(1, totalRows, sessionBaseline({ sessionId: 2 })))
+    newRange.resolve(pageResponse(1, totalRows, sessionBaseline({ sessionId: SECOND_SESSION_ID })))
     await flushListingSession(session)
     expect(session.inFlightCount).toBe(0)
     expect(session.collection.isPageLoaded(1)).toBe(true)
   })
 
   it('a range request rejected with a typed SessionRejection is discarded without surfacing as an error', async () => {
-    const session = await beginListingSession({ totalRows: SESSION_PAGE_SIZE * 3 })
+    const session = await beginListingSession({ totalRows: SESSION_PAGE_SIZE * THREE_PAGES })
 
     ipc.override('get_directory_session_range', () => {
       throw { kind: 'staleView' }
@@ -563,7 +611,7 @@ describe('ListingSession', () => {
   })
 
   it('a range request rejected with a real transport error is logged and still drains the queue', async () => {
-    const session = await beginListingSession({ totalRows: SESSION_PAGE_SIZE * 3 })
+    const session = await beginListingSession({ totalRows: SESSION_PAGE_SIZE * THREE_PAGES })
 
     ipc.override('get_directory_session_range', () => {
       throw new Error('connection reset')

@@ -8,6 +8,9 @@ use axopane_lib::size::everything::{
     filetime_to_system_time,
 };
 
+use crate::common::search::WINDOWS_HOME;
+use crate::common::{FILETIME_TICKS_PER_SECOND, UNIX_EPOCH_FILETIME_TICKS};
+
 fn query(search: &str) -> EverythingQuery {
     EverythingQuery {
         search: search.to_owned(),
@@ -19,7 +22,7 @@ fn query(search: &str) -> EverythingQuery {
 
 fn row(name: &str) -> EverythingRow {
     EverythingRow {
-        path: r"C:\Users\alex".to_owned(),
+        path: WINDOWS_HOME.to_owned(),
         file_name: name.to_owned(),
         is_folder: false,
         size: None,
@@ -29,16 +32,19 @@ fn row(name: &str) -> EverythingRow {
 
 #[test]
 fn filetimes_convert_around_the_unix_epoch() {
-    const EPOCH: u64 = 116_444_736_000_000_000;
+    let one_and_a_half_seconds = FILETIME_TICKS_PER_SECOND + FILETIME_TICKS_PER_SECOND / 2;
     assert_eq!(filetime_to_system_time(0), None);
     assert_eq!(filetime_to_system_time(u64::MAX), None);
-    assert_eq!(filetime_to_system_time(EPOCH), Some(SystemTime::UNIX_EPOCH));
     assert_eq!(
-        filetime_to_system_time(EPOCH + 15_000_000),
+        filetime_to_system_time(UNIX_EPOCH_FILETIME_TICKS),
+        Some(SystemTime::UNIX_EPOCH)
+    );
+    assert_eq!(
+        filetime_to_system_time(UNIX_EPOCH_FILETIME_TICKS + one_and_a_half_seconds),
         Some(SystemTime::UNIX_EPOCH + Duration::from_millis(1_500))
     );
     assert_eq!(
-        filetime_to_system_time(EPOCH - 10_000_000),
+        filetime_to_system_time(UNIX_EPOCH_FILETIME_TICKS - FILETIME_TICKS_PER_SECOND),
         SystemTime::UNIX_EPOCH.checked_sub(Duration::from_secs(1))
     );
 }

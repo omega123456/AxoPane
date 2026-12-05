@@ -37,8 +37,12 @@ describe('theme-store native title bar', () => {
     act(() => useThemeStore.getState().toggleTheme())
     act(() => useThemeStore.getState().setThemePreference('system'))
 
-    await waitFor(() => expect(setWindowTheme).toHaveBeenCalledTimes(3))
-    expect(themes).toEqual(['dark', 'light', null])
+    await waitFor(() => expect(themes).toEqual(['dark', 'light', null]))
+    expect(setWindowTheme.mock.calls).toEqual([
+      [{ theme: 'dark' }],
+      [{ theme: 'light' }],
+      [{ theme: null }],
+    ])
   })
 
   it('follows OS theme changes while the preference is system, installing one listener', () => {

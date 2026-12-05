@@ -9,8 +9,8 @@ describe('handleKeyByTable', () => {
     const onEscape = vi.fn()
     const event = keyEvent('Escape')
     expect(handleKeyByTable(event, { Escape: onEscape })).toBe(true)
-    expect(onEscape).toHaveBeenCalledOnce()
-    expect(event.preventDefault).toHaveBeenCalledOnce()
+    expect(onEscape.mock.calls).toEqual([[]])
+    expect(event.preventDefault.mock.calls).toEqual([[]])
   })
 
   it('leaves unmapped keys alone', () => {
@@ -32,7 +32,7 @@ describe('caseInsensitiveLetterKeys', () => {
     const table = caseInsensitiveLetterKeys({ r: onReplace })
     expect(Object.keys(table).sort()).toEqual(['R', 'r'])
     expect(handleKeyByTable(keyEvent('R'), table)).toBe(true)
-    expect(onReplace).toHaveBeenCalledOnce()
+    expect(onReplace.mock.calls).toEqual([[]])
   })
 })
 

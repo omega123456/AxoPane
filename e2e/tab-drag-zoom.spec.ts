@@ -14,11 +14,13 @@ type TabDragZoomCase = {
   expectDropped: (groups: TabGroups) => Promise<void>
 }
 
+const THIRD_TAB_INDEX = 2
+
 const TAB_DRAG_ZOOM_CASES: TabDragZoomCase[] = [
   {
     zoom: '150',
     scenario: screenshotScenarios.tabDragZoomed.light,
-    targetOf: (groups) => groups.leftTabs.nth(2),
+    targetOf: (groups) => groups.leftTabs.nth(THIRD_TAB_INDEX),
     expectDropped: async (groups) => {
       await expect(groups.leftTabs.last()).toHaveText('Omega')
     },
@@ -28,8 +30,10 @@ const TAB_DRAG_ZOOM_CASES: TabDragZoomCase[] = [
     scenario: screenshotScenarios.tabDragZoomed.dark,
     targetOf: (groups) => groups.rightTabs.last(),
     expectDropped: async (groups) => {
-      await expect(groups.leftTabs).toHaveCount(2)
-      await expect(groups.rightTabs).toHaveCount(3)
+      await expect(groups.leftTabs).toHaveText(['Omega', 'Media'])
+      await expect
+        .poll(async () => (await groups.rightTabs.allTextContents()).sort())
+        .toEqual(['Omega', 'Omega', 'review'])
     },
   },
 ]

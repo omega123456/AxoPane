@@ -14,7 +14,7 @@ describe('TreeFoldRow', () => {
     expect(item.style.paddingLeft).toBe('40px')
 
     await user.click(screen.getByRole('button', { name: '12 other folders' }))
-    expect(onReveal).toHaveBeenCalledTimes(1)
+    expect(onReveal.mock.calls).toEqual([[expect.objectContaining({ type: 'click' })]])
   })
 
   it('uses the singular for one folded folder', () => {
@@ -39,6 +39,6 @@ describe('TreeFoldRow', () => {
     expect(screen.getByRole('treeitem').style.paddingLeft).toBe('72px')
 
     await user.click(button)
-    expect(onReveal).toHaveBeenCalledTimes(1)
+    expect(onReveal.mock.calls).toEqual([[expect.objectContaining({ type: 'click' })]])
   })
 })

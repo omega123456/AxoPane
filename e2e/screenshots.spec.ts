@@ -23,6 +23,30 @@ import {
 import { formatCount } from '../src/lib/format'
 import { playwrightFixtures, screenshotScenarios } from '../src/tests/playwright-fixtures'
 
+const MARQUEE_START_OFFSET_X = 20
+const MARQUEE_START_OFFSET_Y = 150
+const MARQUEE_END_OFFSET_X = 240
+const MARQUEE_END_OFFSET_Y = 10
+const MARQUEE_DRAG_STEPS = 10
+const STICKY_TREE_SCROLL_TOP_PX = 420
+const THIRD_TAB_INDEX = 2
+const SUBMENU_VIEWPORT_MARGIN_PX = 8
+const SUBMENU_VERTICAL_ALIGNMENT_TOLERANCE_PX = 12
+
+const EXPECTED_FAVOURITE_LABELS = [
+  'Documents',
+  'Downloads',
+  'Code',
+  'E:',
+  'Screenshots',
+  'invoices',
+  'Music',
+  'builds',
+  'Desktop',
+]
+
+const EXPECTED_MULTI_TAB_LABELS = ['Omega', 'C:', 'E:', 'Z:']
+
 for (const mode of ['light', 'dark'] as const) {
   test(`full app ${mode}`, async ({ page }) => {
     await gotoScenario(page, screenshotScenarios.fullApp[mode])
@@ -32,7 +56,7 @@ for (const mode of ['light', 'dark'] as const) {
       .first()
       .click()
     await rightPaneRegion(page).click()
-    await expect(page.getByTestId('active-pane-rule')).toHaveCount(1)
+    await expect(page.getByTestId('active-pane-rule')).toBeVisible()
     await expect(page.getByRole('status', { name: 'Everything unavailable' })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Expand job queue' })).toBeVisible()
     await expect(page.locator('main')).toHaveScreenshot(`full-app-${mode}.png`)
@@ -110,9 +134,11 @@ for (const mode of ['light', 'dark'] as const) {
     // Start below the (short) fixture list, in genuinely empty background, and
     // drag up over the rows — starting a mousedown on a row selects just that
     // row instead, matching Explorer.
-    await page.mouse.move(box.x + 20, box.y + 150)
+    await page.mouse.move(box.x + MARQUEE_START_OFFSET_X, box.y + MARQUEE_START_OFFSET_Y)
     await page.mouse.down()
-    await page.mouse.move(box.x + 240, box.y + 10, { steps: 10 })
+    await page.mouse.move(box.x + MARQUEE_END_OFFSET_X, box.y + MARQUEE_END_OFFSET_Y, {
+      steps: MARQUEE_DRAG_STEPS,
+    })
     await expect(page.getByTestId('marquee-selection')).toBeVisible()
     await expect(leftPaneRegion(page)).toHaveScreenshot(`marquee-selection-${mode}.png`)
     await page.mouse.up()
@@ -147,16 +173,16 @@ for (const mode of ['light', 'dark'] as const) {
     while ((await foldRows.count()) > 0) {
       await foldRows.first().dispatchEvent('click')
     }
-    await treeScroll.evaluate((element) => {
-      element.scrollTop = 420
-    })
+    await treeScroll.evaluate((element, top) => {
+      element.scrollTop = top
+    }, STICKY_TREE_SCROLL_TOP_PX)
     await expect(page.locator('aside').first()).toHaveScreenshot(`sticky-tree-items-${mode}.png`)
   })
 
   test(`favourites ${mode}`, async ({ page }) => {
     await gotoScenario(page, screenshotScenarios.favouritesPanel[mode])
     const panel = page.getByTestId('favourites-panel')
-    await expect(panel.locator('[data-favourite-row]')).toHaveCount(9)
+    await expect(panel.locator('[data-favourite-row]')).toHaveText(EXPECTED_FAVOURITE_LABELS)
     await expect(panel.getByRole('button', { name: 'Code', exact: true })).toBeVisible()
     await panel.getByRole('button', { name: 'Downloads', exact: true }).click({ button: 'right' })
     await page
@@ -202,7 +228,7 @@ for (const mode of ['light', 'dark'] as const) {
   test(`tabs ${mode}`, async ({ page }) => {
     await gotoScenario(page, screenshotScenarios.tabs[mode])
     const leftTabs = page.getByRole('group', { name: 'Left pane tabs' })
-    await expect(leftTabs.getByRole('tab')).toHaveCount(4)
+    await expect(leftTabs.getByRole('tab')).toHaveText(EXPECTED_MULTI_TAB_LABELS)
     await expect(page.getByLabel(/Locked tab/)).toBeVisible()
     await expect(leftTabs).toHaveScreenshot(`pane-tabs-${mode}.png`)
   })
@@ -211,7 +237,7 @@ for (const mode of ['light', 'dark'] as const) {
     await gotoScenario(page, screenshotScenarios.tabDrag[mode])
     const leftTabs = page.getByRole('group', { name: 'Left pane tabs' })
     const tabs = leftTabs.getByRole('tab')
-    await pressAndDragInWholePixelSteps(page, tabs.nth(0), tabs.nth(2))
+    await pressAndDragInWholePixelSteps(page, tabs.nth(0), tabs.nth(THIRD_TAB_INDEX))
     await expect(leftTabs).toHaveScreenshot(`tab-drag-${mode}.png`)
     await page.mouse.up()
     await expect(leftTabs.getByRole('tab').last()).toHaveText('Omega')
@@ -410,9 +436,13 @@ for (const mode of ['light', 'dark'] as const) {
       requireBox(submenu),
     ])
     const viewportWidth = page.viewportSize()?.width ?? Number.POSITIVE_INFINITY
-    expect(submenuBox.x).toBeGreaterThanOrEqual(8)
-    expect(submenuBox.x + submenuBox.width).toBeLessThanOrEqual(viewportWidth - 8)
-    expect(Math.abs(submenuBox.y - submenuParentBox.y)).toBeLessThanOrEqual(12)
+    expect(submenuBox.x).toBeGreaterThanOrEqual(SUBMENU_VIEWPORT_MARGIN_PX)
+    expect(submenuBox.x + submenuBox.width).toBeLessThanOrEqual(
+      viewportWidth - SUBMENU_VIEWPORT_MARGIN_PX,
+    )
+    expect(Math.abs(submenuBox.y - submenuParentBox.y)).toBeLessThanOrEqual(
+      SUBMENU_VERTICAL_ALIGNMENT_TOLERANCE_PX,
+    )
     await expect(page).toHaveScreenshot(`row-context-menu-${mode}.png`, {
       clip: await unionClip(page, [menu, submenu]),
     })

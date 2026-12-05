@@ -10,7 +10,7 @@ describe('runMarkingPending', () => {
 
     await runMarkingPending({ markPending, request })
 
-    expect(request).toHaveBeenCalledOnce()
+    expect(request.mock.calls).toEqual([[]])
     expect(markPending.mock.calls).toEqual([[true]])
   })
 

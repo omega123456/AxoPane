@@ -22,7 +22,9 @@ test('queue shows several pending jobs without scrolling', async ({ page }) => {
   await expandJobQueue(page)
   await expect(page.getByRole('region', { name: 'Job queue' })).toBeVisible()
   const pendingRows = page.locator('[aria-label="Queued jobs"] > div')
-  await expect(pendingRows).toHaveCount(PENDING_JOB_COUNT)
+  await expect(pendingRows).toContainText(
+    Array.from({ length: PENDING_JOB_COUNT }, () => 'Moving 32 items'),
+  )
   for (let index = 0; index < PENDING_JOBS_VISIBLE_WITHOUT_SCROLLING; index += 1) {
     await expect(pendingRows.nth(index)).toBeInViewport()
   }

@@ -7,6 +7,8 @@ import {
 } from '@/stores/clipboard-store'
 import { ipc } from '../ipc-mock'
 
+const SAMPLE_REPORT_BYTES = 12
+
 beforeEach(() => {
   useClipboardStore.getState().clearClipboard()
 })
@@ -32,7 +34,9 @@ describe('clipboard-store', () => {
     useClipboardStore.getState().setClipboard({
       mode: 'move',
       sourcePaneId: 'left',
-      entries: [{ path: '/fixture/reports/Report.txt', name: 'Report.txt', sizeBytes: 12 }],
+      entries: [
+        { path: '/fixture/reports/Report.txt', name: 'Report.txt', sizeBytes: SAMPLE_REPORT_BYTES },
+      ],
     })
     ipc.override('read_file_clipboard', {
       mode: 'copy',
@@ -44,7 +48,7 @@ describe('clipboard-store', () => {
     const state = useClipboardStore.getState().snapshot
     expect(state?.mode).toBe('move')
     expect(state?.sourcePaneId).toBe('left')
-    expect(state?.entries[0].sizeBytes).toBe(12)
+    expect(state?.entries[0].sizeBytes).toBe(SAMPLE_REPORT_BYTES)
   })
 
   it('clears the clipboard when the OS clipboard holds no files', async () => {
@@ -72,7 +76,9 @@ describe('clipboard-store', () => {
 
     await useClipboardStore.getState().syncFromOs()
 
-    expect(clipboardEntries(useClipboardStore.getState().snapshot)).toHaveLength(1)
+    expect(clipboardEntries(useClipboardStore.getState().snapshot)).toEqual([
+      { path: '/fixture/reports/Report.txt', name: 'Report.txt', sizeBytes: SAMPLE_REPORT_BYTES },
+    ])
   })
 
   it('treats a missing snapshot as an empty clipboard', () => {

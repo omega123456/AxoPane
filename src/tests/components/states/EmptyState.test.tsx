@@ -14,7 +14,7 @@ describe('EmptyState', () => {
     expect(screen.getByText('Drag files here, or create a folder.')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'New folder' }))
 
-    expect(onNewFolder).toHaveBeenCalledOnce()
+    expect(onNewFolder.mock.calls).toEqual([[expect.objectContaining({ type: 'click' })]])
   })
 
   it('renders the empty state without an action where folders cannot be created', () => {

@@ -5,6 +5,7 @@ import {
   listApplications,
   setDefaultApplication,
 } from '@/lib/app-picker-commands'
+import { fixtures } from '@/tests/fixtures'
 import { ipc } from '@/tests/ipc-mock'
 import type { PropertiesDialogItem } from '@/stores/properties-dialog-store'
 import { fileEntry } from '@/tests/utils/entry-fixtures'
@@ -64,8 +65,7 @@ describe('canSetDefaultApplication', () => {
 describe('listApplications', () => {
   it('returns the apps from the IPC fixture', async () => {
     const apps = await listApplications()
-    expect(apps.length).toBeGreaterThan(0)
-    expect(apps[0]).toHaveProperty('bundlePath')
+    expect(apps).toEqual(fixtures.list_applications.apps)
   })
 
   it('returns an empty list when the IPC call fails', async () => {

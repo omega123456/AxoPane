@@ -12,6 +12,7 @@ use crate::common::ops::{item_at, op_item};
 use crate::common::trash::isolated_fake_trash;
 use crate::common::wait::{WAIT_TIMEOUT, wait_for_value};
 use crate::common::watch::watch_target;
+use crate::common::{LEFT_PANE, RIGHT_PANE};
 
 use axopane_lib::ipc::commands;
 use axopane_lib::ipc::types::{
@@ -183,7 +184,8 @@ fn ipc_commands_round_trip_config_and_session() {
     let root = fixture.path();
 
     let shell: InitialShellResponse = test_app.invoke("get_initial_shell").expect("shell");
-    assert_eq!(shell.panes.len(), 2);
+    let pane_ids: Vec<&str> = shell.panes.iter().map(|pane| pane.id.as_str()).collect();
+    assert_eq!(pane_ids, vec![LEFT_PANE, RIGHT_PANE]);
 
     let initial_config: AppConfig = test_app.invoke("load_config").expect("load config");
     assert_eq!(initial_config.theme, "system");
@@ -199,7 +201,7 @@ fn ipc_commands_round_trip_config_and_session() {
     assert_eq!(reloaded_config, saved_config);
 
     let saved_session = Session {
-        active_pane: "right".to_string(),
+        active_pane: RIGHT_PANE.to_string(),
         left_path: path_text(&root.join("left")),
         right_path: path_text(&root.join("right")),
         left: None,
@@ -236,6 +238,33 @@ fn created_entry_name(test_app: &TestApp, command: &str, entry: NewEntry<'_>) ->
         .map(str::to_string)
 }
 
+fn listed_names(test_app: &TestApp, root: &Path) -> Vec<String> {
+    test_app
+        .list_dir(root, true)
+        .expect("list dir")
+        .entries
+        .into_iter()
+        .map(|entry| entry.name)
+        .collect()
+}
+
+fn tree_child_names(test_app: &TestApp, root: &Path) -> Vec<String> {
+    let response: ListTreeChildrenResponse = test_app
+        .invoke_payload(
+            "list_tree_children",
+            ListTreeChildrenRequest {
+                path: path_text(root),
+                show_hidden: true,
+            },
+        )
+        .expect("list tree children");
+    response
+        .children
+        .into_iter()
+        .map(|child| child.name)
+        .collect()
+}
+
 #[test]
 fn ipc_commands_cover_filesystem_entry_lifecycle() {
     let _isolated_trash = isolated_fake_trash();
@@ -264,20 +293,8 @@ fn ipc_commands_cover_filesystem_entry_lifecycle() {
     );
     assert_eq!(file_name.as_deref(), Some("todo.txt"));
 
-    let listing = test_app.list_dir(root, true).expect("list dir");
-    assert_eq!(listing.entries.len(), 2);
-
-    let tree_children: ListTreeChildrenResponse = test_app
-        .invoke_payload(
-            "list_tree_children",
-            ListTreeChildrenRequest {
-                path: path_text(root),
-                show_hidden: true,
-            },
-        )
-        .expect("list tree children");
-    assert_eq!(tree_children.children.len(), 1);
-    assert_eq!(tree_children.children[0].name, "Docs");
+    assert_eq!(listed_names(&test_app, root), vec!["Docs", "todo.txt"]);
+    assert_eq!(tree_child_names(&test_app, root), vec!["Docs"]);
 
     let rename_request = axopane_lib::ipc::types::RenameEntryRequest {
         path: path_text(&root.join("todo.txt")),

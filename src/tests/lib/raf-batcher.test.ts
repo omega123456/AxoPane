@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createRafBatcher } from '@/lib/raf-batcher'
 
+const FIRST_ITEM = 1
+const SECOND_ITEM = 2
+const THIRD_ITEM = 3
+const AFTER_CANCEL_ITEM = 9
+
 /**
  * Replaces `window.requestAnimationFrame`/`cancelAnimationFrame` with a
  * manually-steppable fake so frame delivery is deterministic and instant,
@@ -49,9 +54,9 @@ describe('createRafBatcher', () => {
       const onFlush = vi.fn()
       const batcher = createRafBatcher<number>(onFlush)
 
-      batcher.push(1)
-      batcher.push(2)
-      batcher.push(3)
+      batcher.push(FIRST_ITEM)
+      batcher.push(SECOND_ITEM)
+      batcher.push(THIRD_ITEM)
 
       // Only one frame callback should be scheduled for the whole burst.
       expect(raf.pendingCount()).toBe(1)
@@ -59,8 +64,7 @@ describe('createRafBatcher', () => {
 
       raf.step()
 
-      expect(onFlush).toHaveBeenCalledTimes(1)
-      expect(onFlush).toHaveBeenCalledWith([1, 2, 3])
+      expect(onFlush.mock.calls).toEqual([[[FIRST_ITEM, SECOND_ITEM, THIRD_ITEM]]])
     } finally {
       raf.restore()
     }
@@ -74,14 +78,12 @@ describe('createRafBatcher', () => {
 
       batcher.push('a')
       raf.step()
-      expect(onFlush).toHaveBeenNthCalledWith(1, ['a'])
+      expect(onFlush.mock.calls).toEqual([[['a']]])
 
       batcher.push('b')
       batcher.push('c')
       raf.step()
-      expect(onFlush).toHaveBeenNthCalledWith(2, ['b', 'c'])
-
-      expect(onFlush).toHaveBeenCalledTimes(2)
+      expect(onFlush.mock.calls).toEqual([[['a']], [['b', 'c']]])
     } finally {
       raf.restore()
     }
@@ -93,8 +95,8 @@ describe('createRafBatcher', () => {
       const onFlush = vi.fn()
       const batcher = createRafBatcher<number>(onFlush)
 
-      batcher.push(1)
-      batcher.push(2)
+      batcher.push(FIRST_ITEM)
+      batcher.push(SECOND_ITEM)
       expect(raf.pendingCount()).toBe(1)
 
       batcher.cancel()
@@ -105,10 +107,9 @@ describe('createRafBatcher', () => {
       expect(onFlush).not.toHaveBeenCalled()
 
       // A push after cancel starts a fresh, empty buffer.
-      batcher.push(9)
+      batcher.push(AFTER_CANCEL_ITEM)
       raf.step()
-      expect(onFlush).toHaveBeenCalledTimes(1)
-      expect(onFlush).toHaveBeenCalledWith([9])
+      expect(onFlush.mock.calls).toEqual([[[AFTER_CANCEL_ITEM]]])
     } finally {
       raf.restore()
     }
@@ -122,12 +123,11 @@ describe('createRafBatcher', () => {
     const onFlush = vi.fn()
     const batcher = createRafBatcher<number>(onFlush)
 
-    batcher.push(1)
-    batcher.push(2)
+    batcher.push(FIRST_ITEM)
+    batcher.push(SECOND_ITEM)
     batcher.flush()
 
-    expect(onFlush).toHaveBeenCalledTimes(1)
-    expect(onFlush).toHaveBeenCalledWith([1, 2])
+    expect(onFlush.mock.calls).toEqual([[[FIRST_ITEM, SECOND_ITEM]]])
   })
 
   it('flush() is a no-op when the buffer is empty', () => {
@@ -145,14 +145,14 @@ describe('createRafBatcher', () => {
       const onFlush = vi.fn()
       const batcher = createRafBatcher<number>(onFlush)
 
-      batcher.push(1)
+      batcher.push(FIRST_ITEM)
       batcher.flush()
       expect(raf.pendingCount()).toBe(0)
-      expect(onFlush).toHaveBeenCalledTimes(1)
+      expect(onFlush.mock.calls).toEqual([[[FIRST_ITEM]]])
 
       // Stepping the (now-cancelled) frame must not trigger a second flush.
       raf.step()
-      expect(onFlush).toHaveBeenCalledTimes(1)
+      expect(onFlush.mock.calls).toEqual([[[FIRST_ITEM]]])
     } finally {
       raf.restore()
     }

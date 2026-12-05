@@ -57,10 +57,10 @@ describe('TreeNode', () => {
     render(<TreeNode node={ROOT_NODE} depth={0} isCurrent actions={actions} />)
 
     await user.click(screen.getByRole('button', { name: 'Toggle root' }))
-    expect(actions.onToggle).toHaveBeenCalledWith('C:\\root')
+    expect(actions.onToggle).toHaveBeenCalledWith(TEST_ROOT)
 
     await user.click(screen.getByText('root'))
-    expect(actions.onNavigate).toHaveBeenCalledWith('C:\\root')
+    expect(actions.onNavigate).toHaveBeenCalledWith(TEST_ROOT)
   })
 
   it('opens a node in a new tab via middle-click', async () => {
@@ -69,7 +69,7 @@ describe('TreeNode', () => {
     render(<TreeNode node={ROOT_NODE} depth={0} isCurrent={false} actions={actions} />)
 
     await user.pointer({ keys: '[MouseMiddle]', target: screen.getByText('root') })
-    expect(actions.onOpenTab).toHaveBeenCalledWith('C:\\root')
+    expect(actions.onOpenTab).toHaveBeenCalledWith(TEST_ROOT)
   })
 
   it('opens a node in a new tab when middle-clicking its icon', async () => {
@@ -79,7 +79,7 @@ describe('TreeNode', () => {
 
     const icon = screen.getByText('root').closest('button')!.querySelector('svg')!
     await user.pointer({ keys: '[MouseMiddle]', target: icon })
-    expect(actions.onOpenTab).toHaveBeenCalledWith('C:\\root')
+    expect(actions.onOpenTab).toHaveBeenCalledWith(TEST_ROOT)
   })
 
   it('suppresses middle-click autoscroll so the auxclick gesture can fire', () => {
@@ -149,7 +149,7 @@ describe('TreeNode', () => {
 
     fireEvent.contextMenu(screen.getByRole('treeitem'))
     expect(actions.onContextMenu).toHaveBeenCalledWith(
-      expect.objectContaining({ path: 'C:\\root' }),
+      expect.objectContaining({ path: TEST_ROOT }),
       expect.anything(),
     )
   })

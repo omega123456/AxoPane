@@ -103,7 +103,7 @@ describe('IndexStorageRows', () => {
 
     await user.click(rebuildButton())
 
-    await waitFor(() => expect(rebuild).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(rebuild.mock.calls).toEqual([[undefined]]))
   })
 
   it('reloads the storage when the index state or the exclusions change', async () => {
@@ -118,7 +118,7 @@ describe('IndexStorageRows', () => {
     expect(await screen.findByText(/4,193,422 files/)).toBeInTheDocument()
 
     act(() => useConfigStore.setState({ indexExclusions: [BUILD_CACHE] }))
-    await waitFor(() => expect(storage).toHaveBeenCalledTimes(3))
+    await waitFor(() => expect(storage.mock.calls).toEqual([[undefined], [undefined], [undefined]]))
   })
 
   it('keeps the rebuild row but hides the files row when the storage is unavailable', async () => {

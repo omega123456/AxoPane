@@ -32,7 +32,7 @@ beforeEach(() => {
     }),
   )
   echoSavedSession()
-  setPaneState('left', { path: 'C:\\root' })
+  setPaneState('left', { path: TEST_ROOT })
 })
 
 describe('ActionDialog', () => {
@@ -48,7 +48,7 @@ describe('ActionDialog', () => {
     await user.click(screen.getByRole('button', { name: 'Create' }))
 
     await waitFor(() => expect(useActionDialogStore.getState().dialog).toBeNull())
-    expect(create).toHaveBeenCalledWith({ parent: 'C:\\root', name: 'Reports' })
+    expect(create).toHaveBeenCalledWith({ parent: TEST_ROOT, name: 'Reports' })
   })
 
   it('shows the backend error and keeps the dialog open', async () => {
@@ -78,7 +78,7 @@ describe('ActionDialog', () => {
     await user.type(screen.getByLabelText('File name'), 'notes.txt{Enter}')
 
     await waitFor(() => expect(useActionDialogStore.getState().dialog).toBeNull())
-    expect(create).toHaveBeenCalledWith({ parent: 'C:\\root', name: 'notes.txt' })
+    expect(create).toHaveBeenCalledWith({ parent: TEST_ROOT, name: 'notes.txt' })
 
     unmount()
     useActionDialogStore.getState().open({ kind: 'newFile', paneId: 'left' })
@@ -96,8 +96,8 @@ describe('ActionDialog', () => {
       kind: 'delete',
       paneId: 'left',
       targets: [
-        { id: 'a', name: 'a.txt', path: 'C:\\root\\a.txt' },
-        { id: 'b', name: 'b.txt', path: 'C:\\root\\b.txt' },
+        { id: 'a', name: 'a.txt', path: windowsChildPath(TEST_ROOT, 'a.txt') },
+        { id: 'b', name: 'b.txt', path: windowsChildPath(TEST_ROOT, 'b.txt') },
       ],
     })
     render(<ActionDialog />)
@@ -110,8 +110,8 @@ describe('ActionDialog', () => {
       kind: 'delete',
       destinationDir: '',
       items: [
-        { sourcePath: 'C:\\root\\a.txt', name: 'a.txt', sizeBytes: 0 },
-        { sourcePath: 'C:\\root\\b.txt', name: 'b.txt', sizeBytes: 0 },
+        { sourcePath: windowsChildPath(TEST_ROOT, 'a.txt'), name: 'a.txt', sizeBytes: 0 },
+        { sourcePath: windowsChildPath(TEST_ROOT, 'b.txt'), name: 'b.txt', sizeBytes: 0 },
       ],
     })
   })
@@ -144,7 +144,7 @@ describe('ActionDialog', () => {
     useActionDialogStore.getState().open({
       kind: 'delete',
       paneId: 'left',
-      targets: [{ id: 'a', name: 'a.txt', path: 'C:\\root\\a.txt' }],
+      targets: [{ id: 'a', name: 'a.txt', path: windowsChildPath(TEST_ROOT, 'a.txt') }],
     })
     const { unmount } = render(<ActionDialog />)
 
@@ -159,7 +159,7 @@ describe('ActionDialog', () => {
     useActionDialogStore.getState().open({
       kind: 'delete',
       paneId: 'left',
-      targets: [{ id: 'a', name: 'a.txt', path: 'C:\\root\\a.txt' }],
+      targets: [{ id: 'a', name: 'a.txt', path: windowsChildPath(TEST_ROOT, 'a.txt') }],
     })
     render(<ActionDialog />)
     await user.keyboard('{Escape}')
@@ -179,7 +179,9 @@ describe('ActionDialog', () => {
     await user.click(screen.getByRole('button', { name: 'Calculate' }))
 
     await waitFor(() => expect(useActionDialogStore.getState().dialog).toBeNull())
-    expect(requestFolderSizes).toHaveBeenCalledWith({ paths: ['C:\\root\\Reports'] })
+    expect(requestFolderSizes).toHaveBeenCalledWith({
+      paths: [windowsChildPath(TEST_ROOT, 'Reports')],
+    })
   })
 
   it('shows the backend error when calculating all folder sizes fails', async () => {
@@ -244,17 +246,17 @@ describe('ActionDialog', () => {
       kind: 'transferConfirm',
       paneId: 'left',
       operation: 'move',
-      sourceDir: 'C:\\root',
+      sourceDir: TEST_ROOT,
       destinationDir: 'D:\\dest',
       targets: [
-        { id: 'a', name: 'a.txt', path: 'C:\\root\\a.txt', sizeBytes: 10 },
-        { id: 'b', name: 'b.txt', path: 'C:\\root\\b.txt', sizeBytes: 12 },
+        { id: 'a', name: 'a.txt', path: windowsChildPath(TEST_ROOT, 'a.txt'), sizeBytes: 10 },
+        { id: 'b', name: 'b.txt', path: windowsChildPath(TEST_ROOT, 'b.txt'), sizeBytes: 12 },
       ],
     })
     render(<ActionDialog />)
 
     expect(screen.getByText('Move 2 items to the other pane?')).toBeInTheDocument()
-    expect(screen.getByText('C:\\root')).toBeInTheDocument()
+    expect(screen.getByText(TEST_ROOT)).toBeInTheDocument()
     expect(screen.getByText('D:\\dest')).toBeInTheDocument()
     expect(screen.getByText('a.txt · 10 B')).toBeInTheDocument()
     expect(screen.getByText('b.txt · 12 B')).toBeInTheDocument()
@@ -266,8 +268,8 @@ describe('ActionDialog', () => {
       kind: 'move',
       destinationDir: 'D:\\dest',
       items: [
-        { sourcePath: 'C:\\root\\a.txt', name: 'a.txt', sizeBytes: 10 },
-        { sourcePath: 'C:\\root\\b.txt', name: 'b.txt', sizeBytes: 12 },
+        { sourcePath: windowsChildPath(TEST_ROOT, 'a.txt'), name: 'a.txt', sizeBytes: 10 },
+        { sourcePath: windowsChildPath(TEST_ROOT, 'b.txt'), name: 'b.txt', sizeBytes: 12 },
       ],
     })
   })
@@ -283,14 +285,14 @@ describe('ActionDialog', () => {
       kind: 'transferConfirm',
       paneId: 'left',
       operation: 'copy',
-      sourceDir: 'C:\\root',
+      sourceDir: TEST_ROOT,
       destinationDir: 'D:\\dest',
       targets: [
-        { id: 'a', name: 'a.txt', path: 'C:\\root\\a.txt', sizeBytes: null },
-        { id: 'b', name: 'b.txt', path: 'C:\\root\\b.txt', sizeBytes: 12 },
-        { id: 'c', name: 'c.txt', path: 'C:\\root\\c.txt', sizeBytes: 14 },
-        { id: 'd', name: 'd.txt', path: 'C:\\root\\d.txt', sizeBytes: 16 },
-        { id: 'e', name: 'e.txt', path: 'C:\\root\\e.txt', sizeBytes: 18 },
+        { id: 'a', name: 'a.txt', path: windowsChildPath(TEST_ROOT, 'a.txt'), sizeBytes: null },
+        { id: 'b', name: 'b.txt', path: windowsChildPath(TEST_ROOT, 'b.txt'), sizeBytes: 12 },
+        { id: 'c', name: 'c.txt', path: windowsChildPath(TEST_ROOT, 'c.txt'), sizeBytes: 14 },
+        { id: 'd', name: 'd.txt', path: windowsChildPath(TEST_ROOT, 'd.txt'), sizeBytes: 16 },
+        { id: 'e', name: 'e.txt', path: windowsChildPath(TEST_ROOT, 'e.txt'), sizeBytes: 18 },
       ],
     })
     const { unmount } = render(<ActionDialog />)
@@ -308,11 +310,11 @@ describe('ActionDialog', () => {
       kind: 'copy',
       destinationDir: 'D:\\dest',
       items: [
-        { sourcePath: 'C:\\root\\a.txt', name: 'a.txt', sizeBytes: 0 },
-        { sourcePath: 'C:\\root\\b.txt', name: 'b.txt', sizeBytes: 12 },
-        { sourcePath: 'C:\\root\\c.txt', name: 'c.txt', sizeBytes: 14 },
-        { sourcePath: 'C:\\root\\d.txt', name: 'd.txt', sizeBytes: 16 },
-        { sourcePath: 'C:\\root\\e.txt', name: 'e.txt', sizeBytes: 18 },
+        { sourcePath: windowsChildPath(TEST_ROOT, 'a.txt'), name: 'a.txt', sizeBytes: 0 },
+        { sourcePath: windowsChildPath(TEST_ROOT, 'b.txt'), name: 'b.txt', sizeBytes: 12 },
+        { sourcePath: windowsChildPath(TEST_ROOT, 'c.txt'), name: 'c.txt', sizeBytes: 14 },
+        { sourcePath: windowsChildPath(TEST_ROOT, 'd.txt'), name: 'd.txt', sizeBytes: 16 },
+        { sourcePath: windowsChildPath(TEST_ROOT, 'e.txt'), name: 'e.txt', sizeBytes: 18 },
       ],
     })
     expect(useActionDialogStore.getState().dialog).not.toBeNull()
@@ -322,9 +324,9 @@ describe('ActionDialog', () => {
       kind: 'transferConfirm',
       paneId: 'left',
       operation: 'copy',
-      sourceDir: 'C:\\root',
+      sourceDir: TEST_ROOT,
       destinationDir: 'D:\\dest',
-      targets: [{ id: 'a', name: 'a.txt', path: 'C:\\root\\a.txt' }],
+      targets: [{ id: 'a', name: 'a.txt', path: windowsChildPath(TEST_ROOT, 'a.txt') }],
     })
     render(<ActionDialog />)
     await user.keyboard('{Escape}')
@@ -340,17 +342,19 @@ describe('ActionDialog', () => {
       kind: 'archiveConfirm',
       paneId: 'left',
       operation: 'compress',
-      destinationDir: 'C:\\root',
+      destinationDir: TEST_ROOT,
       targets: [
-        { id: 'a', name: 'a.txt', path: 'C:\\root\\a.txt', sizeBytes: 10 },
-        { id: 'b', name: 'b.txt', path: 'C:\\root\\b.txt', sizeBytes: null },
+        { id: 'a', name: 'a.txt', path: windowsChildPath(TEST_ROOT, 'a.txt'), sizeBytes: 10 },
+        { id: 'b', name: 'b.txt', path: windowsChildPath(TEST_ROOT, 'b.txt'), sizeBytes: null },
       ],
     })
     const { unmount } = render(<ActionDialog />)
 
     expect(screen.getByText('Compress 2 items?')).toBeInTheDocument()
     expect(screen.queryByText('Items')).not.toBeInTheDocument()
-    expect(screen.getByLabelText('Archive path')).toHaveValue('C:\\root\\Archive.zip')
+    expect(screen.getByLabelText('Archive path')).toHaveValue(
+      windowsChildPath(TEST_ROOT, 'Archive.zip'),
+    )
     await user.clear(screen.getByLabelText('Archive path'))
     await user.type(screen.getByLabelText('Archive path'), 'D:\\archives\\Bundle')
     await user.click(screen.getByRole('button', { name: 'Compress' }))
@@ -360,8 +364,8 @@ describe('ActionDialog', () => {
       kind: 'compress',
       destinationDir: 'D:\\archives\\Bundle.zip',
       items: [
-        { sourcePath: 'C:\\root\\a.txt', name: 'a.txt', sizeBytes: 10 },
-        { sourcePath: 'C:\\root\\b.txt', name: 'b.txt', sizeBytes: 0 },
+        { sourcePath: windowsChildPath(TEST_ROOT, 'a.txt'), name: 'a.txt', sizeBytes: 10 },
+        { sourcePath: windowsChildPath(TEST_ROOT, 'b.txt'), name: 'b.txt', sizeBytes: 0 },
       ],
     })
 
@@ -371,21 +375,34 @@ describe('ActionDialog', () => {
       kind: 'archiveConfirm',
       paneId: 'left',
       operation: 'extract',
-      destinationDir: 'C:\\root',
-      targets: [{ id: 'zip', name: 'Archive.zip', path: 'C:\\root\\Archive.zip', sizeBytes: 900 }],
+      destinationDir: TEST_ROOT,
+      targets: [
+        {
+          id: 'zip',
+          name: 'Archive.zip',
+          path: windowsChildPath(TEST_ROOT, 'Archive.zip'),
+          sizeBytes: 900,
+        },
+      ],
     })
     render(<ActionDialog />)
 
     expect(screen.getByText('Extract 1 item?')).toBeInTheDocument()
     expect(screen.queryByText('Items')).not.toBeInTheDocument()
-    expect(screen.getByLabelText('Base folder')).toHaveValue('C:\\root')
+    expect(screen.getByLabelText('Base folder')).toHaveValue(TEST_ROOT)
     await user.keyboard('{Enter}')
 
     await waitFor(() => expect(useActionDialogStore.getState().dialog).toBeNull())
     expect(startOp).toHaveBeenCalledWith({
       kind: 'extract',
-      destinationDir: 'C:\\root',
-      items: [{ sourcePath: 'C:\\root\\Archive.zip', name: 'Archive.zip', sizeBytes: 0 }],
+      destinationDir: TEST_ROOT,
+      items: [
+        {
+          sourcePath: windowsChildPath(TEST_ROOT, 'Archive.zip'),
+          name: 'Archive.zip',
+          sizeBytes: 0,
+        },
+      ],
     })
   })
 
@@ -399,8 +416,10 @@ describe('ActionDialog', () => {
       kind: 'archiveConfirm',
       paneId: 'left',
       operation: 'extract',
-      destinationDir: 'C:\\root',
-      targets: [{ id: 'zip', name: 'Archive.zip', path: 'C:\\root\\Archive.zip' }],
+      destinationDir: TEST_ROOT,
+      targets: [
+        { id: 'zip', name: 'Archive.zip', path: windowsChildPath(TEST_ROOT, 'Archive.zip') },
+      ],
     })
     const { unmount } = render(<ActionDialog />)
 
@@ -413,8 +432,8 @@ describe('ActionDialog', () => {
       kind: 'archiveConfirm',
       paneId: 'left',
       operation: 'compress',
-      destinationDir: 'C:\\root',
-      targets: [{ id: 'a', name: 'a.txt', path: 'C:\\root\\a.txt' }],
+      destinationDir: TEST_ROOT,
+      targets: [{ id: 'a', name: 'a.txt', path: windowsChildPath(TEST_ROOT, 'a.txt') }],
     })
     render(<ActionDialog />)
     await user.keyboard('{Escape}')

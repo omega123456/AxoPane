@@ -198,12 +198,16 @@ describe('QueueOverlay', () => {
     await user.click(screen.getByRole('button', { name: /Fewer details/ }))
     expect(screen.queryByRole('region', { name: 'Job queue' })).not.toBeInTheDocument()
 
+    const halfwayPercent = 50
     act(() => {
-      ipc.emit('queue://progress', opProgress({ progressPercent: 50, copiedBytes: 500 }))
+      ipc.emit(
+        'queue://progress',
+        opProgress({ progressPercent: halfwayPercent, copiedBytes: 500 }),
+      )
     })
 
     await waitFor(() => {
-      expect(useQueueStore.getState().operations['op-1'].progressPercent).toBe(50)
+      expect(useQueueStore.getState().operations['op-1'].progressPercent).toBe(halfwayPercent)
     })
     expect(screen.queryByRole('region', { name: 'Job queue' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Expand job queue' })).toBeInTheDocument()
@@ -214,12 +218,16 @@ describe('QueueOverlay', () => {
     render(<QueueOverlay />)
     await screen.findByRole('button', { name: 'Expand job queue' })
 
+    const updatedPercent = 75
     act(() => {
-      ipc.emit('queue://progress', opProgress({ progressPercent: 75, copiedBytes: 750 }))
+      ipc.emit(
+        'queue://progress',
+        opProgress({ progressPercent: updatedPercent, copiedBytes: 750 }),
+      )
     })
 
     await waitFor(() => {
-      expect(useQueueStore.getState().operations['op-1'].progressPercent).toBe(75)
+      expect(useQueueStore.getState().operations['op-1'].progressPercent).toBe(updatedPercent)
     })
   })
 

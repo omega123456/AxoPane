@@ -52,17 +52,23 @@ describe('pane cache policies', () => {
         { value: 'x', touched: index, weight: MAX_ICON_CACHE_BYTES },
       ]),
     )
+    const newestKey = `icon-${MAX_ICON_CACHE_ENTRIES}`
     const result = pruneIconCache(oversized, new Set(), { now: 10, nativeIconsSupported: true })
-    expect(Object.keys(result)).toHaveLength(1)
-    expect(result[`icon-${MAX_ICON_CACHE_ENTRIES}`]).toBeDefined()
+    expect(result).toEqual({ [newestKey]: oversized[newestKey] })
   })
 
   it('bounds size state while preserving selected targets', () => {
+    const excessCount = 2
     const cache = Object.fromEntries(
-      Array.from({ length: MAX_SIZE_CACHE_ENTRIES + 2 }, (_, index) => [`${index}`, index]),
+      Array.from({ length: MAX_SIZE_CACHE_ENTRIES + excessCount }, (_, index) => [
+        `${index}`,
+        index,
+      ]),
     )
     const result = pruneSizeCache(cache, new Set(['0']))
-    expect(Object.keys(result)).toHaveLength(MAX_SIZE_CACHE_ENTRIES)
-    expect(result['0']).toBe(0)
+    const expected = { ...cache }
+    delete expected['1']
+    delete expected['10']
+    expect(result).toEqual(expected)
   })
 })

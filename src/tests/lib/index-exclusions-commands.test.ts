@@ -51,7 +51,7 @@ describe('index-exclusions-commands', () => {
     await expect(pickFoldersToExclude()).resolves.toEqual([BUILD_CACHE])
     await retryIndexStart()
 
-    expect(retry).toHaveBeenCalledTimes(1)
+    expect(retry.mock.calls).toEqual([[undefined]])
   })
 
   it('degrades to no change when the commands are unsupported', async () => {

@@ -21,7 +21,6 @@ describe('ColorSwatches', () => {
       target: { value: '#101010' },
     })
 
-    expect(onChange).toHaveBeenNthCalledWith(1, '#ff7755')
-    expect(onChange).toHaveBeenNthCalledWith(2, '#101010')
+    expect(onChange.mock.calls).toEqual([['#ff7755'], ['#101010']])
   })
 })

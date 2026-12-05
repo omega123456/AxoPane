@@ -7,6 +7,8 @@ import {
   sessionRangeResponse,
 } from './utils/session-fixtures'
 
+const INVOICE_MATCH_END = 7
+
 const FIXTURE_APP_CONFIG: AppConfig = {
   theme: 'dark',
   showHiddenFiles: false,
@@ -398,7 +400,7 @@ export const fixtures: {
         parentPath: 'C:\\Users\\alex',
         isDir: true,
         modifiedAt: '2026-11-01T09:30:00Z',
-        nameRanges: [[0, 7]],
+        nameRanges: [[0, INVOICE_MATCH_END]],
         parentRanges: [],
       },
       {
@@ -407,7 +409,7 @@ export const fixtures: {
         parentPath: 'C:\\Users\\alex\\Documents',
         isDir: false,
         modifiedAt: '2026-10-30T14:05:00Z',
-        nameRanges: [[0, 7]],
+        nameRanges: [[0, INVOICE_MATCH_END]],
         parentRanges: [],
       },
     ],

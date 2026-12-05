@@ -39,8 +39,14 @@ function dragEvent(spec: DragEventSpec) {
 async function addLeftTab() {
   const user = userEvent.setup()
   const leftPane = await screen.findByRole('group', { name: 'Left pane tabs' })
+  const initialPath = useTabsStore.getState().panes.left.tabs[0].path
   await user.click(within(leftPane).getByRole('button', { name: 'New tab in Left pane' }))
-  await waitFor(() => expect(useTabsStore.getState().panes.left.tabs).toHaveLength(2))
+  await waitFor(() =>
+    expect(useTabsStore.getState().panes.left.tabs.map((tab) => tab.path)).toEqual([
+      initialPath,
+      initialPath,
+    ]),
+  )
 }
 
 let restoreZoom: Restore = () => {}
@@ -165,7 +171,7 @@ describe('TabDragDropProvider', () => {
     })
 
     act(() => dndKitHandlers.current.onDragOver(event))
-    expect(event.preventDefault).toHaveBeenCalledOnce()
+    expect(event.preventDefault.mock.calls).toEqual([[]])
 
     act(() => dndKitHandlers.current.onDragEnd(event))
     expect(useTabsStore.getState().panes.left.tabs).toEqual(before.left.tabs)
@@ -271,9 +277,13 @@ describe('TabDragDropProvider', () => {
       targetPaneId: 'right',
       projected: projected,
     })
+    const rightInitialPath = useTabsStore.getState().panes.right.tabs[0].path
     await act(async () => dndKitHandlers.current.onDragEnd(event))
     expect(event.suspend).not.toHaveBeenCalled()
-    expect(useTabsStore.getState().panes.right.tabs).toHaveLength(2)
+    expect(useTabsStore.getState().panes.right.tabs.map((tab) => tab.path)).toEqual([
+      rightInitialPath,
+      sourceTab.path,
+    ])
     const destinationTabId = useTabsStore.getState().panes.right.tabs[1].id
     await waitFor(() =>
       expect(document.querySelector(`[data-tab-label-id="${destinationTabId}"]`)).toHaveFocus(),

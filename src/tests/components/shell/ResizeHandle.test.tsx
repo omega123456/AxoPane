@@ -2,6 +2,13 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { ResizeHandle } from '@/components/shell/ResizeHandle'
 
+const DEFAULT_VALUE = 204
+const MIN_VALUE = 160
+const MAX_VALUE = 480
+const FIRST_RESIZE_DELTA = 120
+const SECOND_RESIZE_DELTA = 160
+const HORIZONTAL_RESIZE_DELTA = -30
+
 function setup(overrides: Partial<Parameters<typeof ResizeHandle>[0]> = {}) {
   const onDragStart = vi.fn()
   const onResize = vi.fn()
@@ -10,9 +17,9 @@ function setup(overrides: Partial<Parameters<typeof ResizeHandle>[0]> = {}) {
   render(
     <ResizeHandle
       ariaLabel="Resize folder tree"
-      value={204}
-      min={160}
-      max={480}
+      value={DEFAULT_VALUE}
+      min={MIN_VALUE}
+      max={MAX_VALUE}
       onDragStart={onDragStart}
       onResize={onResize}
       onStep={onStep}
@@ -36,15 +43,14 @@ describe('ResizeHandle', () => {
   it('reports movement relative to the grab point and commits on release', () => {
     const { handle, onDragStart, onResize, onCommit } = setup()
     fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientX: 200 })
-    expect(onDragStart).toHaveBeenCalledTimes(1)
+    expect(onDragStart.mock.calls).toEqual([[]])
     fireEvent.pointerMove(handle, { pointerId: 1, clientX: 320 })
     fireEvent.pointerMove(handle, { pointerId: 1, clientX: 360 })
     // Deltas are measured from the pointerdown X (200), not absolute positions.
-    expect(onResize).toHaveBeenNthCalledWith(1, 120)
-    expect(onResize).toHaveBeenNthCalledWith(2, 160)
+    expect(onResize.mock.calls).toEqual([[FIRST_RESIZE_DELTA], [SECOND_RESIZE_DELTA]])
     expect(onCommit).not.toHaveBeenCalled()
     fireEvent.pointerUp(handle, { pointerId: 1 })
-    expect(onCommit).toHaveBeenCalledTimes(1)
+    expect(onCommit.mock.calls).toEqual([[]])
   })
 
   it('ignores movement when no drag is active', () => {
@@ -66,7 +72,7 @@ describe('ResizeHandle', () => {
     const { handle, onResize, onCommit } = setup()
     fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientX: 200 })
     fireEvent.pointerCancel(handle, { pointerId: 1 })
-    expect(onCommit).toHaveBeenCalledTimes(1)
+    expect(onCommit.mock.calls).toEqual([[]])
     fireEvent.pointerMove(handle, { pointerId: 1, clientX: 999 })
     expect(onResize).not.toHaveBeenCalled()
   })
@@ -77,23 +83,21 @@ describe('ResizeHandle', () => {
     expect(handle.className).toContain('cursor-row-resize')
     fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientX: 500, clientY: 100 })
     fireEvent.pointerMove(handle, { pointerId: 1, clientX: 900, clientY: 70 })
-    expect(onResize).toHaveBeenCalledWith(-30)
+    expect(onResize).toHaveBeenCalledWith(HORIZONTAL_RESIZE_DELTA)
     fireEvent.keyDown(handle, { key: 'ArrowLeft' })
     expect(onStep).not.toHaveBeenCalled()
     fireEvent.keyDown(handle, { key: 'ArrowUp' })
     fireEvent.keyDown(handle, { key: 'ArrowDown' })
-    expect(onStep).toHaveBeenNthCalledWith(1, -1)
-    expect(onStep).toHaveBeenNthCalledWith(2, 1)
+    expect(onStep.mock.calls).toEqual([[-1], [1]])
   })
 
   it('nudges with the arrow keys and ignores other keys', () => {
     const { handle, onStep, onCommit } = setup()
     fireEvent.keyDown(handle, { key: 'ArrowLeft' })
     fireEvent.keyDown(handle, { key: 'ArrowRight' })
-    expect(onStep).toHaveBeenNthCalledWith(1, -1)
-    expect(onStep).toHaveBeenNthCalledWith(2, 1)
-    expect(onCommit).toHaveBeenCalledTimes(2)
+    expect(onStep.mock.calls).toEqual([[-1], [1]])
+    expect(onCommit.mock.calls).toEqual([[], []])
     fireEvent.keyDown(handle, { key: 'Enter' })
-    expect(onStep).toHaveBeenCalledTimes(2)
+    expect(onStep.mock.calls).toEqual([[-1], [1]])
   })
 })

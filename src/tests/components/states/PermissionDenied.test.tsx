@@ -25,7 +25,7 @@ describe('PermissionDenied', () => {
     expect(screen.getByText('Windows blocks this folder for your account.')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Open as administrator' }))
 
-    await waitFor(() => expect(restart).toHaveBeenCalledOnce())
+    await waitFor(() => expect(restart.mock.calls).toEqual([[undefined]]))
   })
 
   it('opens the Full Disk Access settings on macOS', async () => {
@@ -38,7 +38,7 @@ describe('PermissionDenied', () => {
     expect(screen.getByText('macOS needs Full Disk Access for AxoPane.')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Open System Settings' }))
 
-    await waitFor(() => expect(openSettings).toHaveBeenCalledOnce())
+    await waitFor(() => expect(openSettings.mock.calls).toEqual([[undefined]]))
   })
 
   it('logs a permission fix that fails', async () => {

@@ -8,6 +8,7 @@ import { useContextMenuStore } from '@/stores/context-menu-store'
 import { useDragStore } from '@/stores/drag-store'
 import { useLayoutStore } from '@/stores/layout-store'
 import { resetAppStores, setPaneState } from '@/tests/utils/stores'
+import { TEST_ROOT } from '@/tests/utils/fixture-constants'
 
 const FAVOURITES = [
   'C:\\Users\\Omega\\Documents',
@@ -16,6 +17,10 @@ const FAVOURITES = [
   'E:\\',
   'C:\\Users\\Omega\\Music',
 ]
+const TWO_FAVOURITES = 2
+const OVERSIZED_HEIGHT_CAP_PX = 300
+const DRAGGED_HEIGHT_PX = 36
+const STEPPED_HEIGHT_PX = 64
 
 beforeEach(() => {
   resetAppStores()
@@ -59,8 +64,8 @@ describe('FavouritesPanel', () => {
 
   it('resizes the list from its shown height and persists the result', async () => {
     const saveConfig = echoSavedConfig()
-    useConfigStore.setState({ favourites: FAVOURITES.slice(0, 2) })
-    act(() => useLayoutStore.getState().setFavouritesHeightPx(300))
+    useConfigStore.setState({ favourites: FAVOURITES.slice(0, TWO_FAVOURITES) })
+    act(() => useLayoutStore.getState().setFavouritesHeightPx(OVERSIZED_HEIGHT_CAP_PX))
     render(<FavouritesPanel />)
 
     // Two 28px rows show 56px of a 300px cap; the drag starts from what is shown.
@@ -68,21 +73,21 @@ describe('FavouritesPanel', () => {
     expect(handle).toHaveAttribute('aria-valuenow', '56')
     fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientY: 100 })
     fireEvent.pointerMove(handle, { pointerId: 1, clientY: 80 })
-    expect(useLayoutStore.getState().favouritesHeightPx).toBe(36)
+    expect(useLayoutStore.getState().favouritesHeightPx).toBe(DRAGGED_HEIGHT_PX)
 
     fireEvent.pointerUp(handle, { pointerId: 1 })
     await waitFor(() =>
       expect(saveConfig).toHaveBeenCalledWith(
         expect.objectContaining({
           config: expect.objectContaining({
-            layout: expect.objectContaining({ favouritesHeightPx: 36 }),
+            layout: expect.objectContaining({ favouritesHeightPx: DRAGGED_HEIGHT_PX }),
           }),
         }),
       ),
     )
 
     fireEvent.keyDown(handle, { key: 'ArrowDown' })
-    expect(useLayoutStore.getState().favouritesHeightPx).toBe(64)
+    expect(useLayoutStore.getState().favouritesHeightPx).toBe(STEPPED_HEIGHT_PX)
   })
 
   it('hides the resize handle while collapsed or empty', () => {
@@ -119,7 +124,7 @@ describe('FavouritesPanel', () => {
     useDragStore.getState().begin({
       kind: 'file-transfer',
       sourcePaneId: 'left',
-      sourceDir: 'C:\\root',
+      sourceDir: TEST_ROOT,
       items: [{ id: 'dir', name: 'B', path: 'C:\\B', isDir: true, sizeBytes: null }],
     })
     const accepted = createEvent.dragOver(heading, { dataTransfer: { dropEffect: '' } })

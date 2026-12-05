@@ -39,12 +39,15 @@ function panes(leftIds: string[], activeTabIndex = 0, rightIds = ['r1']): TabPan
 }
 
 const newId = () => 'new-id'
+const OVERFLOW_INDEX = 5
+const THREE_TABS = 3
+const LAST_OF_THREE_INDEX = 2
 
 describe('tab-transitions', () => {
   it('clamps indexes into the tab range', () => {
-    expect(clampIndex(5, 0)).toBe(0)
-    expect(clampIndex(5, 3)).toBe(2)
-    expect(clampIndex(-1, 3)).toBe(0)
+    expect(clampIndex(OVERFLOW_INDEX, 0)).toBe(0)
+    expect(clampIndex(OVERFLOW_INDEX, THREE_TABS)).toBe(LAST_OF_THREE_INDEX)
+    expect(clampIndex(-1, THREE_TABS)).toBe(0)
   })
 
   it('reorders within a pane, following the active tab', () => {
@@ -55,7 +58,7 @@ describe('tab-transitions', () => {
     )
     expect(move?.result).toEqual({ kind: 'reorder', paneId: 'left', tabId: 'a' })
     expect(move?.panes.left?.tabs.map((item) => item.id)).toEqual(['b', 'c', 'a'])
-    expect(move?.panes.left?.activeTabIndex).toBe(2)
+    expect(move?.panes.left?.activeTabIndex).toBe(LAST_OF_THREE_INDEX)
   })
 
   it('rejects no-op, out-of-range and unknown moves', () => {
@@ -130,8 +133,12 @@ describe('tab-transitions', () => {
   })
 
   it('closes tabs, shifting the active index and refusing locked or last tabs', () => {
-    expect(withClosedTab(panes(['a', 'b', 'c'], 2), 'left', 'a')?.left.activeTabIndex).toBe(1)
-    expect(withClosedTab(panes(['a', 'b', 'c'], 2), 'left', 'c')?.left.activeTabIndex).toBe(1)
+    expect(
+      withClosedTab(panes(['a', 'b', 'c'], LAST_OF_THREE_INDEX), 'left', 'a')?.left.activeTabIndex,
+    ).toBe(1)
+    expect(
+      withClosedTab(panes(['a', 'b', 'c'], LAST_OF_THREE_INDEX), 'left', 'c')?.left.activeTabIndex,
+    ).toBe(1)
     expect(withClosedTab(panes(['a', 'b', 'c'], 0), 'left', 'c')?.left.activeTabIndex).toBe(0)
     expect(withClosedTab(panes(['a']), 'left', 'a')).toBeNull()
     expect(withClosedTab(panes(['a', 'b']), 'left', 'zz')).toBeNull()
@@ -193,7 +200,10 @@ describe('tab-transitions', () => {
   })
 
   it('clones a tab next to the original, unlocked and active', () => {
-    const state = withTabLocked(panes(['a', 'b', 'c'], 2), 'left', { tabId: 'a', locked: true })
+    const state = withTabLocked(panes(['a', 'b', 'c'], LAST_OF_THREE_INDEX), 'left', {
+      tabId: 'a',
+      locked: true,
+    })
     const cloned = withClonedTab(state, 'left', { tabId: 'a', cloneId: 'a-clone' })!
     expect(cloned.left.tabs.map((item) => item.id)).toEqual(['a', 'a-clone', 'b', 'c'])
     expect(cloned.left.tabs[1]).toEqual({ ...tab('a'), id: 'a-clone', locked: false })

@@ -112,9 +112,12 @@ describe('SearchIndexSection', () => {
 
     await user.click(indexSwitch('Folder index'))
 
-    await waitFor(() => expect(save).toHaveBeenCalledTimes(1))
+    await waitFor(() =>
+      expect(save.mock.calls).toEqual([
+        [{ config: expect.objectContaining({ indexFolders: true, indexFiles: false }) }],
+      ]),
+    )
     expect(savedIndexToggles()).toEqual({ indexFolders: true, indexFiles: false })
-    expect(save.mock.calls[0][0].config).toMatchObject({ indexFolders: true, indexFiles: false })
     expect(indexSwitch('Folder index')).toHaveAttribute('aria-checked', 'true')
     expect(indexSwitch('File index')).toHaveAttribute('aria-checked', 'false')
   })
@@ -193,7 +196,11 @@ describe('SearchIndexSection', () => {
     await openSearchIndex([BUILD_CACHE, NODE_MODULES])
 
     const list = screen.getByRole('list', { name: 'Excluded folders' })
-    expect(within(list).getAllByRole('listitem')).toHaveLength(2)
+    expect(
+      within(list)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent),
+    ).toEqual([expect.stringContaining('build-cache'), expect.stringContaining('node_modules')])
     expect(within(list).getByText('build-cache')).toBeInTheDocument()
     expect(within(list).getByText('/Users/alex/Projects/app')).toBeInTheDocument()
     expect(removeButton(NODE_MODULES)).toHaveClass('size-8')

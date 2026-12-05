@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { ipc, spyOnCommand } from '@/tests/ipc-mock'
-import type { ConflictInfo, OpProgress, OpSnapshot, ThroughputSample } from '@/lib/types/ipc'
+import type { OpSnapshot } from '@/lib/types/ipc'
 import {
   activeConflict,
   hasUnfinishedWork,
@@ -8,55 +8,50 @@ import {
   orderedOperations,
   useQueueStore,
 } from '@/stores/queue-store'
+import { percentToFraction } from '@/lib/numbers'
+import { THROUGHPUT_BUCKETS } from '@/stores/queue/throughput'
+import {
+  BUCKET_ADVANCE_COPIED_BYTES,
+  BUCKET_ADVANCE_FIRST,
+  BUCKET_ADVANCE_HISTORY,
+  BUCKET_ADVANCE_PEAK,
+  BUCKET_ADVANCE_SECOND,
+  conflictFor,
+  DELETE_EXPECTED_HISTORY,
+  DELETE_OPERATION_ID,
+  DELETE_PROGRESS_STEPS,
+  FROZEN_BUCKET_EXPECTED_HISTORY,
+  FROZEN_BUCKET_FIRST,
+  FROZEN_BUCKET_SAME_A,
+  FROZEN_BUCKET_SAME_B,
+  FROZEN_BUCKET_SECOND,
+  HOLD_COMMITTED_HISTORY,
+  HOLD_INITIAL,
+  HOLD_NEXT_BUCKET,
+  HOLD_SAME_BUCKET,
+  HYDRATE_PRESERVE_SECOND,
+  HYDRATE_PRESERVE_SNAPSHOT,
+  INITIAL_PEAK,
+  INITIAL_SAMPLE,
+  OPERATION_ID,
+  queueProgress,
+  RATCHET_BURST,
+  RATCHET_INITIAL,
+  RATCHET_LAST_SAMPLE,
+  RATCHET_PEAK,
+  RATCHET_STALL,
+  REGRESS_FIRST,
+  REGRESS_HISTORY,
+  REGRESS_PEAK,
+  REGRESS_RESET,
+  REGRESS_SECOND,
+  RETRY_ADVANCED_PROGRESS,
+  SECOND_OPERATION_ID,
+  THOUSAND_STEPS_PROGRESS,
+} from './queue-store.fixtures'
 
-function progress(overrides: Partial<OpProgress>): OpProgress {
-  return {
-    operationId: 'op-1',
-    kind: 'copy',
-    status: 'active',
-    sourceDir: 'C:\\src',
-    itemNames: ['a.txt'],
-    destinationDir: 'D:\\dst',
-    totalItems: 10,
-    completedItems: 4,
-    totalBytes: 1000,
-    copiedBytes: 400,
-    progressPercent: 40,
-    bytesPerSecond: 100,
-    etaSeconds: 6,
-    currentFileName: 'a.txt',
-    currentFileCopiedBytes: 50,
-    currentFileTotalBytes: 100,
-    errorMessage: null,
-    ...overrides,
-  }
-}
-
-function deleteProgress(overrides: Partial<OpProgress>): OpProgress {
-  return progress({
-    operationId: 'delete-1',
-    kind: 'delete',
-    itemNames: ['folder'],
-    totalItems: 1,
-    totalBytes: 100,
-    currentFileName: null,
-    currentFileCopiedBytes: 0,
-    currentFileTotalBytes: 0,
-    ...overrides,
-  })
-}
-
-function conflict(id: string): ConflictInfo {
-  return {
-    operationId: id,
-    sourcePath: `C:\\src\\${id}.txt`,
-    destinationPath: `D:\\dst\\${id}.txt`,
-    name: `${id}.txt`,
-  }
-}
-
-function sample(percent: number, rate: number): ThroughputSample {
-  return { percent, rate }
+function throughputOf(operationId: string) {
+  return useQueueStore.getState().throughput[operationId]
 }
 
 beforeEach(() => {
@@ -67,213 +62,127 @@ beforeEach(() => {
 describe('queue store', () => {
   it('hydrates operations, order and conflicts from a snapshot', () => {
     const snapshots: OpSnapshot[] = [
-      { progress: progress({ operationId: 'op-1' }), conflict: null },
+      { progress: queueProgress({ operationId: OPERATION_ID }), conflict: null },
       {
-        progress: progress({ operationId: 'op-2', status: 'conflict' }),
-        conflict: conflict('op-2'),
+        progress: queueProgress({ operationId: SECOND_OPERATION_ID, status: 'conflict' }),
+        conflict: conflictFor(SECOND_OPERATION_ID),
       },
     ]
     useQueueStore.getState().hydrate(snapshots)
 
     const state = useQueueStore.getState()
     expect(orderedOperations(state).map((operation) => operation.operationId)).toEqual([
-      'op-1',
-      'op-2',
+      OPERATION_ID,
+      SECOND_OPERATION_ID,
     ])
-    expect(activeConflict(state)?.operationId).toBe('op-2')
-    expect(state.throughput['op-1']?.history).toEqual([sample(40, 100)])
-    expect(state.throughput['op-1']?.peak).toBe(100)
+    expect(activeConflict(state)?.operationId).toBe(SECOND_OPERATION_ID)
+    expect(state.throughput[OPERATION_ID]?.history).toEqual([INITIAL_SAMPLE])
+    expect(state.throughput[OPERATION_ID]?.peak).toBe(INITIAL_PEAK)
   })
 
   it('opens a new smoothed bucket when progress advances into a new bucket', () => {
-    useQueueStore.getState().applyProgress(progress({ operationId: 'op-1', copiedBytes: 100 }))
-    useQueueStore.getState().applyProgress(
-      progress({
-        operationId: 'op-1',
-        copiedBytes: 900,
-        progressPercent: 90,
-        bytesPerSecond: 300,
-      }),
-    )
+    useQueueStore.getState().applyProgress(BUCKET_ADVANCE_FIRST)
+    useQueueStore.getState().applyProgress(BUCKET_ADVANCE_SECOND)
 
     const operations = orderedOperations(useQueueStore.getState())
-    expect(operations).toHaveLength(1)
-    expect(operations[0].copiedBytes).toBe(900)
+    expect(operations.map((operation) => operation.copiedBytes)).toEqual([
+      BUCKET_ADVANCE_COPIED_BYTES,
+    ])
     // The new bucket opens at the EMA-smoothed rate (smoothing carries across
     // the boundary so the leading edge never jumps): 100 + (300 - 100)*0.25 = 150.
-    expect(useQueueStore.getState().throughput['op-1']?.history).toEqual([
-      sample(40, 100),
-      sample(90, 150),
-    ])
+    expect(throughputOf(OPERATION_ID)?.history).toEqual(BUCKET_ADVANCE_HISTORY)
     // Peak tracks the displayed (smoothed) rate, non-decreasing.
-    expect(useQueueStore.getState().throughput['op-1']?.peak).toBe(150)
+    expect(throughputOf(OPERATION_ID)?.peak).toBe(BUCKET_ADVANCE_PEAK)
   })
 
   it('ratchets the throughput peak up only — a stall never drops it', () => {
-    useQueueStore
-      .getState()
-      .applyProgress(progress({ operationId: 'op-1', progressPercent: 40, bytesPerSecond: 100 }))
-    useQueueStore.getState().applyProgress(
-      progress({
-        operationId: 'op-1',
-        progressPercent: 60,
-        copiedBytes: 600,
-        bytesPerSecond: 600,
-      }),
-    )
+    useQueueStore.getState().applyProgress(RATCHET_INITIAL)
+    useQueueStore.getState().applyProgress(RATCHET_BURST)
     // The burst smooths to 100 + (600 - 100)*0.25 = 225.
-    expect(useQueueStore.getState().throughput['op-1']?.peak).toBe(225)
+    expect(throughputOf(OPERATION_ID)?.peak).toBe(RATCHET_PEAK)
 
     // A non-advancing stall EMA-steps the active bucket down
     // (225 + (0 - 225)*0.25 = 168.75); the frozen peak must hold at the earlier
     // high (225) so the Y ceiling never drops.
-    useQueueStore.getState().applyProgress(
-      progress({
-        operationId: 'op-1',
-        progressPercent: 60,
-        copiedBytes: 600,
-        bytesPerSecond: 0,
-      }),
-    )
+    useQueueStore.getState().applyProgress(RATCHET_STALL)
     // A stall inside the same bucket never touches the frozen plotted point and
     // never drops the peak; the drop would only ever surface as a *new* frozen
     // point once progress crosses into the next bucket.
-    const state = useQueueStore.getState()
-    expect(state.throughput['op-1']?.history.at(-1)).toEqual(sample(60, 225))
-    expect(state.throughput['op-1']?.peak).toBe(225)
+    expect(throughputOf(OPERATION_ID)?.history.at(-1)).toEqual(RATCHET_LAST_SAMPLE)
+    expect(throughputOf(OPERATION_ID)?.peak).toBe(RATCHET_PEAK)
   })
 
   it('holds the plotted point within a bucket and commits the carried EMA when it advances', () => {
-    useQueueStore.getState().applyProgress(progress({ operationId: 'op-1', progressPercent: 40 }))
-    useQueueStore
-      .getState()
-      .applyProgress(progress({ operationId: 'op-1', progressPercent: 40, bytesPerSecond: 200 }))
+    useQueueStore.getState().applyProgress(HOLD_INITIAL)
+    useQueueStore.getState().applyProgress(HOLD_SAME_BUCKET)
 
     // Within a bucket the EMA steps internally (100 -> 125) but the plotted point
     // is untouched — there is no provisional point that moves as it settles.
-    expect(useQueueStore.getState().throughput['op-1']?.history).toEqual([sample(40, 100)])
+    expect(throughputOf(OPERATION_ID)?.history).toEqual([INITIAL_SAMPLE])
 
     // Crossing into a new bucket commits one frozen point at the carried EMA
     // value (125), gated so the repeated 200 B/s reading does not step it again.
-    useQueueStore
-      .getState()
-      .applyProgress(progress({ operationId: 'op-1', progressPercent: 60, bytesPerSecond: 200 }))
-    expect(useQueueStore.getState().throughput['op-1']?.history).toEqual([
-      sample(40, 100),
-      sample(60, 125),
-    ])
+    useQueueStore.getState().applyProgress(HOLD_NEXT_BUCKET)
+    expect(throughputOf(OPERATION_ID)?.history).toEqual(HOLD_COMMITTED_HISTORY)
   })
 
   it('resets throughput history when percent or counters regress', () => {
-    useQueueStore
-      .getState()
-      .applyProgress(
-        progress({ operationId: 'op-1', progressPercent: 40, copiedBytes: 400, completedItems: 4 }),
-      )
-    useQueueStore
-      .getState()
-      .applyProgress(
-        progress({ operationId: 'op-1', progressPercent: 70, copiedBytes: 700, completedItems: 7 }),
-      )
+    useQueueStore.getState().applyProgress(REGRESS_FIRST)
+    useQueueStore.getState().applyProgress(REGRESS_SECOND)
+    useQueueStore.getState().applyProgress(REGRESS_RESET)
 
-    useQueueStore.getState().applyProgress(
-      progress({
-        operationId: 'op-1',
-        progressPercent: 12,
-        copiedBytes: 120,
-        completedItems: 1,
-        bytesPerSecond: 90,
-      }),
-    )
-
-    expect(useQueueStore.getState().throughput['op-1']?.history).toEqual([sample(12, 90)])
-    expect(useQueueStore.getState().throughput['op-1']?.peak).toBe(90)
+    expect(throughputOf(OPERATION_ID)?.history).toEqual(REGRESS_HISTORY)
+    expect(throughputOf(OPERATION_ID)?.peak).toBe(REGRESS_PEAK)
   })
 
   it('keeps delete throughput history when progress is monotonic', () => {
-    useQueueStore.getState().applyProgress(
-      deleteProgress({
-        completedItems: 0,
-        copiedBytes: 0,
-        progressPercent: 0,
-        bytesPerSecond: 0,
-      }),
-    )
-    useQueueStore.getState().applyProgress(
-      deleteProgress({
-        completedItems: 0,
-        copiedBytes: 40,
-        progressPercent: 40,
-        bytesPerSecond: 400,
-      }),
-    )
-    useQueueStore.getState().applyProgress(
-      deleteProgress({
-        completedItems: 1,
-        copiedBytes: 100,
-        progressPercent: 100,
-        bytesPerSecond: 100,
-      }),
-    )
+    for (const step of DELETE_PROGRESS_STEPS) {
+      useQueueStore.getState().applyProgress(step)
+    }
 
-    expect(useQueueStore.getState().throughput['delete-1']?.history).toEqual([
-      sample(0, 0),
-      sample(40, 100),
-      sample(100, 100),
-    ])
+    expect(throughputOf(DELETE_OPERATION_ID)?.history).toEqual(DELETE_EXPECTED_HISTORY)
   })
 
   it('preserves existing throughput history when hydrate runs again', () => {
-    useQueueStore.getState().applyProgress(progress({ operationId: 'op-1', progressPercent: 40 }))
-    useQueueStore.getState().applyProgress(
-      progress({
-        operationId: 'op-1',
-        progressPercent: 70,
-        bytesPerSecond: 200,
-      }),
-    )
+    useQueueStore.getState().applyProgress(HOLD_INITIAL)
+    useQueueStore.getState().applyProgress(HYDRATE_PRESERVE_SECOND)
 
-    const existingHistory = useQueueStore.getState().throughput['op-1']?.history
-    const existingPeak = useQueueStore.getState().throughput['op-1']?.peak
-    useQueueStore.getState().hydrate([
-      {
-        progress: progress({ operationId: 'op-1', progressPercent: 75, bytesPerSecond: 150 }),
-        conflict: null,
-      },
-    ])
+    const existingHistory = throughputOf(OPERATION_ID)?.history
+    const existingPeak = throughputOf(OPERATION_ID)?.peak
+    useQueueStore.getState().hydrate([{ progress: HYDRATE_PRESERVE_SNAPSHOT, conflict: null }])
 
-    expect(useQueueStore.getState().throughput['op-1']?.history).toEqual(existingHistory)
+    expect(throughputOf(OPERATION_ID)?.history).toEqual(existingHistory)
     // Hydrate never lowers the peak (here the snapshot rate is below it).
-    expect(useQueueStore.getState().throughput['op-1']?.peak).toBe(existingPeak)
+    expect(throughputOf(OPERATION_ID)?.peak).toBe(existingPeak)
   })
 
   it('buckets samples by progress so history stays bounded no matter how many events arrive', () => {
-    for (let index = 0; index <= 1000; index += 1) {
-      useQueueStore.getState().applyProgress(
-        progress({
-          operationId: 'op-1',
-          progressPercent: index / 10,
-          copiedBytes: index,
-          completedItems: index,
-          bytesPerSecond: 200,
-        }),
-      )
+    for (const step of THOUSAND_STEPS_PROGRESS) {
+      useQueueStore.getState().applyProgress(step)
     }
 
-    const history = useQueueStore.getState().throughput['op-1']?.history
-    // 1001 advancing events collapse into at most one sample per progress bucket.
-    expect(history.length).toBeGreaterThan(1)
-    expect(history.length).toBeLessThanOrEqual(90)
+    const history = throughputOf(OPERATION_ID)?.history ?? []
+    const distinctBuckets = new Set(
+      history.map((point) =>
+        Math.min(
+          THROUGHPUT_BUCKETS - 1,
+          Math.floor(percentToFraction(point.percent) * THROUGHPUT_BUCKETS),
+        ),
+      ),
+    )
+    expect([...distinctBuckets]).toEqual(
+      Array.from({ length: THROUGHPUT_BUCKETS }, (_, index) => index),
+    )
     for (let index = 1; index < history.length; index += 1) {
       expect(history[index].percent).toBeGreaterThanOrEqual(history[index - 1].percent)
     }
   })
 
   it('commits one frozen point per bucket and never mutates it within the bucket', () => {
-    const apply = (percent: number, rate: number) =>
+    const apply = ({ percent, rate }: { percent: number; rate: number }) =>
       useQueueStore.getState().applyProgress(
-        progress({
-          operationId: 'op-1',
+        queueProgress({
+          operationId: OPERATION_ID,
           progressPercent: percent,
           copiedBytes: percent,
           completedItems: Math.floor(percent),
@@ -281,30 +190,32 @@ describe('queue store', () => {
         }),
       )
 
-    apply(5, 100)
-    apply(10, 500) // crosses into a new bucket → commit a frozen point
-    const afterTwo = useQueueStore.getState().throughput['op-1']?.history
-    expect(afterTwo).toHaveLength(2)
+    apply(FROZEN_BUCKET_FIRST)
+    apply(FROZEN_BUCKET_SECOND)
+    const afterTwo = throughputOf(OPERATION_ID)?.history
+    expect(afterTwo).toEqual(FROZEN_BUCKET_EXPECTED_HISTORY)
 
     // Further events inside the same bucket as 10% neither append nor edit any
     // plotted point — the whole history stays byte-for-byte identical, so the
     // chart never draws a point that later moves as it settles.
-    apply(10.01, 999)
-    apply(10.02, 999)
-    expect(useQueueStore.getState().throughput['op-1']?.history).toEqual(afterTwo)
+    apply(FROZEN_BUCKET_SAME_A)
+    apply(FROZEN_BUCKET_SAME_B)
+    expect(throughputOf(OPERATION_ID)?.history).toEqual(afterTwo)
   })
 
   it('clears a conflict when the op leaves the conflict state', () => {
-    useQueueStore.getState().applyConflict(conflict('op-1'))
-    expect(activeConflict(useQueueStore.getState())?.operationId).toBe('op-1')
+    useQueueStore.getState().applyConflict(conflictFor(OPERATION_ID))
+    expect(activeConflict(useQueueStore.getState())?.operationId).toBe(OPERATION_ID)
 
-    useQueueStore.getState().applyProgress(progress({ operationId: 'op-1', status: 'active' }))
+    useQueueStore
+      .getState()
+      .applyProgress(queueProgress({ operationId: OPERATION_ID, status: 'active' }))
     expect(activeConflict(useQueueStore.getState())).toBeUndefined()
   })
 
   it('expands the panel when a conflict arrives', () => {
     expect(useQueueStore.getState().expanded).toBe(false)
-    useQueueStore.getState().applyConflict(conflict('op-1'))
+    useQueueStore.getState().applyConflict(conflictFor(OPERATION_ID))
     expect(useQueueStore.getState().expanded).toBe(true)
   })
 
@@ -319,26 +230,28 @@ describe('queue store', () => {
     const pauseSpy = spyOnCommand('pause_op')
     const resumeSpy = spyOnCommand('resume_op')
 
-    useQueueStore.getState().applyProgress(progress({ operationId: 'op-1', status: 'active' }))
-    useQueueStore.getState().pause('op-1')
+    useQueueStore
+      .getState()
+      .applyProgress(queueProgress({ operationId: OPERATION_ID, status: 'active' }))
+    useQueueStore.getState().pause(OPERATION_ID)
     expect(pauseSpy).toHaveBeenCalled()
-    expect(useQueueStore.getState().operations['op-1'].status).toBe('paused')
+    expect(useQueueStore.getState().operations[OPERATION_ID].status).toBe('paused')
 
-    useQueueStore.getState().resume('op-1')
+    useQueueStore.getState().resume(OPERATION_ID)
     expect(resumeSpy).toHaveBeenCalled()
-    expect(useQueueStore.getState().operations['op-1'].status).toBe('active')
+    expect(useQueueStore.getState().operations[OPERATION_ID].status).toBe('active')
   })
 
   it('cancel proxies to IPC', () => {
     const cancelSpy = spyOnCommand('cancel_op')
-    useQueueStore.getState().applyProgress(progress({ operationId: 'op-1' }))
-    useQueueStore.getState().cancel('op-1')
+    useQueueStore.getState().applyProgress(queueProgress({ operationId: OPERATION_ID }))
+    useQueueStore.getState().cancel(OPERATION_ID)
     expect(cancelSpy).toHaveBeenCalled()
   })
 
   it('skip proxies to IPC', () => {
     const skipSpy = spyOnCommand('skip_op')
-    useQueueStore.getState().skip('op-1')
+    useQueueStore.getState().skip(OPERATION_ID)
     expect(skipSpy).toHaveBeenCalled()
   })
 
@@ -346,29 +259,24 @@ describe('queue store', () => {
     ipc.override('retry_op', () => undefined)
     useQueueStore
       .getState()
-      .applyProgress(progress({ operationId: 'op-1', status: 'failed', errorMessage: 'boom' }))
-    useQueueStore.getState().applyProgress(
-      progress({
-        operationId: 'op-1',
-        progressPercent: 85,
-        copiedBytes: 850,
-        completedItems: 8,
-      }),
-    )
-    useQueueStore.getState().retry('op-1')
-    const operation = useQueueStore.getState().operations['op-1']
+      .applyProgress(
+        queueProgress({ operationId: OPERATION_ID, status: 'failed', errorMessage: 'boom' }),
+      )
+    useQueueStore.getState().applyProgress(RETRY_ADVANCED_PROGRESS)
+    useQueueStore.getState().retry(OPERATION_ID)
+    const operation = useQueueStore.getState().operations[OPERATION_ID]
     expect(operation.status).toBe('pending')
     expect(operation.errorMessage).toBeNull()
-    expect(useQueueStore.getState().throughput['op-1']?.history).toEqual([])
-    expect(useQueueStore.getState().throughput['op-1']?.peak).toBe(0)
+    expect(throughputOf(OPERATION_ID)?.history).toEqual([])
+    expect(throughputOf(OPERATION_ID)?.peak).toBe(0)
   })
 
   it('resolve clears the conflict locally', () => {
     ipc.override('resolve_conflict', () => undefined)
-    useQueueStore.getState().applyConflict(conflict('op-1'))
+    useQueueStore.getState().applyConflict(conflictFor(OPERATION_ID))
     useQueueStore
       .getState()
-      .resolve({ id: 'op-1', resolution: 'skip', applyToAll: false, renameTo: null })
+      .resolve({ id: OPERATION_ID, resolution: 'skip', applyToAll: false, renameTo: null })
     expect(activeConflict(useQueueStore.getState())).toBeUndefined()
   })
 
@@ -383,50 +291,68 @@ describe('queue store', () => {
   })
 
   it('removeOperation prunes the op, its order entry and any conflict', () => {
-    useQueueStore.getState().applyConflict(conflict('op-1'))
-    useQueueStore.getState().applyProgress(progress({ operationId: 'op-1', status: 'completed' }))
-    useQueueStore.getState().applyProgress(progress({ operationId: 'op-2', status: 'active' }))
+    useQueueStore.getState().applyConflict(conflictFor(OPERATION_ID))
+    useQueueStore
+      .getState()
+      .applyProgress(queueProgress({ operationId: OPERATION_ID, status: 'completed' }))
+    useQueueStore
+      .getState()
+      .applyProgress(queueProgress({ operationId: SECOND_OPERATION_ID, status: 'active' }))
 
-    useQueueStore.getState().removeOperation('op-1')
+    useQueueStore.getState().removeOperation(OPERATION_ID)
 
     const state = useQueueStore.getState()
-    expect(state.order).toEqual(['op-2'])
-    expect(state.operations['op-1']).toBeUndefined()
-    expect(state.conflicts['op-1']).toBeUndefined()
-    expect(state.throughput['op-1']?.history).toBeUndefined()
-    expect(state.throughput['op-1']?.peak).toBeUndefined()
-    expect(orderedOperations(state).map((operation) => operation.operationId)).toEqual(['op-2'])
+    expect(state.order).toEqual([SECOND_OPERATION_ID])
+    expect(state.operations[OPERATION_ID]).toBeUndefined()
+    expect(state.conflicts[OPERATION_ID]).toBeUndefined()
+    expect(state.throughput[OPERATION_ID]?.history).toBeUndefined()
+    expect(state.throughput[OPERATION_ID]?.peak).toBeUndefined()
+    expect(orderedOperations(state).map((operation) => operation.operationId)).toEqual([
+      SECOND_OPERATION_ID,
+    ])
   })
 
   it('removeOperation on an unknown id is a safe no-op', () => {
-    useQueueStore.getState().applyProgress(progress({ operationId: 'op-1', status: 'active' }))
+    useQueueStore
+      .getState()
+      .applyProgress(queueProgress({ operationId: OPERATION_ID, status: 'active' }))
     useQueueStore.getState().removeOperation('missing')
-    expect(orderedOperations(useQueueStore.getState())).toHaveLength(1)
+    expect(
+      orderedOperations(useQueueStore.getState()).map((operation) => operation.operationId),
+    ).toEqual([OPERATION_ID])
   })
 
   it('dismisses only terminal operations', () => {
-    useQueueStore.getState().applyProgress(progress({ operationId: 'op-1', status: 'cancelled' }))
-    useQueueStore.getState().applyProgress(progress({ operationId: 'op-2', status: 'active' }))
+    useQueueStore
+      .getState()
+      .applyProgress(queueProgress({ operationId: OPERATION_ID, status: 'cancelled' }))
+    useQueueStore
+      .getState()
+      .applyProgress(queueProgress({ operationId: SECOND_OPERATION_ID, status: 'active' }))
 
-    useQueueStore.getState().dismissOperation('op-1')
-    useQueueStore.getState().dismissOperation('op-2')
+    useQueueStore.getState().dismissOperation(OPERATION_ID)
+    useQueueStore.getState().dismissOperation(SECOND_OPERATION_ID)
 
-    expect(useQueueStore.getState().operations['op-1']).toBeUndefined()
-    expect(useQueueStore.getState().operations['op-2']).toBeDefined()
-    expect(useQueueStore.getState().throughput['op-1']?.history).toBeUndefined()
-    expect(useQueueStore.getState().throughput['op-2']?.history).toBeDefined()
-    expect(useQueueStore.getState().throughput['op-1']?.peak).toBeUndefined()
-    expect(useQueueStore.getState().throughput['op-2']?.peak).toBeDefined()
+    expect(useQueueStore.getState().operations[OPERATION_ID]).toBeUndefined()
+    expect(useQueueStore.getState().operations[SECOND_OPERATION_ID]).toBeDefined()
+    expect(throughputOf(OPERATION_ID)?.history).toBeUndefined()
+    expect(throughputOf(SECOND_OPERATION_ID)?.history).toBeDefined()
+    expect(throughputOf(OPERATION_ID)?.peak).toBeUndefined()
+    expect(throughputOf(SECOND_OPERATION_ID)?.peak).toBeDefined()
   })
 
   it('reports terminal status and unfinished work', () => {
     expect(isTerminal('completed')).toBe(true)
     expect(isTerminal('active')).toBe(false)
 
-    useQueueStore.getState().applyProgress(progress({ operationId: 'op-1', status: 'completed' }))
+    useQueueStore
+      .getState()
+      .applyProgress(queueProgress({ operationId: OPERATION_ID, status: 'completed' }))
     expect(hasUnfinishedWork(useQueueStore.getState())).toBe(false)
 
-    useQueueStore.getState().applyProgress(progress({ operationId: 'op-2', status: 'active' }))
+    useQueueStore
+      .getState()
+      .applyProgress(queueProgress({ operationId: SECOND_OPERATION_ID, status: 'active' }))
     expect(hasUnfinishedWork(useQueueStore.getState())).toBe(true)
   })
 })

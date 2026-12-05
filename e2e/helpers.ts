@@ -154,8 +154,10 @@ const DRAG_STEP_COUNT = 6
 
 export type Point = { x: number; y: number }
 
+const HALF_DIVISOR = 2
+
 export function boxCenter(box: Box): Point {
-  return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+  return { x: box.x + box.width / HALF_DIVISOR, y: box.y + box.height / HALF_DIVISOR }
 }
 
 export async function centerOf(locator: Locator): Promise<Point> {

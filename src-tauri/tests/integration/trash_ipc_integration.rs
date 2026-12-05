@@ -21,11 +21,14 @@ fn list_restore_and_empty_round_trip_through_the_command_layer() {
     .expect("move to trash");
 
     let listed = commands::list_trash().expect("list trash");
-    assert_eq!(listed.entries.len(), 1);
-    assert_eq!(listed.entries[0].name, "round-trip.txt");
+    let listed_summary: Vec<(&str, Option<&str>)> = listed
+        .entries
+        .iter()
+        .map(|entry| (entry.name.as_str(), entry.original_path.as_deref()))
+        .collect();
     assert_eq!(
-        listed.entries[0].original_path.as_deref(),
-        Some(file.to_string_lossy().as_ref())
+        listed_summary,
+        vec![("round-trip.txt", Some(file.to_string_lossy().as_ref()))]
     );
 
     commands::restore_from_trash(RestoreTrashRequest {
@@ -44,13 +47,13 @@ fn list_restore_and_empty_round_trip_through_the_command_layer() {
         paths: vec![file.to_string_lossy().into_owned()],
     })
     .expect("move to trash again");
-    assert_eq!(
-        commands::list_trash()
-            .expect("list before empty")
-            .entries
-            .len(),
-        1
-    );
+    let before_empty = commands::list_trash().expect("list before empty");
+    let before_empty_names: Vec<&str> = before_empty
+        .entries
+        .iter()
+        .map(|entry| entry.name.as_str())
+        .collect();
+    assert_eq!(before_empty_names, vec!["round-trip.txt"]);
 
     commands::empty_trash().expect("empty trash");
     assert!(
@@ -87,7 +90,12 @@ fn delete_from_trash_removes_the_item_through_the_command_layer() {
     .expect("move to trash");
 
     let listed = commands::list_trash().expect("list trash");
-    assert_eq!(listed.entries.len(), 1);
+    let listed_names: Vec<&str> = listed
+        .entries
+        .iter()
+        .map(|entry| entry.name.as_str())
+        .collect();
+    assert_eq!(listed_names, vec!["delete-me.txt"]);
 
     commands::delete_from_trash(DeleteFromTrashRequest {
         ids: vec![listed.entries[0].id.clone()],

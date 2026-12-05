@@ -21,6 +21,12 @@ function node(path: string, lastAccess: number, children: string[] = []): LazyTr
   }
 }
 
+const FIRST_ACCESS_TICK = 1
+const SECOND_ACCESS_TICK = 2
+const THIRD_ACCESS_TICK = 3
+const FOURTH_ACCESS_TICK = 4
+const CACHE_NODE_LIMIT = 2
+
 describe('tree-cache', () => {
   it('uses the authoritative tri-state expandability contract', () => {
     expect(expandabilityOf({ expandability: 'empty' })).toBe('empty')
@@ -28,16 +34,20 @@ describe('tree-cache', () => {
   })
 
   it('evicts least-recent unprotected nodes at the bounded limit', () => {
-    const nodes = { a: node('a', 1), b: node('b', 2), c: node('c', 3) }
-    expect(Object.keys(pruneTreeCache(nodes, ['a'], 2)).sort()).toEqual(['a', 'c'])
+    const nodes = {
+      a: node('a', FIRST_ACCESS_TICK),
+      b: node('b', SECOND_ACCESS_TICK),
+      c: node('c', THIRD_ACCESS_TICK),
+    }
+    expect(Object.keys(pruneTreeCache(nodes, ['a'], CACHE_NODE_LIMIT)).sort()).toEqual(['a', 'c'])
   })
 
   it('prunes an accepted removed directory cached subtree only', () => {
     const nodes = {
-      root: node('root', 1, ['removed', 'kept']),
-      removed: node('removed', 2, ['nested']),
-      nested: node('nested', 3),
-      kept: node('kept', 4),
+      root: node('root', FIRST_ACCESS_TICK, ['removed', 'kept']),
+      removed: node('removed', SECOND_ACCESS_TICK, ['nested']),
+      nested: node('nested', THIRD_ACCESS_TICK),
+      kept: node('kept', FOURTH_ACCESS_TICK),
     }
     expect(Object.keys(pruneCachedSubtree(nodes, 'removed')).sort()).toEqual(['kept', 'root'])
   })

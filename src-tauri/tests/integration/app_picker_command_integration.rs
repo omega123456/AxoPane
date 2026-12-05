@@ -13,11 +13,14 @@ use axopane_lib::ipc::types::{GetDefaultApplicationRequest, SetDefaultApplicatio
 fn list_applications_returns_the_deterministic_test_utils_fake() {
     let response = tauri::async_runtime::block_on(commands::list_applications());
 
-    assert_eq!(response.apps.len(), 1);
-    assert_eq!(response.apps[0].name, "Fake Preview");
+    let apps: Vec<(&str, &str)> = response
+        .apps
+        .iter()
+        .map(|app| (app.name.as_str(), app.bundle_path.as_str()))
+        .collect();
     assert_eq!(
-        response.apps[0].bundle_path,
-        "/Applications/Fake Preview.app"
+        apps,
+        vec![("Fake Preview", "/Applications/Fake Preview.app")]
     );
 }
 

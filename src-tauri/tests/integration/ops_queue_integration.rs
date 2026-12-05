@@ -16,6 +16,9 @@ use crate::common::ops::{
 };
 use crate::common::wait::{WAIT_TIMEOUT, wait_for_value, wait_until};
 
+const LARGE_FILE_BYTES: usize = 3 * 1024 * 1024;
+const LARGE_FILE_SIZE: u64 = LARGE_FILE_BYTES as u64;
+
 fn seed_file(path: &Path, bytes: usize) -> OpItem {
     fs::write(path, vec![0_u8; bytes]).expect("seed file");
     item_at(path, bytes as u64)
@@ -1290,7 +1293,7 @@ fn emits_incremental_current_file_progress() {
     fs::create_dir(&dest).expect("dest");
 
     let source = temp_dir.path().join("large.bin");
-    let bytes = vec![3_u8; 3 * 1024 * 1024];
+    let bytes = vec![3_u8; LARGE_FILE_BYTES];
     fs::write(&source, bytes).expect("source");
 
     let events = Arc::new(std::sync::Mutex::new(Vec::<OpProgress>::new()));
@@ -1315,7 +1318,7 @@ fn emits_incremental_current_file_progress() {
         vec![OpItem {
             source_path: source.to_string_lossy().into_owned(),
             name: "large.bin".to_string(),
-            size_bytes: 3 * 1024 * 1024,
+            size_bytes: LARGE_FILE_SIZE,
         }],
     );
 
@@ -1325,7 +1328,7 @@ fn emits_incremental_current_file_progress() {
     assert!(snapshots.iter().any(|progress| {
         progress.operation_id == id
             && progress.status == OpStatus::Active
-            && progress.current_file_total_bytes == 3 * 1024 * 1024
+            && progress.current_file_total_bytes == LARGE_FILE_SIZE
             && progress.current_file_copied_bytes > 0
             && progress.current_file_copied_bytes < progress.current_file_total_bytes
             && progress.copied_bytes > 0
@@ -1368,7 +1371,7 @@ fn events_for_mid_copy_rate(rate_window: Duration) -> Vec<OpProgress> {
     fs::create_dir(&dest).expect("dest");
 
     let source = temp_dir.path().join("large.bin");
-    let bytes = vec![5_u8; 3 * 1024 * 1024];
+    let bytes = vec![5_u8; LARGE_FILE_BYTES];
     fs::write(&source, bytes).expect("source");
 
     let events = Arc::new(Mutex::new(Vec::<OpProgress>::new()));
@@ -1390,7 +1393,7 @@ fn events_for_mid_copy_rate(rate_window: Duration) -> Vec<OpProgress> {
         vec![OpItem {
             source_path: source.to_string_lossy().into_owned(),
             name: "large.bin".to_string(),
-            size_bytes: 3 * 1024 * 1024,
+            size_bytes: LARGE_FILE_SIZE,
         }],
     );
 
@@ -1419,7 +1422,7 @@ fn zero_rate_window_recomputes_each_chunk() {
     fs::create_dir(&dest).expect("dest");
 
     let source = temp_dir.path().join("large.bin");
-    let bytes = vec![9_u8; 3 * 1024 * 1024];
+    let bytes = vec![9_u8; LARGE_FILE_BYTES];
     fs::write(&source, bytes).expect("source");
 
     let events = Arc::new(Mutex::new(Vec::<OpProgress>::new()));
@@ -1456,7 +1459,7 @@ fn zero_rate_window_recomputes_each_chunk() {
         vec![OpItem {
             source_path: source.to_string_lossy().into_owned(),
             name: "large.bin".to_string(),
-            size_bytes: 3 * 1024 * 1024,
+            size_bytes: LARGE_FILE_SIZE,
         }],
     );
 
@@ -1487,7 +1490,7 @@ fn large_rate_window_holds_prior_rate_between_chunks() {
     fs::create_dir(&dest).expect("dest");
 
     let source = temp_dir.path().join("large.bin");
-    let bytes = vec![7_u8; 3 * 1024 * 1024];
+    let bytes = vec![7_u8; LARGE_FILE_BYTES];
     fs::write(&source, bytes).expect("source");
 
     let events = Arc::new(Mutex::new(Vec::<OpProgress>::new()));
@@ -1516,7 +1519,7 @@ fn large_rate_window_holds_prior_rate_between_chunks() {
         vec![OpItem {
             source_path: source.to_string_lossy().into_owned(),
             name: "large.bin".to_string(),
-            size_bytes: 3 * 1024 * 1024,
+            size_bytes: LARGE_FILE_SIZE,
         }],
     );
 

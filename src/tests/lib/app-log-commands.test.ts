@@ -44,8 +44,9 @@ describe('logFrontend', () => {
     const circular: Record<string, unknown> = {}
     circular.self = circular
     logFrontend('cyclic', circular)
-    expect(calls).toHaveLength(1)
-    expect(calls[0].details).toBe(String(circular))
+    expect(calls).toEqual([
+      { level: 'info', message: 'cyclic', category: 'frontend', details: String(circular) },
+    ])
   })
 })
 
@@ -91,7 +92,8 @@ describe('leveled logger', () => {
 
     log.error('boom', { code: 7 })
 
-    await vi.waitFor(() => expect(errorSink).toHaveBeenCalledTimes(1))
-    expect(errorSink).toHaveBeenCalledWith('[app:error] boom', { code: 7 }, expect.any(Error))
+    await vi.waitFor(() =>
+      expect(errorSink.mock.calls).toEqual([['[app:error] boom', { code: 7 }, expect.any(Error)]]),
+    )
   })
 })

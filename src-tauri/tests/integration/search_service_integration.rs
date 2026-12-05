@@ -19,6 +19,7 @@ use axopane_lib::size::index::tree::{DirectoryListing, FolderSizeTree};
 use serde_json::json;
 use tempfile::tempdir;
 
+use crate::common::UNIX_EPOCH_FILETIME_TICKS;
 use crate::common::search::{UnsavedIndex, WINDOWS_HOME, everything_backend, everything_row};
 use crate::common::segment::{Compaction, compacted, index_over, packed, paths_in};
 
@@ -55,7 +56,7 @@ fn library() -> Vec<EverythingRow> {
         "Invoices",
         RowKind {
             is_folder: true,
-            modified: Some(116_444_736_000_000_000),
+            modified: Some(UNIX_EPOCH_FILETIME_TICKS),
         },
     ));
     rows
@@ -97,7 +98,7 @@ fn a_query_ranks_hits_and_serves_them_in_pages() {
     assert!(!first.truncated);
     let top = &first.items[0];
     assert_eq!(top.path, r"C:\Users\alex\Invoices");
-    assert_eq!(top.parent_path, r"C:\Users\alex");
+    assert_eq!(top.parent_path, WINDOWS_HOME);
     assert!(top.is_dir);
     assert_eq!(top.name_ranges, vec![[0, 7]]);
     assert_eq!(top.modified_at.as_deref(), Some("1970-01-01T00:00:00Z"));

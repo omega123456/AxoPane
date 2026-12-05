@@ -13,7 +13,7 @@ const ENTRIES = [fileEntry('/a'), fileEntry('/b'), fileEntry('/c')]
 describe('marquee selection', () => {
   it('ignores drags below the threshold and normalizes the rectangle', () => {
     const start = { x: 10, y: 10 }
-    const nearby = { x: 10 + MARQUEE_DRAG_THRESHOLD_PX - 1, y: 11 }
+    const nearby = { x: start.x + MARQUEE_DRAG_THRESHOLD_PX - 1, y: 11 }
     expect(marqueeRectBetween(start, nearby)).toBeNull()
     expect(marqueeRectBetween(start, { x: 2, y: 30 })).toEqual({
       left: 2,

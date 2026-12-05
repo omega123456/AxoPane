@@ -3,30 +3,39 @@ import { describe, expect, it, vi } from 'vitest'
 import { useDragResize } from '@/components/shell/use-drag-resize'
 import { echoSavedConfig } from '@/tests/ipc-mock'
 
+const INITIAL_VALUE = 100
+const RERENDERED_VALUE = 140
+const RESIZE_DELTA = 25
+const EXPECTED_RESIZED_VALUE = 125
+const STEP_INITIAL_VALUE = 50
+const STEP_SIZE = 16
+const TWO_STEPS_BACK = -2
+const EXPECTED_STEPPED_VALUE = 18
+
 describe('useDragResize', () => {
   it('resizes relative to the value captured when the drag started', () => {
     const setValue = vi.fn()
     const { result, rerender } = renderHook(
       (value: number) => useDragResize({ value: value, stepSize: 10, setValue: setValue }),
-      { initialProps: 100 },
+      { initialProps: INITIAL_VALUE },
     )
 
     result.current.onDragStart()
-    rerender(140)
-    result.current.onResize(25)
+    rerender(RERENDERED_VALUE)
+    result.current.onResize(RESIZE_DELTA)
 
-    expect(setValue).toHaveBeenCalledWith(125)
+    expect(setValue).toHaveBeenCalledWith(EXPECTED_RESIZED_VALUE)
   })
 
   it('steps from the current value by the step size', () => {
     const setValue = vi.fn()
     const { result } = renderHook(() =>
-      useDragResize({ value: 50, stepSize: 16, setValue: setValue }),
+      useDragResize({ value: STEP_INITIAL_VALUE, stepSize: STEP_SIZE, setValue: setValue }),
     )
 
-    result.current.onStep(-2)
+    result.current.onStep(TWO_STEPS_BACK)
 
-    expect(setValue).toHaveBeenCalledWith(18)
+    expect(setValue).toHaveBeenCalledWith(EXPECTED_STEPPED_VALUE)
   })
 
   it('persists the app config on commit', async () => {

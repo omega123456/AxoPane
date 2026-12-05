@@ -11,6 +11,11 @@ use serde::de::DeserializeOwned;
 
 use crate::common::fs_fixtures::TempTree;
 use crate::common::wait::{WAIT_TIMEOUT, wait_until};
+use crate::common::{LEFT_PANE, RIGHT_PANE};
+
+const TEST_DEBOUNCE: Duration = Duration::from_millis(5);
+const COALESCE_DEBOUNCE: Duration = Duration::from_millis(20);
+const FLUSH_DEBOUNCE: Duration = Duration::from_secs(60);
 
 fn wait_for_saved<T>(path: &Path, expected: &T)
 where
@@ -82,7 +87,7 @@ fn customised_config() -> Config {
 
 fn customised_session() -> Session {
     Session {
-        active_pane: "right".to_string(),
+        active_pane: RIGHT_PANE.to_string(),
         left_path: "C:\\left".to_string(),
         right_path: "D:\\right".to_string(),
         ..Session::default()
@@ -96,11 +101,9 @@ fn config_and_session_round_trip_through_atomic_storage() {
     let session_path = fixture.root().join("session.json");
 
     let config_store =
-        PersistedStore::<Config>::load(config_path.clone(), Duration::from_millis(5))
-            .expect("config store");
-    let session_store =
-        PersistedStore::<Session>::load(session_path.clone(), Duration::from_millis(5))
-            .expect("session store");
+        PersistedStore::<Config>::load(config_path.clone(), TEST_DEBOUNCE).expect("config store");
+    let session_store = PersistedStore::<Session>::load(session_path.clone(), TEST_DEBOUNCE)
+        .expect("session store");
 
     config_store.replace(customised_config());
     session_store.replace(customised_session());
@@ -119,12 +122,11 @@ fn session_with_per_pane_tabs_round_trips_through_storage() {
     let fixture = TempTree::new();
     let session_path = fixture.root().join("session.json");
 
-    let session_store =
-        PersistedStore::<Session>::load(session_path.clone(), Duration::from_millis(5))
-            .expect("session store");
+    let session_store = PersistedStore::<Session>::load(session_path.clone(), TEST_DEBOUNCE)
+        .expect("session store");
 
     let session = Session {
-        active_pane: "left".to_string(),
+        active_pane: LEFT_PANE.to_string(),
         left_path: "C:\\left".to_string(),
         right_path: "D:\\right".to_string(),
         left: Some(SessionPane {
@@ -279,7 +281,7 @@ fn legacy_config_without_layout_fields_gets_defaults() {
     assert!(loaded.show_hidden_files);
     assert!(loaded.dismissed_everything_banner);
     assert!(loaded.keybindings.is_empty());
-    assert_eq!(loaded.columns.len(), 6);
+    assert_eq!(loaded.columns, Config::default().columns);
     assert_eq!(loaded.layout, LayoutConfig::default());
     assert_eq!(loaded.update_check_interval, "1d");
     assert_eq!(loaded.date_format, "ymd");
@@ -301,15 +303,14 @@ fn missing_persistence_files_load_defaults_and_state_creates_directory() {
 
     assert!(config_dir.is_dir());
     assert_eq!(state.config.current(), Config::default());
-    assert_eq!(state.session.current().active_pane, "left");
+    assert_eq!(state.session.current().active_pane, LEFT_PANE);
 }
 
 #[test]
 fn explicit_flush_writes_current_value_immediately() {
     let fixture = TempTree::new();
     let path = fixture.root().join("config.json");
-    let store =
-        PersistedStore::<Config>::load(path.clone(), Duration::from_secs(60)).expect("store");
+    let store = PersistedStore::<Config>::load(path.clone(), FLUSH_DEBOUNCE).expect("store");
 
     store.replace(Config {
         theme: "dark".to_string(),
@@ -337,8 +338,7 @@ fn malformed_json_surfaces_a_serde_error() {
 fn debounced_writes_keep_only_the_latest_generation() {
     let fixture = TempTree::new();
     let path = fixture.root().join("config.json");
-    let store =
-        PersistedStore::<Config>::load(path.clone(), Duration::from_millis(20)).expect("store");
+    let store = PersistedStore::<Config>::load(path.clone(), COALESCE_DEBOUNCE).expect("store");
 
     store.replace(Config {
         theme: "light".to_string(),

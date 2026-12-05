@@ -96,7 +96,11 @@ describe('EntryIcon', () => {
       <EntryIcon entry={{ name: 'main.ts', isDir: false, attributes: ['symlink'] }} />,
     )
     expect(container.querySelector('[data-symlink="true"]')).not.toBeNull()
-    expect(container.querySelectorAll('svg')).toHaveLength(2)
+    expect(
+      Array.from(container.querySelectorAll('svg')).map((svg) =>
+        svg.getAttribute('data-file-category'),
+      ),
+    ).toEqual(['code', null])
   })
 
   it('omits the badge for a plain folder without the symlink attribute', () => {
@@ -104,6 +108,10 @@ describe('EntryIcon', () => {
       <EntryIcon entry={{ name: 'Documents', isDir: true, attributes: ['readonly'] }} />,
     )
     expect(container.querySelector('[data-symlink="true"]')).toBeNull()
-    expect(container.querySelectorAll('svg')).toHaveLength(1)
+    expect(
+      Array.from(container.querySelectorAll('svg')).map((svg) =>
+        svg.getAttribute('data-file-category'),
+      ),
+    ).toEqual(['folder'])
   })
 })

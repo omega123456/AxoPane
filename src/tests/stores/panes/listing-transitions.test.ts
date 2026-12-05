@@ -139,8 +139,11 @@ describe('listing transitions', () => {
     )
     expect(trash.panes.left).toMatchObject({ focusedEntryId: '/root/b', historyIndex: 1 })
 
+    const nonErrorFailure = 42
     expect(listingFailed(state, 'left', new Error('nope')).panes.left.error).toBe('nope')
-    expect(listingFailed(state, 'left', 42).panes.left.error).toBe('Failed to load directory')
+    expect(listingFailed(state, 'left', nonErrorFailure).panes.left.error).toBe(
+      'Failed to load directory',
+    )
   })
 
   it('pushes history and resets the filter on a fresh navigation only', () => {
@@ -204,7 +207,10 @@ describe('listing transitions', () => {
     const cleared = withClearedFilter({ ...named, filterTimers: { left: 3 } }, 'left')
     expect(cleared.panes.left).toMatchObject({ filterDraft: '', itemsSortStatus: 'complete' })
     expect(cleared.filterTimers).toEqual({ left: undefined })
-    expect(withFilterTimer(named, 'right', 9).filterTimers).toEqual({ right: 9 })
+    const filterTimerId = 9
+    expect(withFilterTimer(named, 'right', filterTimerId).filterTimers).toEqual({
+      right: filterTimerId,
+    })
   })
 
   it('records focus and scroll positions per pane', () => {

@@ -35,9 +35,11 @@ const DOCUMENTS_PATH = windowsChildPath(OMEGA_HOME, 'Documents')
 const MEDIA_PATH = windowsChildPath(OMEGA_HOME, 'Media')
 const ADD_PATCH_SESSION_ID = 501
 const REMOVE_PATCH_SESSION_ID = 502
+const SAMPLE_ITEM_COUNT = 3
+const SAMPLE_REPORT_BYTES = 1024
 
 const DIRECTORY_DETAILS: Partial<DirectoryEntry> = {
-  itemCount: 3,
+  itemCount: SAMPLE_ITEM_COUNT,
   modifiedAt: '2026-06-20T10:15:00Z',
   createdAt: '2026-06-01T10:15:00Z',
 }
@@ -47,7 +49,7 @@ const rootEntries = [
   directoryEntry(MEDIA_PATH, { id: 'Media', ...DIRECTORY_DETAILS }),
   fileEntry(windowsChildPath(OMEGA_HOME, 'Report.txt'), {
     id: 'Report.txt',
-    sizeBytes: 1024,
+    sizeBytes: SAMPLE_REPORT_BYTES,
     typeLabel: 'TXT file',
     modifiedAt: DIRECTORY_DETAILS.modifiedAt,
     createdAt: DIRECTORY_DETAILS.createdAt,
@@ -74,6 +76,10 @@ function leftTabGroup() {
 
 function leftTabs() {
   return useTabsStore.getState().panes.left.tabs
+}
+
+function leftTabPaths() {
+  return leftTabs().map((tab) => tab.path)
 }
 
 async function openNewLeftTab(user: UserSession) {
@@ -135,11 +141,11 @@ describe('Navigation: tabs, breadcrumb, session, live patching', () => {
     await openNewLeftTab(user)
 
     await waitFor(() => {
-      expect(leftTabs()).toHaveLength(2)
+      expect(leftTabPaths()).toEqual([OMEGA_HOME, C_DRIVE_ROOT])
     })
 
     const tabs = within(leftTabGroup()).getAllByRole('tab')
-    expect(tabs).toHaveLength(2)
+    expect(tabs.map((tab) => tab.getAttribute('aria-selected'))).toEqual(['false', 'true'])
     await user.click(tabs[0])
     await waitFor(() => {
       expect(useTabsStore.getState().panes.left.activeTabIndex).toBe(0)
@@ -148,7 +154,7 @@ describe('Navigation: tabs, breadcrumb, session, live patching', () => {
     const closeButton = within(leftTabGroup()).getAllByRole('button', { name: /Close tab/ })[0]
     await user.click(closeButton)
     await waitFor(() => {
-      expect(leftTabs()).toHaveLength(1)
+      expect(leftTabPaths()).toEqual([C_DRIVE_ROOT])
     })
   })
 
@@ -158,12 +164,12 @@ describe('Navigation: tabs, breadcrumb, session, live patching', () => {
 
     await openNewLeftTab(user)
     await waitFor(() => {
-      expect(leftTabs()).toHaveLength(2)
+      expect(leftTabPaths()).toEqual([OMEGA_HOME, C_DRIVE_ROOT])
     })
 
     await clickLeftTab(user, '[MouseMiddle]')
     await waitFor(() => {
-      expect(leftTabs()).toHaveLength(1)
+      expect(leftTabPaths()).toEqual([C_DRIVE_ROOT])
     })
   })
 
@@ -175,9 +181,12 @@ describe('Navigation: tabs, breadcrumb, session, live patching', () => {
     act(() => usePanesStore.getState().setTabLocked('left', lockedId, true))
 
     expect(within(leftTabGroup()).getByLabelText(/Locked tab/)).toBeInTheDocument()
-    expect(within(leftTabGroup()).getAllByRole('button', { name: /Close tab/ })).toHaveLength(1)
+    const closeButtons = within(leftTabGroup()).getAllByRole('button', { name: /Close tab/ })
+    expect(closeButtons.map((button) => button.getAttribute('aria-label'))).toEqual([
+      'Close tab C: in Left pane',
+    ])
     await clickLeftTab(user, '[MouseMiddle]')
-    expect(leftTabs()).toHaveLength(2)
+    expect(leftTabPaths()).toEqual([OMEGA_HOME, C_DRIVE_ROOT])
   })
 
   it('moves a tab from its context menu without changing the active listing', async () => {
@@ -185,7 +194,7 @@ describe('Navigation: tabs, breadcrumb, session, live patching', () => {
     await renderNavigation()
 
     await openNewLeftTab(user)
-    await waitFor(() => expect(leftTabs()).toHaveLength(2))
+    await waitFor(() => expect(leftTabPaths()).toEqual([OMEGA_HOME, C_DRIVE_ROOT]))
     const [first, second] = leftTabs().map((tab) => tab.id)
 
     await clickLeftTab(user, '[MouseRight]')
@@ -203,12 +212,11 @@ describe('Navigation: tabs, breadcrumb, session, live patching', () => {
 
     await openNewLeftTab(user)
     await waitFor(() => expect(usePanesStore.getState().panes.left.path).toBe(C_DRIVE_ROOT))
-    expect(leftTabs().map((tab) => tab.path)).toEqual([OMEGA_HOME, C_DRIVE_ROOT])
+    expect(leftTabPaths()).toEqual([OMEGA_HOME, C_DRIVE_ROOT])
 
     screen.getByLabelText(LEFT_PANE_LABEL).focus()
     await user.keyboard('{Control>}t{/Control}')
-    await waitFor(() => expect(leftTabs()).toHaveLength(3))
-    expect(leftTabs()[2].path).toBe(C_DRIVE_ROOT)
+    await waitFor(() => expect(leftTabPaths()).toEqual([OMEGA_HOME, C_DRIVE_ROOT, C_DRIVE_ROOT]))
   })
 
   it('clones a tab from its context menu', async () => {
@@ -234,8 +242,7 @@ describe('Navigation: tabs, breadcrumb, session, live patching', () => {
     await user.pointer({ keys: '[MouseMiddle]', target: documents })
 
     await waitFor(() => {
-      expect(leftTabs()).toHaveLength(2)
-      expect(leftTabs().at(-1)?.path).toBe(DOCUMENTS_PATH)
+      expect(leftTabPaths()).toEqual([OMEGA_HOME, DOCUMENTS_PATH])
     })
   })
 
@@ -258,7 +265,7 @@ describe('Navigation: tabs, breadcrumb, session, live patching', () => {
     renderApp()
 
     await waitFor(() => {
-      expect(leftTabs()).toHaveLength(2)
+      expect(leftTabPaths()).toEqual([OMEGA_HOME, C_DRIVE_ROOT])
     })
     expect(useTabsStore.getState().panes.left.activeTabIndex).toBe(1)
 

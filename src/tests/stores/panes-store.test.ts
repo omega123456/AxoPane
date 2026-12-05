@@ -44,6 +44,18 @@ type SessionResponderSpec = {
 const ICON_DATA_URL = 'data:image/png;base64,abc'
 const FAILING_PATH = 'C:\\fail'
 const ACCESS_DENIED = 'Access is denied'
+const FILTER_AND_SESSION_DEBOUNCE_MS = 250
+const KNOWN_FOLDER_SIZE_BYTES = 5
+const SECOND_FOCUS_REQUEST_ID = 2
+const ROOT_SCROLL_OFFSET_PX = 120
+const CHILD_SCROLL_OFFSET_PX = 240
+const EAGER_SIZE_FOLDER_LIMIT = 500
+const OVER_EAGER_SIZE_FOLDER_LIMIT = 501
+const REPEATED_ICON_REQUEST_ATTEMPTS = 5
+const FIRST_PAGE_PREVIEW_COUNT = 3
+const SECOND_PAGE_TAIL_COUNT = 2
+const ALPHA_ITEM_COUNT = 2
+const ZULU_ITEM_COUNT = 7
 
 function folderAt(path: string): DirectoryEntry {
   return directoryEntry(path, { itemCount: 1 })
@@ -87,7 +99,9 @@ function treeResponder(request: ListTreeChildrenRequest): ListTreeChildrenRespon
   }
   return {
     path: request.path,
-    children: [{ name: 'Alpha', path: 'C:\\root\\Alpha', expandability: 'empty' }],
+    children: [
+      { name: 'Alpha', path: windowsChildPath(TEST_ROOT, 'Alpha'), expandability: 'empty' },
+    ],
   }
 }
 
@@ -154,7 +168,7 @@ beforeEach(() => {
 
 describe('panes-store navigation', () => {
   it('navigates, sorts, and records an error', async () => {
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
     expect(usePanesStore.getState().panes.left.entries.map((entry) => entry.name)).toEqual([
       'Alpha',
       'Beta',
@@ -171,74 +185,94 @@ describe('panes-store navigation', () => {
   })
 
   it('goes up to the parent path', async () => {
-    await usePanesStore.getState().navigatePane('left', 'C:\\root\\child')
+    await usePanesStore.getState().navigatePane('left', windowsChildPath(TEST_ROOT, 'child'))
     await usePanesStore.getState().goUp('left')
-    expect(usePanesStore.getState().panes.left.path).toBe('C:\\root')
+    expect(usePanesStore.getState().panes.left.path).toBe(TEST_ROOT)
   })
 
   it('restores the previously selected folder as the keyboard focus when returning to its parent', async () => {
     serveRootListings({
-      'C:\\root': [
-        folderAt('C:\\root\\Alpha'),
-        folderAt('C:\\root\\Beta'),
-        folderAt('C:\\root\\Gamma'),
-        folderAt('C:\\root\\Delta'),
+      [TEST_ROOT]: [
+        folderAt(windowsChildPath(TEST_ROOT, 'Alpha')),
+        folderAt(windowsChildPath(TEST_ROOT, 'Beta')),
+        folderAt(windowsChildPath(TEST_ROOT, 'Gamma')),
+        folderAt(windowsChildPath(TEST_ROOT, 'Delta')),
       ],
-      'C:\\root\\Gamma': [
-        folderAt('C:\\root\\Gamma\\Nested A'),
-        folderAt('C:\\root\\Gamma\\Nested B'),
+      [windowsChildPath(TEST_ROOT, 'Gamma')]: [
+        folderAt(windowsChildPath(TEST_ROOT, 'Gamma\\Nested A')),
+        folderAt(windowsChildPath(TEST_ROOT, 'Gamma\\Nested B')),
       ],
     })
 
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
-    selectEntries('left', ['C:\\root\\Gamma'])
-    usePanesStore.getState().setFocusedEntry('left', 'C:\\root\\Gamma')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
+    selectEntries('left', [windowsChildPath(TEST_ROOT, 'Gamma')])
+    usePanesStore.getState().setFocusedEntry('left', windowsChildPath(TEST_ROOT, 'Gamma'))
 
-    await usePanesStore.getState().navigatePane('left', 'C:\\root\\Gamma')
-    expect(usePanesStore.getState().panes.left.focusedEntryId).toBe('C:\\root\\Gamma\\Nested A')
+    await usePanesStore.getState().navigatePane('left', windowsChildPath(TEST_ROOT, 'Gamma'))
+    expect(usePanesStore.getState().panes.left.focusedEntryId).toBe(
+      windowsChildPath(TEST_ROOT, 'Gamma\\Nested A'),
+    )
 
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
-    expect(usePanesStore.getState().panes.left.focusedEntryId).toBe('C:\\root\\Gamma')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
+    expect(usePanesStore.getState().panes.left.focusedEntryId).toBe(
+      windowsChildPath(TEST_ROOT, 'Gamma'),
+    )
   })
 
   it('selects, focuses, and requests a reveal for the folder left behind when going up', async () => {
     serveRootListings({
-      'C:\\root': [folderAt('C:\\root\\Alpha'), folderAt('C:\\root\\Gamma')],
-      'C:\\root\\Gamma': [folderAt('C:\\root\\Gamma\\Nested')],
+      [TEST_ROOT]: [
+        folderAt(windowsChildPath(TEST_ROOT, 'Alpha')),
+        folderAt(windowsChildPath(TEST_ROOT, 'Gamma')),
+      ],
+      [windowsChildPath(TEST_ROOT, 'Gamma')]: [
+        folderAt(windowsChildPath(TEST_ROOT, 'Gamma\\Nested')),
+      ],
     })
 
-    await usePanesStore.getState().navigatePane('left', 'C:\\root\\Gamma')
+    await usePanesStore.getState().navigatePane('left', windowsChildPath(TEST_ROOT, 'Gamma'))
     // Selecting something inside the child must not defeat the reveal: the
     // parent listing still highlights the folder we came back from.
-    selectEntries('left', ['C:\\root\\Gamma\\Nested'])
+    selectEntries('left', [windowsChildPath(TEST_ROOT, 'Gamma\\Nested')])
 
     await usePanesStore.getState().goUp('left')
 
-    expect(usePanesStore.getState().panes.left.path).toBe('C:\\root')
-    expect(usePanesStore.getState().panes.left.focusedEntryId).toBe('C:\\root\\Gamma')
+    expect(usePanesStore.getState().panes.left.path).toBe(TEST_ROOT)
+    expect(usePanesStore.getState().panes.left.focusedEntryId).toBe(
+      windowsChildPath(TEST_ROOT, 'Gamma'),
+    )
     expect(useSelectionStore.getState().selections.left).toEqual({
-      selectedIds: ['C:\\root\\Gamma'],
-      anchorId: 'C:\\root\\Gamma',
-      focusedId: 'C:\\root\\Gamma',
+      selectedIds: [windowsChildPath(TEST_ROOT, 'Gamma')],
+      anchorId: windowsChildPath(TEST_ROOT, 'Gamma'),
+      focusedId: windowsChildPath(TEST_ROOT, 'Gamma'),
     })
     expect(usePanesStore.getState().revealScrollRequests.left).toBeGreaterThan(0)
   })
 
   it('highlights the folder returned from when going back lands on its parent', async () => {
     serveRootListings({
-      'C:\\root': [folderAt('C:\\root\\Alpha'), folderAt('C:\\root\\Gamma')],
-      'C:\\root\\Gamma': [folderAt('C:\\root\\Gamma\\Nested')],
+      [TEST_ROOT]: [
+        folderAt(windowsChildPath(TEST_ROOT, 'Alpha')),
+        folderAt(windowsChildPath(TEST_ROOT, 'Gamma')),
+      ],
+      [windowsChildPath(TEST_ROOT, 'Gamma')]: [
+        folderAt(windowsChildPath(TEST_ROOT, 'Gamma\\Nested')),
+      ],
     })
 
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
-    await usePanesStore.getState().navigatePane('left', 'C:\\root\\Gamma')
-    selectEntries('left', ['C:\\root\\Gamma\\Nested'])
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
+    await usePanesStore.getState().navigatePane('left', windowsChildPath(TEST_ROOT, 'Gamma'))
+    selectEntries('left', [windowsChildPath(TEST_ROOT, 'Gamma\\Nested')])
 
     await usePanesStore.getState().goBack('left')
 
-    expect(usePanesStore.getState().panes.left.path).toBe('C:\\root')
-    expect(usePanesStore.getState().panes.left.focusedEntryId).toBe('C:\\root\\Gamma')
-    expect(useSelectionStore.getState().selections.left.selectedIds).toEqual(['C:\\root\\Gamma'])
+    expect(usePanesStore.getState().panes.left.path).toBe(TEST_ROOT)
+    expect(usePanesStore.getState().panes.left.focusedEntryId).toBe(
+      windowsChildPath(TEST_ROOT, 'Gamma'),
+    )
+    expect(useSelectionStore.getState().selections.left.selectedIds).toEqual([
+      windowsChildPath(TEST_ROOT, 'Gamma'),
+    ])
   })
 
   it('does not reveal anything when a history step lands on a non-parent path', async () => {
@@ -247,22 +281,22 @@ describe('panes-store navigation', () => {
       entries: [folderAt(`${payload.path}\\Alpha`), folderAt(`${payload.path}\\Beta`)],
     }))
 
-    await usePanesStore.getState().navigatePane('left', 'C:\\root\\one')
-    await usePanesStore.getState().navigatePane('left', 'C:\\root\\two')
+    await usePanesStore.getState().navigatePane('left', windowsChildPath(TEST_ROOT, 'one'))
+    await usePanesStore.getState().navigatePane('left', windowsChildPath(TEST_ROOT, 'two'))
 
     await usePanesStore.getState().goBack('left')
 
-    expect(usePanesStore.getState().panes.left.path).toBe('C:\\root\\one')
+    expect(usePanesStore.getState().panes.left.path).toBe(windowsChildPath(TEST_ROOT, 'one'))
     expect(useSelectionStore.getState().selections.left.selectedIds).toEqual([])
     expect(usePanesStore.getState().revealScrollRequests.left).toBeUndefined()
   })
 
   it('debounces filter draft then applies it', async () => {
     await withFakeTimers(async () => {
-      await usePanesStore.getState().navigatePane('left', 'C:\\root')
+      await usePanesStore.getState().navigatePane('left', TEST_ROOT)
       usePanesStore.getState().setFilterDraft('left', 'Al')
       expect(usePanesStore.getState().panes.left.typing).toBe(true)
-      await vi.advanceTimersByTimeAsync(250)
+      await vi.advanceTimersByTimeAsync(FILTER_AND_SESSION_DEBOUNCE_MS)
       expect(usePanesStore.getState().panes.left.filterApplied).toBe('Al')
       expect(usePanesStore.getState().panes.left.typing).toBe(false)
 
@@ -276,13 +310,13 @@ describe('panes-store navigation', () => {
     const listDir = vi.fn(responder)
     ipc.override('list_dir', listDir)
     setPaneState('left', {
-      path: 'C:\\root',
+      path: TEST_ROOT,
       filterDraft: 'report',
       filterApplied: 'report',
       typing: true,
     })
 
-    await usePanesStore.getState().navigatePane('left', 'C:\\root\\child')
+    await usePanesStore.getState().navigatePane('left', windowsChildPath(TEST_ROOT, 'child'))
 
     expect(usePanesStore.getState().panes.left.filterDraft).toBe('')
     expect(usePanesStore.getState().panes.left.filterApplied).toBe('')
@@ -293,22 +327,25 @@ describe('panes-store navigation', () => {
   it('requests a manual size for a focused folder only', async () => {
     const request = vi.fn(() => undefined)
     ipc.override('request_folder_size', request)
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
 
     await usePanesStore.getState().requestManualSize('left', 'Beta') // a file -> ignored
     expect(request).not.toHaveBeenCalled()
 
     await usePanesStore.getState().requestManualSize('left', 'Alpha')
-    expect(request).toHaveBeenCalledOnce()
+    expect(request.mock.calls).toEqual([[{ path: windowsChildPath(TEST_ROOT, 'Alpha') }]])
   })
 
   it('requests sizes for every folder in the pane, skipping files and already-pending paths', async () => {
     const request = vi.fn(() => undefined)
     ipc.override('request_folder_sizes', request)
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
 
     usePanesStore.setState((state) => ({
-      pendingSizeRequests: { ...state.pendingSizeRequests, 'C:\\root\\Alpha': true },
+      pendingSizeRequests: {
+        ...state.pendingSizeRequests,
+        [windowsChildPath(TEST_ROOT, 'Alpha')]: true,
+      },
     }))
 
     await usePanesStore.getState().calculateAllFolderSizes('left')
@@ -317,32 +354,36 @@ describe('panes-store navigation', () => {
 
     usePanesStore.setState((state) => {
       const rest = { ...state.pendingSizeRequests }
-      delete rest['C:\\root\\Alpha']
+      delete rest[windowsChildPath(TEST_ROOT, 'Alpha')]
       return { pendingSizeRequests: rest }
     })
 
     await usePanesStore.getState().calculateAllFolderSizes('left')
 
-    expect(request).toHaveBeenCalledOnce()
-    expect(request).toHaveBeenCalledWith({ paths: ['C:\\root\\Alpha'] })
+    expect(request.mock.calls).toEqual([[{ paths: [windowsChildPath(TEST_ROOT, 'Alpha')] }]])
   })
 
   it('clears pending size requests when calculating all folder sizes fails', async () => {
     ipc.override('request_folder_sizes', () => {
       throw new Error('request failed')
     })
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
 
     await expect(usePanesStore.getState().calculateAllFolderSizes('left')).rejects.toThrow(
       'request failed',
     )
-    expect(usePanesStore.getState().pendingSizeRequests['C:\\root\\Alpha']).toBeFalsy()
+    expect(
+      usePanesStore.getState().pendingSizeRequests[windowsChildPath(TEST_ROOT, 'Alpha')],
+    ).toBeFalsy()
   })
 
   it('sorts locally without reloading the pane or re-requesting sizes', async () => {
     const listDir = vi.fn(() => ({
-      path: 'C:\\root',
-      entries: [folderAt('C:\\root\\Alpha'), folderAt('C:\\root\\Beta')],
+      path: TEST_ROOT,
+      entries: [
+        folderAt(windowsChildPath(TEST_ROOT, 'Alpha')),
+        folderAt(windowsChildPath(TEST_ROOT, 'Beta')),
+      ],
     }))
     const setTabWatch = vi.fn(() => undefined)
     const requestFolderSizes = vi.fn(() => undefined)
@@ -351,7 +392,7 @@ describe('panes-store navigation', () => {
     ipc.override('request_folder_sizes', requestFolderSizes)
     usePanesStore.setState({ folderSizeIndexStatus: EVERYTHING_INDEX_READY })
 
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
     listDir.mockClear()
     setTabWatch.mockClear()
     requestFolderSizes.mockClear()
@@ -371,21 +412,24 @@ describe('panes-store navigation', () => {
 
   it('requests normal listings and watches without synchronous item counts', async () => {
     const listDir = vi.fn(() => ({
-      path: 'C:\\root',
-      entries: [folderAt('C:\\root\\Alpha'), fileAt('C:\\root\\Beta')],
+      path: TEST_ROOT,
+      entries: [
+        folderAt(windowsChildPath(TEST_ROOT, 'Alpha')),
+        fileAt(windowsChildPath(TEST_ROOT, 'Beta')),
+      ],
     }))
     const setTabWatch = vi.fn(() => undefined)
     ipc.override('list_dir', listDir)
     ipc.override('set_tab_watch', setTabWatch)
 
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
 
     expect(listDir).toHaveBeenLastCalledWith(expect.objectContaining({ includeItemCounts: false }))
     expect(setTabWatch).toHaveBeenLastCalledWith(
       expect.objectContaining({
         target: expect.objectContaining({ includeItemCounts: false }),
         seedReference: expect.objectContaining({
-          path: 'C:\\root',
+          path: TEST_ROOT,
           requestId: expect.any(Number),
           tabId: expect.any(String),
         }),
@@ -395,15 +439,15 @@ describe('panes-store navigation', () => {
 
   it('sorts by type in both directions locally', async () => {
     ipc.override('list_dir', () => ({
-      path: 'C:\\root',
+      path: TEST_ROOT,
       entries: [
-        { ...fileAt('C:\\root\\notes.txt'), typeLabel: 'TXT file' },
-        { ...fileAt('C:\\root\\archive.zip'), typeLabel: 'ZIP file' },
-        { ...fileAt('C:\\root\\app.exe'), typeLabel: 'EXE file' },
+        { ...fileAt(windowsChildPath(TEST_ROOT, 'notes.txt')), typeLabel: 'TXT file' },
+        { ...fileAt(windowsChildPath(TEST_ROOT, 'archive.zip')), typeLabel: 'ZIP file' },
+        { ...fileAt(windowsChildPath(TEST_ROOT, 'app.exe')), typeLabel: 'EXE file' },
       ],
     }))
 
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
     await usePanesStore.getState().setSort('left', 'type')
 
     expect(usePanesStore.getState().panes.left.entries.map((entry) => entry.name)).toEqual([
@@ -422,16 +466,16 @@ describe('panes-store navigation', () => {
 
   it('keeps size-sorted panes stable while folder sizes stream in, then re-sorts on demand', async () => {
     ipc.override('list_dir', () => ({
-      path: 'C:\\root',
+      path: TEST_ROOT,
       entries: [
-        folderAt('C:\\root\\Zulu'),
-        folderAt('C:\\root\\Gamma'),
-        folderAt('C:\\root\\Beta'),
-        folderAt('C:\\root\\Alpha'),
+        folderAt(windowsChildPath(TEST_ROOT, 'Zulu')),
+        folderAt(windowsChildPath(TEST_ROOT, 'Gamma')),
+        folderAt(windowsChildPath(TEST_ROOT, 'Beta')),
+        folderAt(windowsChildPath(TEST_ROOT, 'Alpha')),
       ],
     }))
 
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
     await usePanesStore.getState().setSort('left', 'size')
     expect(usePanesStore.getState().panes.left.entries.map((entry) => entry.name)).toEqual([
       'Alpha',
@@ -442,19 +486,19 @@ describe('panes-store navigation', () => {
 
     usePanesStore.getState().applySizeStates([
       {
-        path: 'C:\\root\\Zulu',
+        path: windowsChildPath(TEST_ROOT, 'Zulu'),
         state: 'ready',
         source: 'everything',
         sizeBytes: 10,
       },
       {
-        path: 'C:\\root\\Alpha',
+        path: windowsChildPath(TEST_ROOT, 'Alpha'),
         state: 'ready',
         source: 'everything',
         sizeBytes: 50,
       },
       {
-        path: 'C:\\root\\Beta',
+        path: windowsChildPath(TEST_ROOT, 'Beta'),
         state: 'calculating',
         source: 'everything',
         sizeBytes: null,
@@ -480,10 +524,10 @@ describe('panes-store navigation', () => {
   it('refresh keeps known sizes and re-requests them in refresh mode', async () => {
     const request = vi.fn(() => undefined)
     ipc.override('request_folder_sizes', request)
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
     usePanesStore.getState().applySizeStates([
       {
-        path: 'C:\\root\\Alpha',
+        path: windowsChildPath(TEST_ROOT, 'Alpha'),
         state: 'ready',
         source: 'everything',
         sizeBytes: 5,
@@ -493,14 +537,18 @@ describe('panes-store navigation', () => {
 
     await usePanesStore.getState().refreshSizes('left')
 
-    expect(usePanesStore.getState().sizeStates['C:\\root\\Alpha']?.sizeBytes).toBe(5)
+    expect(
+      usePanesStore.getState().sizeStates[windowsChildPath(TEST_ROOT, 'Alpha')]?.sizeBytes,
+    ).toBe(KNOWN_FOLDER_SIZE_BYTES)
     // Eager sizing is off (no status yet): only folders with a result are
     // refreshed, bypassing the dedup that skips `ready` ones.
     expect(request).toHaveBeenLastCalledWith({
-      paths: ['C:\\root\\Alpha'],
+      paths: [windowsChildPath(TEST_ROOT, 'Alpha')],
       mode: 'refresh',
     })
-    expect(usePanesStore.getState().pendingSizeRequests['C:\\root\\Alpha']).toBe(true)
+    expect(usePanesStore.getState().pendingSizeRequests[windowsChildPath(TEST_ROOT, 'Alpha')]).toBe(
+      true,
+    )
 
     usePanesStore.setState({ sizeStates: {} })
     request.mockClear()
@@ -511,7 +559,10 @@ describe('panes-store navigation', () => {
     usePanesStore.setState({ folderSizeIndexStatus: macIndexStatus() })
     request.mockClear()
     await usePanesStore.getState().refreshSizes('left')
-    expect(request).toHaveBeenLastCalledWith({ paths: ['C:\\root\\Alpha'], mode: 'refresh' })
+    expect(request).toHaveBeenLastCalledWith({
+      paths: [windowsChildPath(TEST_ROOT, 'Alpha')],
+      mode: 'refresh',
+    })
 
     // Trash has no sizes to refresh.
     await usePanesStore.getState().navigatePane('left', TRASH_PATH)
@@ -522,17 +573,19 @@ describe('panes-store navigation', () => {
 
   it('clears pending refresh requests when the refresh request fails', async () => {
     usePanesStore.setState({ folderSizeIndexStatus: EVERYTHING_INDEX_READY })
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
     ipc.override('request_folder_sizes', () => {
       throw new Error('refresh failed')
     })
     await expect(usePanesStore.getState().refreshSizes('left')).rejects.toThrow('refresh failed')
-    expect(usePanesStore.getState().pendingSizeRequests['C:\\root\\Alpha']).toBeFalsy()
+    expect(
+      usePanesStore.getState().pendingSizeRequests[windowsChildPath(TEST_ROOT, 'Alpha')],
+    ).toBeFalsy()
   })
 
   it('a calculating event marks a ready value refreshing instead of clearing it', async () => {
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
-    const path = 'C:\\root\\Alpha'
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
+    const path = windowsChildPath(TEST_ROOT, 'Alpha')
     const apply = usePanesStore.getState().applySizeStates
     apply([{ path: path, state: 'calculating', source: 'index', sizeBytes: null }])
     expect(usePanesStore.getState().sizeStates[path]?.state).toBe('calculating')
@@ -579,11 +632,11 @@ describe('panes-store navigation', () => {
       calls.push('request')
     })
 
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
     expect(subscribe).toHaveBeenLastCalledWith({
       paneId: 'left',
-      currentPath: 'C:\\root',
-      folderPaths: ['C:\\root\\Alpha'],
+      currentPath: TEST_ROOT,
+      folderPaths: [windowsChildPath(TEST_ROOT, 'Alpha')],
     })
     expect(calls).toEqual(['subscribe:1', 'request'])
 
@@ -598,11 +651,11 @@ describe('panes-store navigation', () => {
     // calculated sizes update live), but nothing is requested.
     useConfigStore.setState({ autoFolderSize: false })
     calls.length = 0
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
     expect(subscribe).toHaveBeenLastCalledWith({
       paneId: 'left',
-      currentPath: 'C:\\root',
-      folderPaths: ['C:\\root\\Alpha'],
+      currentPath: TEST_ROOT,
+      folderPaths: [windowsChildPath(TEST_ROOT, 'Alpha')],
     })
     expect(calls).toEqual(['subscribe:1'])
   })
@@ -614,12 +667,15 @@ describe('panes-store navigation', () => {
     ipc.override('set_size_subscriptions', () => {
       throw new Error('subscribe failed')
     })
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
-    expect(request).toHaveBeenCalledWith({ paths: ['C:\\root\\Alpha'], mode: 'auto' })
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
+    expect(request).toHaveBeenCalledWith({
+      paths: [windowsChildPath(TEST_ROOT, 'Alpha')],
+      mode: 'auto',
+    })
   })
 
   it('applySizeStates is a no-op for an empty batch', async () => {
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
     const sizeStatesBefore = usePanesStore.getState().sizeStates
 
     usePanesStore.getState().applySizeStates([])
@@ -630,8 +686,8 @@ describe('panes-store navigation', () => {
   it('closing the active tab clears the pane subscription set before the next listing', async () => {
     const subscribe = vi.fn(() => undefined)
     ipc.override('set_size_subscriptions', subscribe)
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
-    await usePanesStore.getState().openTabFromPath('left', 'C:\\root\\Alpha')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
+    await usePanesStore.getState().openTabFromPath('left', windowsChildPath(TEST_ROOT, 'Alpha'))
     const tabs = useTabsStore.getState().panes.left.tabs
     const active = tabs[useTabsStore.getState().panes.left.activeTabIndex]
     subscribe.mockClear()
@@ -642,26 +698,34 @@ describe('panes-store navigation', () => {
       { paneId: 'left', currentPath: null, folderPaths: [] },
     ])
     expect(subscribe).toHaveBeenLastCalledWith(
-      expect.objectContaining({ paneId: 'left', currentPath: 'C:\\root' }),
+      expect.objectContaining({ paneId: 'left', currentPath: TEST_ROOT }),
     )
   })
 
   it('opens, switches (single enumeration), and closes tabs', async () => {
     const listDir = vi.fn(
-      listingsByPath({ 'C:\\root': [folderAt('C:\\root\\Alpha'), folderAt('C:\\root\\Beta')] }),
+      listingsByPath({
+        [TEST_ROOT]: [
+          folderAt(windowsChildPath(TEST_ROOT, 'Alpha')),
+          folderAt(windowsChildPath(TEST_ROOT, 'Beta')),
+        ],
+      }),
     )
     ipc.override('list_dir', listDir)
 
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
-    await usePanesStore.getState().openTabFromPath('left', 'C:\\root\\Alpha')
-    expect(useTabsStore.getState().panes.left.tabs).toHaveLength(2)
-    expect(usePanesStore.getState().panes.left.path).toBe('C:\\root\\Alpha')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
+    await usePanesStore.getState().openTabFromPath('left', windowsChildPath(TEST_ROOT, 'Alpha'))
+    expect(useTabsStore.getState().panes.left.tabs.map((tab) => tab.path)).toEqual([
+      TEST_ROOT,
+      windowsChildPath(TEST_ROOT, 'Alpha'),
+    ])
+    expect(usePanesStore.getState().panes.left.path).toBe(windowsChildPath(TEST_ROOT, 'Alpha'))
 
     const firstTabId = leftTabId()
     listDir.mockClear()
     await usePanesStore.getState().switchTab('left', firstTabId)
     expect(useTabsStore.getState().panes.left.activeTabIndex).toBe(0)
-    expect(listDir).toHaveBeenCalledTimes(1)
+    expect(listDir.mock.calls.map(([request]) => request.path)).toEqual([TEST_ROOT])
 
     // switching to the already-active tab is a no-op activation
     await usePanesStore.getState().switchTab('left', firstTabId)
@@ -669,7 +733,7 @@ describe('panes-store navigation', () => {
 
     const secondTabId = useTabsStore.getState().panes.left.tabs[1].id
     await usePanesStore.getState().closeTab('left', secondTabId)
-    expect(useTabsStore.getState().panes.left.tabs).toHaveLength(1)
+    expect(useTabsStore.getState().panes.left.tabs.map((tab) => tab.id)).toEqual([firstTabId])
   })
 
   it('moves tabs through one lifecycle, reloading only panes with changed active tabs', async () => {
@@ -686,12 +750,13 @@ describe('panes-store navigation', () => {
       destinationPaneId: 'right',
       destinationIndex: 1,
     })
-    expect(listDir).toHaveBeenCalledTimes(1)
+    expect(listDir.mock.calls.map(([request]) => request.path)).toEqual(['C:\\inactive'])
     expect(usePanesStore.getState().activePaneId).toBe('right')
     expect(activeTab('left').id).toBe(first)
     expect(activeTab('right')).toMatchObject({ path: 'C:\\inactive' })
     expect(activeTab('right').id).toMatch(/^right-tab-/)
 
+    const rightInitialPath = tabs.panes.right.tabs[0].path
     listDir.mockClear()
     await usePanesStore.getState().moveTab({
       sourcePaneId: 'right',
@@ -699,7 +764,10 @@ describe('panes-store navigation', () => {
       destinationPaneId: 'left',
       destinationIndex: 1,
     })
-    expect(listDir).toHaveBeenCalledTimes(2)
+    expect(listDir.mock.calls.map(([request]) => request.path)).toEqual([
+      'C:\\inactive',
+      rightInitialPath,
+    ])
     expect(usePanesStore.getState().activePaneId).toBe('left')
     expect(activeTab('left')).toMatchObject({ path: 'C:\\inactive' })
   })
@@ -722,7 +790,7 @@ describe('panes-store navigation', () => {
       kept,
     ])
     expect(activeTab('left').id).toBe(kept)
-    expect(listDir).toHaveBeenCalledTimes(1)
+    expect(listDir.mock.calls.map(([request]) => request.path)).toEqual(['C:\\kept'])
 
     listDir.mockClear()
     await usePanesStore.getState().closeTabsBeside('left', kept, 'left')
@@ -731,51 +799,60 @@ describe('panes-store navigation', () => {
   })
 
   it('keeps locked paths fixed and forks different-path navigation into an unlocked tab', async () => {
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
     const lockedId = leftTabId()
     usePanesStore.getState().setTabLocked('left', lockedId, true)
 
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
-    expect(useTabsStore.getState().panes.left.tabs).toHaveLength(1)
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
+    expect(useTabsStore.getState().panes.left.tabs.map((tab) => tab.id)).toEqual([lockedId])
 
-    await usePanesStore.getState().navigatePane('left', 'C:\\root\\Alpha')
+    await usePanesStore.getState().navigatePane('left', windowsChildPath(TEST_ROOT, 'Alpha'))
     const tabs = useTabsStore.getState().panes.left.tabs
-    expect(tabs).toHaveLength(2)
-    expect(tabs[0]).toMatchObject({ id: lockedId, path: 'C:\\root', locked: true })
-    expect(tabs[1]).toMatchObject({ path: 'C:\\root\\Alpha', locked: false })
+    expect(tabs.map((tab) => ({ path: tab.path, locked: tab.locked }))).toEqual([
+      { path: TEST_ROOT, locked: true },
+      { path: windowsChildPath(TEST_ROOT, 'Alpha'), locked: false },
+    ])
+    expect(tabs[0].id).toBe(lockedId)
 
     await usePanesStore.getState().closeTab('left', lockedId)
-    expect(useTabsStore.getState().panes.left.tabs).toHaveLength(2)
+    expect(useTabsStore.getState().panes.left.tabs.map((tab) => tab.path)).toEqual([
+      TEST_ROOT,
+      windowsChildPath(TEST_ROOT, 'Alpha'),
+    ])
   })
 
   it('forks locked back navigation before mutating the locked tab history', async () => {
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
-    await usePanesStore.getState().navigatePane('left', 'C:\\root\\Alpha')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
+    await usePanesStore.getState().navigatePane('left', windowsChildPath(TEST_ROOT, 'Alpha'))
     const lockedId = leftTabId()
     usePanesStore.getState().setTabLocked('left', lockedId, true)
 
     await usePanesStore.getState().goBack('left')
     const tabs = useTabsStore.getState().panes.left.tabs
-    expect(tabs[0]).toMatchObject({ id: lockedId, path: 'C:\\root\\Alpha', locked: true })
-    expect(tabs[1]).toMatchObject({ path: 'C:\\root', locked: false })
+    expect(tabs[0]).toMatchObject({
+      id: lockedId,
+      path: windowsChildPath(TEST_ROOT, 'Alpha'),
+      locked: true,
+    })
+    expect(tabs[1]).toMatchObject({ path: TEST_ROOT, locked: false })
   })
 
   it('bumps the focus request for the pane a new tab is opened into', async () => {
     expect(usePanesStore.getState().focusRequestId).toBe(0)
     expect(usePanesStore.getState().focusRequestPaneId).toBeNull()
 
-    await usePanesStore.getState().openTabFromPath('right', 'C:\\root')
+    await usePanesStore.getState().openTabFromPath('right', TEST_ROOT)
     expect(usePanesStore.getState().focusRequestId).toBe(1)
     expect(usePanesStore.getState().focusRequestPaneId).toBe('right')
     expect(usePanesStore.getState().activePaneId).toBe('right')
 
-    await usePanesStore.getState().openTabFromPath('left', 'C:\\root\\Alpha')
-    expect(usePanesStore.getState().focusRequestId).toBe(2)
+    await usePanesStore.getState().openTabFromPath('left', windowsChildPath(TEST_ROOT, 'Alpha'))
+    expect(usePanesStore.getState().focusRequestId).toBe(SECOND_FOCUS_REQUEST_ID)
     expect(usePanesStore.getState().focusRequestPaneId).toBe('left')
   })
 
   it('ignores a dir patch for a non-current path', async () => {
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
     const before = usePanesStore.getState().panes.left.entries
     applyLeftWatchPatch('C:\\elsewhere', {
       changed: [{ path: 'C:\\elsewhere\\x', entry: rootFolder('x') }],
@@ -786,7 +863,7 @@ describe('panes-store navigation', () => {
 
   it('binary-inserts a new folder into its sorted slot without re-mapping untouched rows', async () => {
     ipc.override('list_dir', () => ({
-      path: 'C:\\root',
+      path: TEST_ROOT,
       entries: [
         rootFolder('Alpha'),
         rootFolder('Charlie'),
@@ -794,12 +871,12 @@ describe('panes-store navigation', () => {
         rootFile('zebra.txt'),
       ],
     }))
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
     const before = usePanesStore.getState().panes.left.entries
     const alphaRef = before[0]
 
-    applyLeftWatchPatch('C:\\root', {
-      changed: [{ path: 'C:\\root\\Bravo', entry: rootFolder('Bravo') }],
+    applyLeftWatchPatch(TEST_ROOT, {
+      changed: [{ path: windowsChildPath(TEST_ROOT, 'Bravo'), entry: rootFolder('Bravo') }],
       removed: [],
     })
 
@@ -819,35 +896,35 @@ describe('panes-store navigation', () => {
     const listTreeChildren = vi.fn(treeResponder)
     ipc.override('list_tree_children', listTreeChildren)
     setPaneState('left', {
-      path: 'C:\\root',
+      path: TEST_ROOT,
       entries: [rootFolder('Alpha'), rootFolder('Zulu')],
       focusedEntryId: 'Alpha',
     })
     usePanesStore.setState({
       treeNodes: {
-        'C:\\root': treeNode('C:\\root', {
-          children: ['C:\\root\\Alpha', 'C:\\root\\Zulu'],
+        [TEST_ROOT]: treeNode(TEST_ROOT, {
+          children: [windowsChildPath(TEST_ROOT, 'Alpha'), windowsChildPath(TEST_ROOT, 'Zulu')],
           expanded: true,
           loaded: true,
         }),
-        'C:\\root\\Alpha': treeNode('C:\\root\\Alpha'),
-        'C:\\root\\Zulu': treeNode('C:\\root\\Zulu'),
+        [windowsChildPath(TEST_ROOT, 'Alpha')]: treeNode(windowsChildPath(TEST_ROOT, 'Alpha')),
+        [windowsChildPath(TEST_ROOT, 'Zulu')]: treeNode(windowsChildPath(TEST_ROOT, 'Zulu')),
       },
     })
 
-    applyLeftWatchPatch('C:\\root', {
-      changed: [{ path: 'C:\\root\\Bravo', entry: rootFolder('Bravo') }],
+    applyLeftWatchPatch(TEST_ROOT, {
+      changed: [{ path: windowsChildPath(TEST_ROOT, 'Bravo'), entry: rootFolder('Bravo') }],
       removed: [],
     })
 
-    expect(usePanesStore.getState().treeNodes['C:\\root'].children).toEqual([
-      'C:\\root\\Alpha',
-      'C:\\root\\Bravo',
-      'C:\\root\\Zulu',
+    expect(usePanesStore.getState().treeNodes[TEST_ROOT].children).toEqual([
+      windowsChildPath(TEST_ROOT, 'Alpha'),
+      windowsChildPath(TEST_ROOT, 'Bravo'),
+      windowsChildPath(TEST_ROOT, 'Zulu'),
     ])
-    expect(usePanesStore.getState().treeNodes['C:\\root\\Bravo']).toMatchObject({
+    expect(usePanesStore.getState().treeNodes[windowsChildPath(TEST_ROOT, 'Bravo')]).toMatchObject({
       name: 'Bravo',
-      parentPath: 'C:\\root',
+      parentPath: TEST_ROOT,
       loaded: false,
     })
     expect(listTreeChildren).not.toHaveBeenCalled()
@@ -855,45 +932,49 @@ describe('panes-store navigation', () => {
 
   it('removes deleted tree children and their cached descendants from directory patches', () => {
     setPaneState('left', {
-      path: 'C:\\root',
+      path: TEST_ROOT,
       entries: [rootFolder('Alpha')],
       focusedEntryId: 'Alpha',
     })
     usePanesStore.setState({
       treeNodes: {
-        'C:\\root': treeNode('C:\\root', {
-          children: ['C:\\root\\Alpha'],
+        [TEST_ROOT]: treeNode(TEST_ROOT, {
+          children: [windowsChildPath(TEST_ROOT, 'Alpha')],
           expanded: true,
           loaded: true,
         }),
-        'C:\\root\\Alpha': treeNode('C:\\root\\Alpha', {
-          children: ['C:\\root\\Alpha\\Nested'],
+        [windowsChildPath(TEST_ROOT, 'Alpha')]: treeNode(windowsChildPath(TEST_ROOT, 'Alpha'), {
+          children: [windowsChildPath(TEST_ROOT, 'Alpha\\Nested')],
           expanded: true,
           loaded: true,
         }),
-        'C:\\root\\Alpha\\Nested': treeNode('C:\\root\\Alpha\\Nested'),
+        [windowsChildPath(TEST_ROOT, 'Alpha\\Nested')]: treeNode(
+          windowsChildPath(TEST_ROOT, 'Alpha\\Nested'),
+        ),
       },
     })
 
-    applyLeftWatchPatch('C:\\root', {
+    applyLeftWatchPatch(TEST_ROOT, {
       changed: [],
-      removed: ['C:\\root\\Alpha'],
+      removed: [windowsChildPath(TEST_ROOT, 'Alpha')],
     })
 
-    expect(usePanesStore.getState().treeNodes['C:\\root'].children).toEqual([])
-    expect(usePanesStore.getState().treeNodes['C:\\root\\Alpha']).toBeUndefined()
-    expect(usePanesStore.getState().treeNodes['C:\\root\\Alpha\\Nested']).toBeUndefined()
+    expect(usePanesStore.getState().treeNodes[TEST_ROOT].children).toEqual([])
+    expect(usePanesStore.getState().treeNodes[windowsChildPath(TEST_ROOT, 'Alpha')]).toBeUndefined()
+    expect(
+      usePanesStore.getState().treeNodes[windowsChildPath(TEST_ROOT, 'Alpha\\Nested')],
+    ).toBeUndefined()
   })
 
   it('keeps the tree cache untouched for file-only directory patches', () => {
-    setPaneState('left', { path: 'C:\\root', entries: [] })
+    setPaneState('left', { path: TEST_ROOT, entries: [] })
     usePanesStore.setState({
-      treeNodes: { 'C:\\root': treeNode('C:\\root', { expanded: true, loaded: true }) },
+      treeNodes: { [TEST_ROOT]: treeNode(TEST_ROOT, { expanded: true, loaded: true }) },
     })
     const before = usePanesStore.getState().treeNodes
 
-    applyLeftWatchPatch('C:\\root', {
-      changed: [{ path: 'C:\\root\\note.txt', entry: rootFile('note.txt') }],
+    applyLeftWatchPatch(TEST_ROOT, {
+      changed: [{ path: windowsChildPath(TEST_ROOT, 'note.txt'), entry: rootFile('note.txt') }],
       removed: [],
     })
 
@@ -902,13 +983,13 @@ describe('panes-store navigation', () => {
 
   it('inserts a new file after the folders and among the files', async () => {
     ipc.override('list_dir', () => ({
-      path: 'C:\\root',
+      path: TEST_ROOT,
       entries: [rootFolder('Alpha'), rootFile('mango.txt'), rootFile('zebra.txt')],
     }))
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
 
-    applyLeftWatchPatch('C:\\root', {
-      changed: [{ path: 'C:\\root\\nova.txt', entry: rootFile('nova.txt') }],
+    applyLeftWatchPatch(TEST_ROOT, {
+      changed: [{ path: windowsChildPath(TEST_ROOT, 'nova.txt'), entry: rootFile('nova.txt') }],
       removed: [],
     })
 
@@ -922,14 +1003,14 @@ describe('panes-store navigation', () => {
 
   it('applies a rename (remove old + insert new) at the renamed sorted position', async () => {
     ipc.override('list_dir', () => ({
-      path: 'C:\\root',
+      path: TEST_ROOT,
       entries: [rootFolder('Alpha'), rootFolder('Charlie'), rootFile('mango.txt')],
     }))
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
 
-    applyLeftWatchPatch('C:\\root', {
-      changed: [{ path: 'C:\\root\\Delta', entry: rootFolder('Delta') }],
-      removed: ['C:\\root\\Charlie'],
+    applyLeftWatchPatch(TEST_ROOT, {
+      changed: [{ path: windowsChildPath(TEST_ROOT, 'Delta'), entry: rootFolder('Delta') }],
+      removed: [windowsChildPath(TEST_ROOT, 'Charlie')],
     })
 
     expect(usePanesStore.getState().panes.left.entries.map((entry) => entry.name)).toEqual([
@@ -941,13 +1022,18 @@ describe('panes-store navigation', () => {
 
   it('drops a changed entry that no longer matches the pane (now hidden)', async () => {
     ipc.override('list_dir', () => ({
-      path: 'C:\\root',
+      path: TEST_ROOT,
       entries: [rootFolder('Alpha'), rootFolder('Bravo'), rootFolder('Charlie')],
     }))
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
 
-    applyLeftWatchPatch('C:\\root', {
-      changed: [{ path: 'C:\\root\\Bravo', entry: { ...rootFolder('Bravo'), isHidden: true } }],
+    applyLeftWatchPatch(TEST_ROOT, {
+      changed: [
+        {
+          path: windowsChildPath(TEST_ROOT, 'Bravo'),
+          entry: { ...rootFolder('Bravo'), isHidden: true },
+        },
+      ],
       removed: [],
     })
 
@@ -959,14 +1045,14 @@ describe('panes-store navigation', () => {
 
   it('reorders a same-path modify under a non-name sort key (modified)', async () => {
     ipc.override('list_dir', () => ({
-      path: 'C:\\root',
+      path: TEST_ROOT,
       entries: [
         { ...rootFile('a.txt'), modifiedAt: '2024-01-03T00:00:00Z' },
         { ...rootFile('b.txt'), modifiedAt: '2024-01-02T00:00:00Z' },
         { ...rootFile('c.txt'), modifiedAt: '2024-01-01T00:00:00Z' },
       ],
     }))
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
     // Sort by modified: first click yields descending (newest first).
     await usePanesStore.getState().setSort('left', 'modified')
     expect(usePanesStore.getState().panes.left.entries.map((entry) => entry.name)).toEqual([
@@ -976,10 +1062,10 @@ describe('panes-store navigation', () => {
     ])
 
     // c.txt becomes the newest -> it must move to the front.
-    applyLeftWatchPatch('C:\\root', {
+    applyLeftWatchPatch(TEST_ROOT, {
       changed: [
         {
-          path: 'C:\\root\\c.txt',
+          path: windowsChildPath(TEST_ROOT, 'c.txt'),
           entry: { ...rootFile('c.txt'), modifiedAt: '2024-01-09T00:00:00Z' },
         },
       ],
@@ -994,85 +1080,97 @@ describe('panes-store navigation', () => {
   })
 
   it('records history and steps back and forward', async () => {
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
-    await usePanesStore.getState().navigatePane('left', 'C:\\root\\child')
-    expect(usePanesStore.getState().panes.left.history).toEqual(['C:\\root', 'C:\\root\\child'])
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
+    await usePanesStore.getState().navigatePane('left', windowsChildPath(TEST_ROOT, 'child'))
+    expect(usePanesStore.getState().panes.left.history).toEqual([
+      TEST_ROOT,
+      windowsChildPath(TEST_ROOT, 'child'),
+    ])
     expect(usePanesStore.getState().panes.left.historyIndex).toBe(1)
 
     await usePanesStore.getState().goBack('left')
-    expect(usePanesStore.getState().panes.left.path).toBe('C:\\root')
+    expect(usePanesStore.getState().panes.left.path).toBe(TEST_ROOT)
     expect(usePanesStore.getState().panes.left.historyIndex).toBe(0)
 
     await usePanesStore.getState().goForward('left')
-    expect(usePanesStore.getState().panes.left.path).toBe('C:\\root\\child')
+    expect(usePanesStore.getState().panes.left.path).toBe(windowsChildPath(TEST_ROOT, 'child'))
     expect(usePanesStore.getState().panes.left.historyIndex).toBe(1)
   })
 
   it('keeps scroll offsets for history navigation but clears fresh targets', async () => {
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
-    usePanesStore.getState().setScrollPosition('left', 'C:\\root', 120)
-    await usePanesStore.getState().navigatePane('left', 'C:\\root\\child')
-    usePanesStore.getState().setScrollPosition('left', 'C:\\root\\child', 240)
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
+    usePanesStore.getState().setScrollPosition('left', TEST_ROOT, ROOT_SCROLL_OFFSET_PX)
+    await usePanesStore.getState().navigatePane('left', windowsChildPath(TEST_ROOT, 'child'))
+    usePanesStore
+      .getState()
+      .setScrollPosition('left', windowsChildPath(TEST_ROOT, 'child'), CHILD_SCROLL_OFFSET_PX)
 
     await usePanesStore.getState().goBack('left')
-    expect(usePanesStore.getState().panes.left.scrollPositions['C:\\root']).toBe(120)
+    expect(usePanesStore.getState().panes.left.scrollPositions[TEST_ROOT]).toBe(
+      ROOT_SCROLL_OFFSET_PX,
+    )
 
     await usePanesStore.getState().goForward('left')
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
-    expect(usePanesStore.getState().panes.left.scrollPositions['C:\\root']).toBeUndefined()
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
+    expect(usePanesStore.getState().panes.left.scrollPositions[TEST_ROOT]).toBeUndefined()
   })
 
   it('treats back at the start and forward at the end as no-ops', async () => {
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
 
     await usePanesStore.getState().goBack('left')
-    expect(usePanesStore.getState().panes.left.path).toBe('C:\\root')
+    expect(usePanesStore.getState().panes.left.path).toBe(TEST_ROOT)
     expect(usePanesStore.getState().panes.left.historyIndex).toBe(0)
 
     await usePanesStore.getState().goForward('left')
-    expect(usePanesStore.getState().panes.left.path).toBe('C:\\root')
+    expect(usePanesStore.getState().panes.left.path).toBe(TEST_ROOT)
     expect(usePanesStore.getState().panes.left.historyIndex).toBe(0)
   })
 
   it('truncates forward history when navigating after going back', async () => {
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
-    await usePanesStore.getState().navigatePane('left', 'C:\\root\\child')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
+    await usePanesStore.getState().navigatePane('left', windowsChildPath(TEST_ROOT, 'child'))
     await usePanesStore.getState().goBack('left')
-    await usePanesStore.getState().navigatePane('left', 'C:\\root\\other')
+    await usePanesStore.getState().navigatePane('left', windowsChildPath(TEST_ROOT, 'other'))
 
-    expect(usePanesStore.getState().panes.left.history).toEqual(['C:\\root', 'C:\\root\\other'])
+    expect(usePanesStore.getState().panes.left.history).toEqual([
+      TEST_ROOT,
+      windowsChildPath(TEST_ROOT, 'other'),
+    ])
     expect(usePanesStore.getState().panes.left.historyIndex).toBe(1)
   })
 
   it('does not grow history when navigating to the current path', async () => {
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
-    expect(usePanesStore.getState().panes.left.history).toEqual(['C:\\root'])
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
+    expect(usePanesStore.getState().panes.left.history).toEqual([TEST_ROOT])
     expect(usePanesStore.getState().panes.left.historyIndex).toBe(0)
   })
 
   it('resets pane history when a new tab is opened', async () => {
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
-    await usePanesStore.getState().navigatePane('left', 'C:\\root\\child')
-    await usePanesStore.getState().openTabFromPath('left', 'C:\\root\\Alpha')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
+    await usePanesStore.getState().navigatePane('left', windowsChildPath(TEST_ROOT, 'child'))
+    await usePanesStore.getState().openTabFromPath('left', windowsChildPath(TEST_ROOT, 'Alpha'))
 
-    expect(usePanesStore.getState().panes.left.history).toEqual(['C:\\root\\Alpha'])
+    expect(usePanesStore.getState().panes.left.history).toEqual([
+      windowsChildPath(TEST_ROOT, 'Alpha'),
+    ])
     expect(usePanesStore.getState().panes.left.historyIndex).toBe(0)
 
     await usePanesStore.getState().goBack('left')
-    expect(usePanesStore.getState().panes.left.path).toBe('C:\\root\\Alpha')
+    expect(usePanesStore.getState().panes.left.path).toBe(windowsChildPath(TEST_ROOT, 'Alpha'))
   })
 
   it('builds tree children and tolerates listing failures', async () => {
-    await usePanesStore.getState().ensureTreeChildren('C:\\root')
-    expect(usePanesStore.getState().treeNodes['C:\\root'].loaded).toBe(true)
+    await usePanesStore.getState().ensureTreeChildren(TEST_ROOT)
+    expect(usePanesStore.getState().treeNodes[TEST_ROOT].loaded).toBe(true)
 
     await usePanesStore.getState().ensureTreeChildren('C:\\fail')
     expect(usePanesStore.getState().treeNodes['C:\\fail'].loaded).toBe(true)
     expect(usePanesStore.getState().treeNodes['C:\\fail'].children).toEqual([])
 
-    await usePanesStore.getState().toggleTreeNode('C:\\root')
-    expect(usePanesStore.getState().treeNodes['C:\\root'].expanded).toBe(false)
+    await usePanesStore.getState().toggleTreeNode(TEST_ROOT)
+    expect(usePanesStore.getState().treeNodes[TEST_ROOT].expanded).toBe(false)
   })
 
   it('corrects a stale path-derived node name once the real parent listing arrives', async () => {
@@ -1256,7 +1354,7 @@ describe('panes-store navigation', () => {
     usePanesStore.getState().initialize({
       session: {
         activePane: 'left',
-        leftPath: 'C:\\root',
+        leftPath: TEST_ROOT,
         rightPath: 'D:\\work',
       },
       showHiddenFiles: false,
@@ -1282,9 +1380,9 @@ describe('panes-store navigation', () => {
           ...state.treeNodes['C:\\'],
           expanded: true,
           loaded: true,
-          children: ['C:\\root'],
+          children: [TEST_ROOT],
         },
-        'C:\\root': treeNode('C:\\root'),
+        [TEST_ROOT]: treeNode(TEST_ROOT),
       },
     }))
 
@@ -1297,7 +1395,7 @@ describe('panes-store navigation', () => {
 
     expect(usePanesStore.getState().treeRoots).toEqual(['C:\\', 'Y:\\'])
     expect(usePanesStore.getState().treeNodes['C:\\'].expanded).toBe(true)
-    expect(usePanesStore.getState().treeNodes['C:\\root']).toBeDefined()
+    expect(usePanesStore.getState().treeNodes[TEST_ROOT]).toBeDefined()
     expect(usePanesStore.getState().treeNodes['Y:\\'].name).toBe('Archive (Y:)')
     expect(usePanesStore.getState().treeNodes['D:\\']).toBeUndefined()
   })
@@ -1306,22 +1404,26 @@ describe('panes-store navigation', () => {
     const request = vi.fn(() => undefined)
     ipc.override('request_folder_sizes', request)
     ipc.override('list_dir', () => ({
-      path: 'C:\\root',
+      path: TEST_ROOT,
       // Rust is the sort authority for list_dir, so the fixture returns
       // entries already in the order the backend would produce.
       entries: [
-        folderAt('C:\\root\\Alpha'),
-        folderAt('C:\\root\\Bravo'),
-        folderAt('C:\\root\\Charlie'),
-        fileAt('C:\\root\\notes.txt'),
+        folderAt(windowsChildPath(TEST_ROOT, 'Alpha')),
+        folderAt(windowsChildPath(TEST_ROOT, 'Bravo')),
+        folderAt(windowsChildPath(TEST_ROOT, 'Charlie')),
+        fileAt(windowsChildPath(TEST_ROOT, 'notes.txt')),
       ],
     }))
     usePanesStore.setState({ folderSizeIndexStatus: EVERYTHING_INDEX_READY })
 
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
 
     expect(request).toHaveBeenCalledWith({
-      paths: ['C:\\root\\Alpha', 'C:\\root\\Bravo', 'C:\\root\\Charlie'],
+      paths: [
+        windowsChildPath(TEST_ROOT, 'Alpha'),
+        windowsChildPath(TEST_ROOT, 'Bravo'),
+        windowsChildPath(TEST_ROOT, 'Charlie'),
+      ],
       mode: 'auto',
     })
   })
@@ -1331,7 +1433,7 @@ describe('panes-store navigation', () => {
     ipc.override('request_folder_sizes', request)
     usePanesStore.setState({ folderSizeIndexStatus: EVERYTHING_INDEX_UNAVAILABLE })
 
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
 
     expect(request).not.toHaveBeenCalled()
   })
@@ -1340,13 +1442,16 @@ describe('panes-store navigation', () => {
     const request = vi.fn(() => undefined)
     ipc.override('request_folder_sizes', request)
     ipc.override('list_dir', () => ({
-      path: 'C:\\root',
-      entries: [folderAt('C:\\root\\Alpha'), folderAt('C:\\root\\Beta')],
+      path: TEST_ROOT,
+      entries: [
+        folderAt(windowsChildPath(TEST_ROOT, 'Alpha')),
+        folderAt(windowsChildPath(TEST_ROOT, 'Beta')),
+      ],
     }))
     usePanesStore.setState({ folderSizeIndexStatus: EVERYTHING_INDEX_READY })
     useConfigStore.getState().hydrate({ ...useConfigStore.getState(), autoFolderSize: false })
 
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
 
     expect(request).not.toHaveBeenCalled()
   })
@@ -1355,14 +1460,17 @@ describe('panes-store navigation', () => {
     const request = vi.fn(() => undefined)
     ipc.override('request_folder_sizes', request)
     ipc.override('list_dir', () => ({
-      path: 'C:\\root',
-      entries: [folderAt('C:\\root\\Alpha'), folderAt('C:\\root\\Beta')],
+      path: TEST_ROOT,
+      entries: [
+        folderAt(windowsChildPath(TEST_ROOT, 'Alpha')),
+        folderAt(windowsChildPath(TEST_ROOT, 'Beta')),
+      ],
     }))
     usePanesStore.setState({ folderSizeIndexStatus: EVERYTHING_INDEX_READY })
 
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
     expect(request).toHaveBeenCalledWith({
-      paths: ['C:\\root\\Alpha', 'C:\\root\\Beta'],
+      paths: [windowsChildPath(TEST_ROOT, 'Alpha'), windowsChildPath(TEST_ROOT, 'Beta')],
       mode: 'auto',
     })
 
@@ -1372,13 +1480,13 @@ describe('panes-store navigation', () => {
 
     usePanesStore.getState().applySizeStates([
       {
-        path: 'C:\\root\\Alpha',
+        path: windowsChildPath(TEST_ROOT, 'Alpha'),
         state: 'ready',
         source: 'everything',
         sizeBytes: 12,
       },
       {
-        path: 'C:\\root\\Beta',
+        path: windowsChildPath(TEST_ROOT, 'Beta'),
         state: 'na',
         source: 'everything',
         sizeBytes: null,
@@ -1394,17 +1502,20 @@ describe('panes-store navigation', () => {
     const request = vi.fn(() => undefined)
     ipc.override('request_folder_sizes', request)
     ipc.override('list_dir', () => ({
-      path: 'C:\\root',
-      entries: [folderAt('C:\\root\\Alpha')],
+      path: TEST_ROOT,
+      entries: [folderAt(windowsChildPath(TEST_ROOT, 'Alpha'))],
     }))
     usePanesStore.setState({ folderSizeIndexStatus: EVERYTHING_INDEX_READY })
 
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
-    expect(request).toHaveBeenCalledWith({ paths: ['C:\\root\\Alpha'], mode: 'auto' })
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
+    expect(request).toHaveBeenCalledWith({
+      paths: [windowsChildPath(TEST_ROOT, 'Alpha')],
+      mode: 'auto',
+    })
 
     usePanesStore.getState().applySizeStates([
       {
-        path: 'C:\\root\\Alpha',
+        path: windowsChildPath(TEST_ROOT, 'Alpha'),
         state: 'error',
         source: 'everything',
         sizeBytes: null,
@@ -1421,19 +1532,29 @@ describe('panes-store navigation', () => {
     ipc.override('request_folder_sizes', request)
     ipc.override('list_dir', (payload) => ({
       path: payload.path,
-      entries: Array.from({ length: payload.path === 'C:\\many' ? 501 : 500 }, (_, index) =>
-        folderAt(`${payload.path}\\dir-${index}`),
+      entries: Array.from(
+        {
+          length:
+            payload.path === 'C:\\many' ? OVER_EAGER_SIZE_FOLDER_LIMIT : EAGER_SIZE_FOLDER_LIMIT,
+        },
+        (_, index) => folderAt(`${payload.path}\\dir-${index}`),
       ),
     }))
     usePanesStore.setState({ folderSizeIndexStatus: EVERYTHING_INDEX_READY })
 
     // Exactly 500 folders is still eagerly sized.
     await usePanesStore.getState().navigatePane('left', 'C:\\few')
-    expect(request).toHaveBeenCalledTimes(1)
-    expect(request).toHaveBeenCalledWith({
-      paths: Array.from({ length: 500 }, (_, index) => `C:\\few\\dir-${index}`),
-      mode: 'auto',
-    })
+    expect(request.mock.calls).toEqual([
+      [
+        {
+          paths: Array.from(
+            { length: EAGER_SIZE_FOLDER_LIMIT },
+            (_, index) => `C:\\few\\dir-${index}`,
+          ),
+          mode: 'auto',
+        },
+      ],
+    ])
 
     // 501 folders crosses the limit, so auto-sizing is suppressed for the pane.
     request.mockClear()
@@ -1447,42 +1568,63 @@ describe('panes-store navigation', () => {
     ipc.override('request_folder_sizes', () => undefined)
     ipc.override(
       'list_dir',
-      listingsByPath({ 'C:\\root': [folderAt('C:\\root\\Alpha'), folderAt('C:\\root\\Beta')] }),
+      listingsByPath({
+        [TEST_ROOT]: [
+          folderAt(windowsChildPath(TEST_ROOT, 'Alpha')),
+          folderAt(windowsChildPath(TEST_ROOT, 'Beta')),
+        ],
+      }),
     )
     usePanesStore.setState({ folderSizeIndexStatus: EVERYTHING_INDEX_READY })
 
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
-    expect(usePanesStore.getState().pendingSizeRequests['C:\\root\\Alpha']).toBe(true)
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
+    expect(usePanesStore.getState().pendingSizeRequests[windowsChildPath(TEST_ROOT, 'Alpha')]).toBe(
+      true,
+    )
 
     // Alpha is actively calculating; cancellation should drop its transient state.
-    usePanesStore
-      .getState()
-      .applySizeStates([
-        { path: 'C:\\root\\Alpha', state: 'calculating', source: 'everything', sizeBytes: null },
-      ])
+    usePanesStore.getState().applySizeStates([
+      {
+        path: windowsChildPath(TEST_ROOT, 'Alpha'),
+        state: 'calculating',
+        source: 'everything',
+        sizeBytes: null,
+      },
+    ])
 
-    await usePanesStore.getState().navigatePane('left', 'C:\\root\\child')
+    await usePanesStore.getState().navigatePane('left', windowsChildPath(TEST_ROOT, 'child'))
 
-    expect(cancel).toHaveBeenCalledWith({ paths: ['C:\\root\\Alpha', 'C:\\root\\Beta'] })
-    expect(usePanesStore.getState().pendingSizeRequests['C:\\root\\Alpha']).toBeFalsy()
-    expect(usePanesStore.getState().pendingSizeRequests['C:\\root\\Beta']).toBeFalsy()
-    expect(usePanesStore.getState().sizeStates['C:\\root\\Alpha']).toBeUndefined()
+    expect(cancel).toHaveBeenCalledWith({
+      paths: [windowsChildPath(TEST_ROOT, 'Alpha'), windowsChildPath(TEST_ROOT, 'Beta')],
+    })
+    expect(
+      usePanesStore.getState().pendingSizeRequests[windowsChildPath(TEST_ROOT, 'Alpha')],
+    ).toBeFalsy()
+    expect(
+      usePanesStore.getState().pendingSizeRequests[windowsChildPath(TEST_ROOT, 'Beta')],
+    ).toBeFalsy()
+    expect(
+      usePanesStore.getState().sizeStates[windowsChildPath(TEST_ROOT, 'Alpha')],
+    ).toBeUndefined()
   })
 
   it('leaves size jobs running for a folder still shown in the other pane', async () => {
     const cancel = vi.fn((payload: { paths: string[] }) => ({ cancelled: payload.paths.length }))
     ipc.override('cancel_sizes', cancel)
     ipc.override('request_folder_sizes', () => undefined)
-    ipc.override('list_dir', listingsByPath({ 'C:\\root': [folderAt('C:\\root\\Alpha')] }))
+    ipc.override(
+      'list_dir',
+      listingsByPath({ [TEST_ROOT]: [folderAt(windowsChildPath(TEST_ROOT, 'Alpha'))] }),
+    )
     usePanesStore.setState({ folderSizeIndexStatus: EVERYTHING_INDEX_READY })
 
     // Both panes land on C:\root, so Alpha is shared.
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
-    await usePanesStore.getState().navigatePane('right', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
+    await usePanesStore.getState().navigatePane('right', TEST_ROOT)
 
     // Leaving C:\root in the left pane must not cancel Alpha — the right pane
     // still shows it.
-    await usePanesStore.getState().navigatePane('left', 'C:\\root\\child')
+    await usePanesStore.getState().navigatePane('left', windowsChildPath(TEST_ROOT, 'child'))
     expect(cancel).not.toHaveBeenCalled()
   })
 
@@ -1497,8 +1639,15 @@ describe('panes-store navigation', () => {
     expect(usePanesStore.getState().showHiddenFiles).toBe(true)
     expect(saveConfig).toHaveBeenCalled()
     // Both panes reloaded with the new visibility flag.
-    expect(listDir).toHaveBeenCalledWith(expect.objectContaining({ showHidden: true }))
-    expect(listDir.mock.calls.length).toBeGreaterThanOrEqual(2)
+    expect(
+      listDir.mock.calls.map(([request]) => ({
+        path: request.path,
+        showHidden: request.showHidden,
+      })),
+    ).toEqual([
+      { path: usePanesStore.getState().panes.left.path, showHidden: true },
+      { path: usePanesStore.getState().panes.right.path, showHidden: true },
+    ])
 
     // Setting the same value again is a no-op (no extra reloads).
     listDir.mockClear()
@@ -1526,8 +1675,10 @@ describe('panes-store navigation', () => {
     await withFakeTimers(async () => {
       const save = echoSavedSession()
       schedulePersistSession('left')
-      await vi.advanceTimersByTimeAsync(250)
-      expect(save).toHaveBeenCalledOnce()
+      await vi.advanceTimersByTimeAsync(FILTER_AND_SESSION_DEBOUNCE_MS)
+      expect(save.mock.calls).toEqual([
+        [{ session: expect.objectContaining({ activePane: 'left' }) }],
+      ])
     })
   })
 })
@@ -1535,27 +1686,29 @@ describe('panes-store navigation', () => {
 describe('panes-store icons', () => {
   it('patches an entry with the resolved icon and clears the pending request', async () => {
     ipc.override('list_dir', () => ({
-      path: 'C:\\root',
-      entries: [fileAt('C:\\root\\installer.exe')],
+      path: TEST_ROOT,
+      entries: [fileAt(windowsChildPath(TEST_ROOT, 'installer.exe'))],
     }))
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
 
     usePanesStore.setState({
-      pendingIconRequests: { 'C:\\root\\installer.exe': true },
+      pendingIconRequests: { [windowsChildPath(TEST_ROOT, 'installer.exe')]: true },
     })
 
     usePanesStore.getState().applyIconStates([
       {
-        path: 'C:\\root\\installer.exe',
+        path: windowsChildPath(TEST_ROOT, 'installer.exe'),
         iconDataUrl: ICON_DATA_URL,
       },
     ])
 
     const entry = usePanesStore
       .getState()
-      .panes.left.entries.find((item) => item.path === 'C:\\root\\installer.exe')
+      .panes.left.entries.find((item) => item.path === windowsChildPath(TEST_ROOT, 'installer.exe'))
     expect(entry?.iconDataUrl).toBe(ICON_DATA_URL)
-    expect(usePanesStore.getState().pendingIconRequests['C:\\root\\installer.exe']).toBeUndefined()
+    expect(
+      usePanesStore.getState().pendingIconRequests[windowsChildPath(TEST_ROOT, 'installer.exe')],
+    ).toBeUndefined()
   })
 
   it('hydrates a later pane from the resolved icon cache for the same path', async () => {
@@ -1566,22 +1719,26 @@ describe('panes-store icons', () => {
       entries: [fileAt(`${payload.path}\\installer.exe`)],
     }))
 
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
     usePanesStore.getState().applyIconStates([
       {
-        path: 'C:\\root\\installer.exe',
+        path: windowsChildPath(TEST_ROOT, 'installer.exe'),
         iconDataUrl: ICON_DATA_URL,
       },
     ])
 
-    await usePanesStore.getState().navigatePane('right', 'C:\\root')
+    await usePanesStore.getState().navigatePane('right', TEST_ROOT)
 
     const rightEntry = usePanesStore
       .getState()
-      .panes.right.entries.find((item) => item.path === 'C:\\root\\installer.exe')
+      .panes.right.entries.find(
+        (item) => item.path === windowsChildPath(TEST_ROOT, 'installer.exe'),
+      )
     expect(rightEntry?.iconDataUrl).toBe(ICON_DATA_URL)
 
-    await usePanesStore.getState().requestVisibleIcons('right', ['C:\\root\\installer.exe'])
+    await usePanesStore
+      .getState()
+      .requestVisibleIcons('right', [windowsChildPath(TEST_ROOT, 'installer.exe')])
     expect(request).not.toHaveBeenCalled()
   })
 
@@ -1589,31 +1746,37 @@ describe('panes-store icons', () => {
     const request = vi.fn(() => undefined)
     ipc.override('request_icons', request)
     ipc.override('list_dir', () => ({
-      path: 'C:\\root',
+      path: TEST_ROOT,
       entries: [
-        folderAt('C:\\root\\Alpha'),
-        fileAt('C:\\root\\installer.exe'),
-        fileAt('C:\\root\\readme.txt'),
+        folderAt(windowsChildPath(TEST_ROOT, 'Alpha')),
+        fileAt(windowsChildPath(TEST_ROOT, 'installer.exe')),
+        fileAt(windowsChildPath(TEST_ROOT, 'readme.txt')),
       ],
     }))
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
 
     await usePanesStore
       .getState()
       .requestVisibleIcons('left', [
-        'C:\\root\\Alpha',
-        'C:\\root\\installer.exe',
-        'C:\\root\\readme.txt',
+        windowsChildPath(TEST_ROOT, 'Alpha'),
+        windowsChildPath(TEST_ROOT, 'installer.exe'),
+        windowsChildPath(TEST_ROOT, 'readme.txt'),
       ])
 
     expect(request).toHaveBeenCalledWith({
-      paths: ['C:\\root\\installer.exe', 'C:\\root\\readme.txt'],
+      paths: [
+        windowsChildPath(TEST_ROOT, 'installer.exe'),
+        windowsChildPath(TEST_ROOT, 'readme.txt'),
+      ],
     })
 
     request.mockClear()
     await usePanesStore
       .getState()
-      .requestVisibleIcons('left', ['C:\\root\\installer.exe', 'C:\\root\\readme.txt'])
+      .requestVisibleIcons('left', [
+        windowsChildPath(TEST_ROOT, 'installer.exe'),
+        windowsChildPath(TEST_ROOT, 'readme.txt'),
+      ])
     expect(request).not.toHaveBeenCalled()
   })
 
@@ -1621,19 +1784,21 @@ describe('panes-store icons', () => {
     const request = vi.fn(() => undefined)
     ipc.override('request_icons', request)
     ipc.override('list_dir', () => ({
-      path: 'C:\\root',
-      entries: [fileAt('C:\\root\\installer.exe')],
+      path: TEST_ROOT,
+      entries: [fileAt(windowsChildPath(TEST_ROOT, 'installer.exe'))],
     }))
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
 
     usePanesStore.getState().applyIconStates([
       {
-        path: 'C:\\root\\installer.exe',
+        path: windowsChildPath(TEST_ROOT, 'installer.exe'),
         iconDataUrl: ICON_DATA_URL,
       },
     ])
 
-    await usePanesStore.getState().requestVisibleIcons('left', ['C:\\root\\installer.exe'])
+    await usePanesStore
+      .getState()
+      .requestVisibleIcons('left', [windowsChildPath(TEST_ROOT, 'installer.exe')])
     expect(request).not.toHaveBeenCalled()
   })
 
@@ -1645,40 +1810,46 @@ describe('panes-store icons', () => {
     const request = vi.fn(() => undefined)
     ipc.override('request_icons', request)
     ipc.override('list_dir', () => ({
-      path: 'C:\\root',
-      entries: [fileAt('C:\\root\\readme.txt')],
+      path: TEST_ROOT,
+      entries: [fileAt(windowsChildPath(TEST_ROOT, 'readme.txt'))],
     }))
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
 
-    await usePanesStore.getState().requestVisibleIcons('left', ['C:\\root\\readme.txt'])
-    expect(request).toHaveBeenCalledTimes(1)
+    await usePanesStore
+      .getState()
+      .requestVisibleIcons('left', [windowsChildPath(TEST_ROOT, 'readme.txt')])
+    expect(request.mock.calls).toEqual([[{ paths: [windowsChildPath(TEST_ROOT, 'readme.txt')] }]])
 
     usePanesStore.getState().applyIconStates([
       {
-        path: 'C:\\root\\readme.txt',
+        path: windowsChildPath(TEST_ROOT, 'readme.txt'),
         iconDataUrl: null,
       },
     ])
     expect(
       usePanesStore
         .getState()
-        .panes.left.entries.find((entry) => entry.path === 'C:\\root\\readme.txt')?.iconDataUrl,
+        .panes.left.entries.find(
+          (entry) => entry.path === windowsChildPath(TEST_ROOT, 'readme.txt'),
+        )?.iconDataUrl,
     ).toBeNull()
 
     // Simulate the effect re-firing (e.g. because the entries array reference
     // changed) any number of times: the path must stay resolved.
-    for (let attempt = 0; attempt < 5; attempt += 1) {
-      await usePanesStore.getState().requestVisibleIcons('left', ['C:\\root\\readme.txt'])
+    for (let attempt = 0; attempt < REPEATED_ICON_REQUEST_ATTEMPTS; attempt += 1) {
+      await usePanesStore
+        .getState()
+        .requestVisibleIcons('left', [windowsChildPath(TEST_ROOT, 'readme.txt')])
     }
-    expect(request).toHaveBeenCalledTimes(1)
+    expect(request.mock.calls).toEqual([[{ paths: [windowsChildPath(TEST_ROOT, 'readme.txt')] }]])
   })
 
   it('applyIconStates is a no-op for an empty batch', async () => {
     ipc.override('list_dir', () => ({
-      path: 'C:\\root',
-      entries: [fileAt('C:\\root\\a.exe')],
+      path: TEST_ROOT,
+      entries: [fileAt(windowsChildPath(TEST_ROOT, 'a.exe'))],
     }))
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
 
     const panesBefore = usePanesStore.getState().panes
     const resolvedIconPathsBefore = usePanesStore.getState().resolvedIconPaths
@@ -1690,74 +1861,84 @@ describe('panes-store icons', () => {
 
   it('applyIconStates batches an entire buffered burst into one panes update, patching every matched entry', async () => {
     ipc.override('list_dir', () => ({
-      path: 'C:\\root',
-      entries: [fileAt('C:\\root\\a.exe'), fileAt('C:\\root\\b.exe')],
+      path: TEST_ROOT,
+      entries: [
+        fileAt(windowsChildPath(TEST_ROOT, 'a.exe')),
+        fileAt(windowsChildPath(TEST_ROOT, 'b.exe')),
+      ],
     }))
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
 
     usePanesStore.getState().applyIconStates([
-      { path: 'C:\\root\\a.exe', iconDataUrl: 'data:image/png;base64,aaa' },
-      { path: 'C:\\root\\b.exe', iconDataUrl: 'data:image/png;base64,bbb' },
+      { path: windowsChildPath(TEST_ROOT, 'a.exe'), iconDataUrl: 'data:image/png;base64,aaa' },
+      { path: windowsChildPath(TEST_ROOT, 'b.exe'), iconDataUrl: 'data:image/png;base64,bbb' },
     ])
 
     const entries = usePanesStore.getState().panes.left.entries
-    expect(entries.find((entry) => entry.path === 'C:\\root\\a.exe')?.iconDataUrl).toBe(
-      'data:image/png;base64,aaa',
-    )
-    expect(entries.find((entry) => entry.path === 'C:\\root\\b.exe')?.iconDataUrl).toBe(
-      'data:image/png;base64,bbb',
-    )
+    expect(
+      entries.find((entry) => entry.path === windowsChildPath(TEST_ROOT, 'a.exe'))?.iconDataUrl,
+    ).toBe('data:image/png;base64,aaa')
+    expect(
+      entries.find((entry) => entry.path === windowsChildPath(TEST_ROOT, 'b.exe'))?.iconDataUrl,
+    ).toBe('data:image/png;base64,bbb')
   })
 
   it('applyIconStates skips a matched entry whose icon is already identical, still updating an unrelated matched entry', async () => {
     ipc.override('list_dir', () => ({
-      path: 'C:\\root',
-      entries: [fileAt('C:\\root\\a.exe'), fileAt('C:\\root\\b.exe')],
+      path: TEST_ROOT,
+      entries: [
+        fileAt(windowsChildPath(TEST_ROOT, 'a.exe')),
+        fileAt(windowsChildPath(TEST_ROOT, 'b.exe')),
+      ],
     }))
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
 
     usePanesStore
       .getState()
-      .applyIconStates([{ path: 'C:\\root\\a.exe', iconDataUrl: 'data:image/png;base64,aaa' }])
+      .applyIconStates([
+        { path: windowsChildPath(TEST_ROOT, 'a.exe'), iconDataUrl: 'data:image/png;base64,aaa' },
+      ])
     const entriesAfterFirst = usePanesStore.getState().panes.left.entries
 
     // Re-sending the identical icon for `a.exe` alongside a genuinely new
     // icon for `b.exe` must still patch `b.exe` while leaving `a.exe`'s
     // entry object untouched (exercises the per-event no-op continue).
     usePanesStore.getState().applyIconStates([
-      { path: 'C:\\root\\a.exe', iconDataUrl: 'data:image/png;base64,aaa' },
-      { path: 'C:\\root\\b.exe', iconDataUrl: 'data:image/png;base64,bbb' },
+      { path: windowsChildPath(TEST_ROOT, 'a.exe'), iconDataUrl: 'data:image/png;base64,aaa' },
+      { path: windowsChildPath(TEST_ROOT, 'b.exe'), iconDataUrl: 'data:image/png;base64,bbb' },
     ])
 
     const entriesAfterSecond = usePanesStore.getState().panes.left.entries
-    expect(entriesAfterSecond.find((entry) => entry.path === 'C:\\root\\a.exe')).toBe(
-      entriesAfterFirst.find((entry) => entry.path === 'C:\\root\\a.exe'),
-    )
-    expect(entriesAfterSecond.find((entry) => entry.path === 'C:\\root\\b.exe')?.iconDataUrl).toBe(
-      'data:image/png;base64,bbb',
-    )
+    expect(
+      entriesAfterSecond.find((entry) => entry.path === windowsChildPath(TEST_ROOT, 'a.exe')),
+    ).toBe(entriesAfterFirst.find((entry) => entry.path === windowsChildPath(TEST_ROOT, 'a.exe')))
+    expect(
+      entriesAfterSecond.find((entry) => entry.path === windowsChildPath(TEST_ROOT, 'b.exe'))
+        ?.iconDataUrl,
+    ).toBe('data:image/png;base64,bbb')
   })
 
   it('applyIconStates leaves the panes reference untouched when no buffered path matches any entry (FR7)', async () => {
     ipc.override('list_dir', () => ({
-      path: 'C:\\root',
-      entries: [fileAt('C:\\root\\a.exe')],
+      path: TEST_ROOT,
+      entries: [fileAt(windowsChildPath(TEST_ROOT, 'a.exe'))],
     }))
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
 
     const panesBefore = usePanesStore.getState().panes
 
-    usePanesStore
-      .getState()
-      .applyIconStates([
-        { path: 'C:\\root\\does-not-exist.exe', iconDataUrl: 'data:image/png;base64,zzz' },
-      ])
+    usePanesStore.getState().applyIconStates([
+      {
+        path: windowsChildPath(TEST_ROOT, 'does-not-exist.exe'),
+        iconDataUrl: 'data:image/png;base64,zzz',
+      },
+    ])
 
     expect(usePanesStore.getState().panes).toBe(panesBefore)
     // Still recorded in the resolved-icon cache so this path is never re-requested.
-    expect(usePanesStore.getState().resolvedIconPaths['C:\\root\\does-not-exist.exe']).toBe(
-      'data:image/png;base64,zzz',
-    )
+    expect(
+      usePanesStore.getState().resolvedIconPaths[windowsChildPath(TEST_ROOT, 'does-not-exist.exe')],
+    ).toBe('data:image/png;base64,zzz')
   })
 })
 
@@ -1771,7 +1952,7 @@ describe('panes-store v2 directory sessions', () => {
       }),
     )
 
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
     expect(usePanesStore.getState().panes.left.loading).toBe(false)
     expect(usePanesStore.getState().panes.left.entries.map((entry) => entry.name)).toEqual([
       'Alpha',
@@ -1802,16 +1983,22 @@ describe('panes-store v2 directory sessions', () => {
       page: { pageIndex: request.pageIndex, entries: pageTwoEntries },
     }))
 
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
 
     const entries = usePanesStore.getState().panes.left.entries
-    expect(entries).toHaveLength(totalRows)
-    expect(entries.slice(0, 3).map((entry) => entry.name)).toEqual([
+    expect(entries.map((entry) => entry.name)).toEqual([
+      ...pageOneEntries.map((entry) => entry.name),
+      ...pageTwoEntries.map((entry) => entry.name),
+    ])
+    expect(entries.slice(0, FIRST_PAGE_PREVIEW_COUNT).map((entry) => entry.name)).toEqual([
       'Page0-0',
       'Page0-1',
       'Page0-2',
     ])
-    expect(entries.slice(-2).map((entry) => entry.name)).toEqual(['Page1-Alpha', 'Page1-Bravo'])
+    expect(entries.slice(-SECOND_PAGE_TAIL_COUNT).map((entry) => entry.name)).toEqual([
+      'Page1-Alpha',
+      'Page1-Bravo',
+    ])
   })
 
   it('keeps the current rows visible while a watcher replacement view loads', async () => {
@@ -1831,12 +2018,12 @@ describe('panes-store v2 directory sessions', () => {
     )
     ipc.override('get_directory_session_range', () => replacementRange.promise)
 
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
     usePanesStore.getState().applySessionPatch({
       mode: 'replaceView',
       paneId: 'left',
       tabId: leftTabId(),
-      path: 'C:\\root',
+      path: TEST_ROOT,
       previousBaseline: previousBaseline,
       nextBaseline: nextBaseline,
       totalRows: next.length,
@@ -1864,7 +2051,7 @@ describe('panes-store v2 directory sessions', () => {
   it('ignores sort actions while a session begin is still pending', async () => {
     const pendingBegin = createDeferred<BeginNavigationResponse>()
     ipc.override('begin_directory_session', () => pendingBegin.promise)
-    void usePanesStore.getState().navigatePane('left', 'C:\\root')
+    void usePanesStore.getState().navigatePane('left', TEST_ROOT)
     await vi.waitFor(() => expect(usePanesStore.getState().panes.left.loading).toBe(true))
 
     await usePanesStore.getState().setSort('left', 'items')
@@ -1884,8 +2071,17 @@ describe('panes-store v2 directory sessions', () => {
     )
     setPaneState('left', { sortKey: 'items', sortDirection: 'desc' })
 
-    void usePanesStore.getState().navigatePane('left', 'C:\\root')
-    await vi.waitFor(() => expect(sortActiveItems).toHaveBeenCalledOnce())
+    void usePanesStore.getState().navigatePane('left', TEST_ROOT)
+    await vi.waitFor(() =>
+      expect(sortActiveItems.mock.calls).toEqual([
+        [
+          expect.objectContaining({
+            context: expect.objectContaining({ path: TEST_ROOT }),
+            sortDirection: 'desc',
+          }),
+        ],
+      ]),
+    )
 
     const requestId = await vi.waitFor(() => {
       const currentRequestId = usePanesStore.getState().panes.left.listRequestId
@@ -1894,8 +2090,8 @@ describe('panes-store v2 directory sessions', () => {
     })
     pendingSort.resolve({
       kind: 'ready',
-      context: { paneId: 'left', tabId: leftTabId(), requestId: requestId, path: 'C:\\root' },
-      path: 'C:\\root',
+      context: { paneId: 'left', tabId: leftTabId(), requestId: requestId, path: TEST_ROOT },
+      path: TEST_ROOT,
       entries: [rootFolder('Zulu'), rootFolder('Alpha')],
     })
     await vi.waitFor(() =>
@@ -1915,19 +2111,19 @@ describe('panes-store v2 directory sessions', () => {
     )
     usePanesStore.setState({ folderSizeIndexStatus: EVERYTHING_INDEX_READY })
 
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
     const tabId = leftTabId()
     const requestId = usePanesStore.getState().panes.left.listRequestId
 
     await vi.waitFor(() => {
       expect(setTabWatch).toHaveBeenCalledWith(
         expect.objectContaining({
-          target: expect.objectContaining({ path: 'C:\\root' }),
-          seedReference: { tabId: tabId, requestId: requestId, path: 'C:\\root' },
+          target: expect.objectContaining({ path: TEST_ROOT }),
+          seedReference: { tabId: tabId, requestId: requestId, path: TEST_ROOT },
         }),
       )
       expect(requestFolderSizes).toHaveBeenCalledWith({
-        paths: ['C:\\root\\Alpha', 'C:\\root\\Bravo'],
+        paths: [windowsChildPath(TEST_ROOT, 'Alpha'), windowsChildPath(TEST_ROOT, 'Bravo')],
         mode: 'auto',
       })
     })
@@ -1947,7 +2143,7 @@ describe('panes-store v2 directory sessions', () => {
     )
     setPaneState('left', { sortKey: 'size', sortDirection: 'desc' })
 
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
 
     expect(usePanesStore.getState().panes.left.entries.map((entry) => entry.name)).toEqual([
       'huge.bin',
@@ -1968,13 +2164,13 @@ describe('panes-store v2 directory sessions', () => {
         ),
     )
 
-    const firstNavigation = usePanesStore.getState().navigatePane('left', 'C:\\root')
+    const firstNavigation = usePanesStore.getState().navigatePane('left', TEST_ROOT)
     await Promise.resolve()
     await usePanesStore.getState().navigatePane('left', 'C:\\other')
     staleBegin.resolve(
       beginSessionResponse({
         tabId: leftTabId(),
-        path: 'C:\\root',
+        path: TEST_ROOT,
         entries: [rootFolder('Stale')],
       }),
     )
@@ -1998,7 +2194,7 @@ describe('panes-store v2 directory sessions', () => {
         ),
     )
 
-    const firstNavigation = usePanesStore.getState().navigatePane('left', 'C:\\root')
+    const firstNavigation = usePanesStore.getState().navigatePane('left', TEST_ROOT)
     await Promise.resolve()
     await usePanesStore.getState().navigatePane('left', 'C:\\other')
     staleBegin.reject(new Error('Stale failure'))
@@ -2016,13 +2212,13 @@ describe('panes-store v2 directory sessions', () => {
 describe('panes-store passive item counts', () => {
   it('requests only visible unknown-count directories within the bounded cap', async () => {
     const requestVisibleItemCounts = spyOnCommand('request_visible_item_counts')
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
 
     setPaneState('left', {
       entries: [
-        ...Array.from({ length: 205 }, (_, index) => directoryEntry(`C:\\root\\Dir${index}`)),
-        fileAt('C:\\root\\readme.txt'),
-        directoryEntry('C:\\root\\Known', { itemCount: 4 }),
+        ...Array.from({ length: 205 }, (_, index) => directoryEntry(`${TEST_ROOT}\\Dir${index}`)),
+        fileAt(windowsChildPath(TEST_ROOT, 'readme.txt')),
+        directoryEntry(windowsChildPath(TEST_ROOT, 'Known'), { itemCount: 4 }),
       ],
     })
 
@@ -2033,27 +2229,30 @@ describe('panes-store passive item counts', () => {
       .getState()
       .requestVisibleItemCounts('left', { startIndex: 0, endIndex: 204, viewportCount: 204 })
 
-    expect(requestVisibleItemCounts).toHaveBeenCalledOnce()
-    expect(requestVisibleItemCounts).toHaveBeenCalledWith({
-      context: expect.objectContaining({
-        paneId: 'left',
-        tabId: expect.any(String),
-        requestId: expect.any(Number),
-        path: 'C:\\root',
-      }),
-      paths: Array.from({ length: 200 }, (_, index) => `C:\\root\\Dir${index}`),
-    })
+    expect(requestVisibleItemCounts.mock.calls).toEqual([
+      [
+        {
+          context: expect.objectContaining({
+            paneId: 'left',
+            tabId: expect.any(String),
+            requestId: expect.any(Number),
+            path: TEST_ROOT,
+          }),
+          paths: Array.from({ length: 200 }, (_, index) => `${TEST_ROOT}\\Dir${index}`),
+        },
+      ],
+    ])
   })
 
   it('applies current item-count events without reordering rows or changing focus', async () => {
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
     setPaneState('left', {
       entries: [
-        directoryEntry('C:\\root\\Zulu'),
-        directoryEntry('C:\\root\\Alpha'),
-        fileAt('C:\\root\\file.txt'),
+        directoryEntry(windowsChildPath(TEST_ROOT, 'Zulu')),
+        directoryEntry(windowsChildPath(TEST_ROOT, 'Alpha')),
+        fileAt(windowsChildPath(TEST_ROOT, 'file.txt')),
       ],
-      focusedEntryId: 'C:\\root\\Alpha',
+      focusedEntryId: windowsChildPath(TEST_ROOT, 'Alpha'),
     })
 
     const beforeOrder = usePanesStore.getState().panes.left.entries.map((entry) => entry.name)
@@ -2063,8 +2262,8 @@ describe('panes-store passive item counts', () => {
       {
         context: { paneId: 'left', tabId: tabId, requestId: listRequestId, path: path },
         results: [
-          { path: 'C:\\root\\Alpha', itemCount: 2 },
-          { path: 'C:\\root\\Zulu', itemCount: 7 },
+          { path: windowsChildPath(TEST_ROOT, 'Alpha'), itemCount: 2 },
+          { path: windowsChildPath(TEST_ROOT, 'Zulu'), itemCount: 7 },
         ],
         done: true,
       },
@@ -2072,16 +2271,20 @@ describe('panes-store passive item counts', () => {
 
     const pane = usePanesStore.getState().panes.left
     expect(pane.entries.map((entry) => entry.name)).toEqual(beforeOrder)
-    expect(pane.entries.find((entry) => entry.path === 'C:\\root\\Alpha')?.itemCount).toBe(2)
-    expect(pane.entries.find((entry) => entry.path === 'C:\\root\\Zulu')?.itemCount).toBe(7)
-    expect(pane.focusedEntryId).toBe('C:\\root\\Alpha')
+    expect(
+      pane.entries.find((entry) => entry.path === windowsChildPath(TEST_ROOT, 'Alpha'))?.itemCount,
+    ).toBe(ALPHA_ITEM_COUNT)
+    expect(
+      pane.entries.find((entry) => entry.path === windowsChildPath(TEST_ROOT, 'Zulu'))?.itemCount,
+    ).toBe(ZULU_ITEM_COUNT)
+    expect(pane.focusedEntryId).toBe(windowsChildPath(TEST_ROOT, 'Alpha'))
   })
 
   it('re-arms passive counts after a watcher patch invalidates a known directory count', async () => {
     const requestVisibleItemCounts = spyOnCommand('request_visible_item_counts')
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
     setPaneState('left', {
-      entries: [directoryEntry('C:\\root\\Alpha')],
+      entries: [directoryEntry(windowsChildPath(TEST_ROOT, 'Alpha'))],
     })
 
     await usePanesStore.getState().requestVisibleItemCounts('left', visibleRows(0, 0))
@@ -2090,44 +2293,58 @@ describe('panes-store passive item counts', () => {
     usePanesStore.getState().applyItemCountEvents([
       {
         context: { paneId: 'left', tabId: tabId, requestId: pane.listRequestId, path: pane.path },
-        results: [{ path: 'C:\\root\\Alpha', itemCount: 2 }],
+        results: [{ path: windowsChildPath(TEST_ROOT, 'Alpha'), itemCount: 2 }],
         done: true,
       },
     ])
     usePanesStore.getState().applyDirPatch({
       tabId: tabId,
-      path: 'C:\\root',
+      path: TEST_ROOT,
       reason: 'watch',
-      changed: [{ path: 'C:\\root\\Alpha', entry: directoryEntry('C:\\root\\Alpha') }],
+      changed: [
+        {
+          path: windowsChildPath(TEST_ROOT, 'Alpha'),
+          entry: directoryEntry(windowsChildPath(TEST_ROOT, 'Alpha')),
+        },
+      ],
       removed: [],
     })
 
     await usePanesStore.getState().requestVisibleItemCounts('left', visibleRows(0, 0))
-    expect(requestVisibleItemCounts).toHaveBeenCalledTimes(2)
+    expect(requestVisibleItemCounts.mock.calls.map(([request]) => request.paths)).toEqual([
+      [windowsChildPath(TEST_ROOT, 'Alpha')],
+      [windowsChildPath(TEST_ROOT, 'Alpha')],
+    ])
   })
 
   it('retries a cancelled passive path after fast viewport supersession', async () => {
     const requestVisibleItemCounts = spyOnCommand('request_visible_item_counts')
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
     setPaneState('left', {
-      entries: [directoryEntry('C:\\root\\Alpha'), directoryEntry('C:\\root\\Bravo')],
+      entries: [
+        directoryEntry(windowsChildPath(TEST_ROOT, 'Alpha')),
+        directoryEntry(windowsChildPath(TEST_ROOT, 'Bravo')),
+      ],
     })
 
     await usePanesStore.getState().requestVisibleItemCounts('left', visibleRows(0, 0))
     await usePanesStore.getState().requestVisibleItemCounts('left', visibleRows(1, 1))
     await usePanesStore.getState().requestVisibleItemCounts('left', visibleRows(0, 0))
 
-    expect(requestVisibleItemCounts).toHaveBeenCalledTimes(3)
     const requestedPaths = requestVisibleItemCounts.mock.calls.map(([request]) => request.paths)
-    expect(requestedPaths).toEqual([['C:\\root\\Alpha'], ['C:\\root\\Bravo'], ['C:\\root\\Alpha']])
+    expect(requestedPaths).toEqual([
+      [windowsChildPath(TEST_ROOT, 'Alpha')],
+      [windowsChildPath(TEST_ROOT, 'Bravo')],
+      [windowsChildPath(TEST_ROOT, 'Alpha')],
+    ])
   })
 
   it('does not request passive counts while an explicit Items sort is counting', async () => {
     const requestVisibleItemCounts = spyOnCommand('request_visible_item_counts')
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
     setPaneState('left', {
       itemsSortStatus: 'counting',
-      entries: [directoryEntry('C:\\root\\Alpha')],
+      entries: [directoryEntry(windowsChildPath(TEST_ROOT, 'Alpha'))],
     })
 
     await usePanesStore.getState().requestVisibleItemCounts('left', visibleRows(0, 0))
@@ -2144,9 +2361,9 @@ describe('panes-store passive item counts', () => {
   })
 
   it('ignores stale item-count events when tab, request, or path context no longer matches', async () => {
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
     setPaneState('left', {
-      entries: [directoryEntry('C:\\root\\Alpha')],
+      entries: [directoryEntry(windowsChildPath(TEST_ROOT, 'Alpha'))],
     })
 
     const pane = usePanesStore.getState().panes.left
@@ -2159,7 +2376,7 @@ describe('panes-store passive item counts', () => {
           requestId: pane.listRequestId + 1,
           path: pane.path,
         },
-        results: [{ path: 'C:\\root\\Alpha', itemCount: 1 }],
+        results: [{ path: windowsChildPath(TEST_ROOT, 'Alpha'), itemCount: 1 }],
         done: true,
       },
       {
@@ -2169,7 +2386,7 @@ describe('panes-store passive item counts', () => {
           requestId: pane.listRequestId,
           path: pane.path,
         },
-        results: [{ path: 'C:\\root\\Alpha', itemCount: 2 }],
+        results: [{ path: windowsChildPath(TEST_ROOT, 'Alpha'), itemCount: 2 }],
         done: true,
       },
       {
@@ -2179,7 +2396,7 @@ describe('panes-store passive item counts', () => {
           requestId: pane.listRequestId,
           path: 'C:\\other',
         },
-        results: [{ path: 'C:\\root\\Alpha', itemCount: 3 }],
+        results: [{ path: windowsChildPath(TEST_ROOT, 'Alpha'), itemCount: 3 }],
         done: true,
       },
     ])
@@ -2196,32 +2413,39 @@ describe('panes-store active items sort', () => {
         paneId: 'left',
         tabId: leftTabId(),
         requestId: usePanesStore.getState().panes.left.listRequestId,
-        path: 'C:\\root',
+        path: TEST_ROOT,
       },
-      path: 'C:\\root',
+      path: TEST_ROOT,
       entries: [
-        directoryEntry('C:\\root\\Zulu', { itemCount: 7 }),
-        directoryEntry('C:\\root\\Alpha', { itemCount: 2 }),
-        fileAt('C:\\root\\file.txt'),
+        directoryEntry(windowsChildPath(TEST_ROOT, 'Zulu'), { itemCount: 7 }),
+        directoryEntry(windowsChildPath(TEST_ROOT, 'Alpha'), { itemCount: 2 }),
+        fileAt(windowsChildPath(TEST_ROOT, 'file.txt')),
       ],
     }))
     ipc.override('sort_active_items', sortActiveItems)
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
     setPaneState('left', {
       entries: [
-        directoryEntry('C:\\root\\Alpha'),
-        directoryEntry('C:\\root\\Zulu'),
-        fileAt('C:\\root\\file.txt'),
+        directoryEntry(windowsChildPath(TEST_ROOT, 'Alpha')),
+        directoryEntry(windowsChildPath(TEST_ROOT, 'Zulu')),
+        fileAt(windowsChildPath(TEST_ROOT, 'file.txt')),
       ],
-      focusedEntryId: 'C:\\root\\Alpha',
+      focusedEntryId: windowsChildPath(TEST_ROOT, 'Alpha'),
     })
 
     await usePanesStore.getState().setSort('left', 'items')
 
     const pane = usePanesStore.getState().panes.left
-    expect(sortActiveItems).toHaveBeenCalledOnce()
+    expect(sortActiveItems.mock.calls).toEqual([
+      [
+        expect.objectContaining({
+          context: expect.objectContaining({ path: TEST_ROOT }),
+          sortDirection: 'desc',
+        }),
+      ],
+    ])
     expect(pane.entries.map((entry) => entry.name)).toEqual(['Zulu', 'Alpha', 'file.txt'])
-    expect(pane.focusedEntryId).toBe('C:\\root\\Alpha')
+    expect(pane.focusedEntryId).toBe(windowsChildPath(TEST_ROOT, 'Alpha'))
     expect(pane.itemsSortStatus).toBe('complete')
   })
 
@@ -2247,9 +2471,9 @@ describe('panes-store active items sort', () => {
           ],
         })),
     )
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
     setPaneState('left', {
-      entries: [directoryEntry('C:\\root\\Alpha')],
+      entries: [directoryEntry(windowsChildPath(TEST_ROOT, 'Alpha'))],
     })
 
     const startingPane = usePanesStore.getState().panes.left
@@ -2263,10 +2487,10 @@ describe('panes-store active items sort', () => {
         paneId: 'left',
         tabId: startingTabId,
         requestId: startingPane.listRequestId,
-        path: 'C:\\root',
+        path: TEST_ROOT,
       },
-      path: 'C:\\root',
-      entries: [directoryEntry('C:\\root\\Zulu', { itemCount: 9 })],
+      path: TEST_ROOT,
+      entries: [directoryEntry(windowsChildPath(TEST_ROOT, 'Zulu'), { itemCount: 9 })],
     })
     await sortPromise
 
@@ -2287,7 +2511,7 @@ describe('panes-store active items sort', () => {
         .mockImplementationOnce(() => oldestSort.promise)
         .mockImplementationOnce(() => newestSort.promise),
     )
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
     const pane = usePanesStore.getState().panes.left
     const tabId = leftTabId()
     const first = usePanesStore.getState().setSort('left', 'items')
@@ -2300,7 +2524,7 @@ describe('panes-store active items sort', () => {
       kind: 'ready',
       context: { paneId: 'left', tabId: tabId, requestId: pane.listRequestId, path: pane.path },
       path: pane.path,
-      entries: [directoryEntry('C:\\root\\Newest', { itemCount: 2 })],
+      entries: [directoryEntry(windowsChildPath(TEST_ROOT, 'Newest'), { itemCount: 2 })],
     })
     await Promise.resolve()
     oldestSort.reject(new Error('old request failed'))
@@ -2318,28 +2542,38 @@ describe('panes-store active items sort', () => {
         paneId: 'left',
         tabId: leftTabId(),
         requestId: usePanesStore.getState().panes.left.listRequestId,
-        path: 'C:\\root',
+        path: TEST_ROOT,
       },
-      path: 'C:\\root',
+      path: TEST_ROOT,
       entries: [
-        directoryEntry('C:\\root\\Newer', { itemCount: 11 }),
-        directoryEntry('C:\\root\\Older', { itemCount: 3 }),
+        directoryEntry(windowsChildPath(TEST_ROOT, 'Newer'), { itemCount: 11 }),
+        directoryEntry(windowsChildPath(TEST_ROOT, 'Older'), { itemCount: 3 }),
       ],
     }))
     ipc.override('sort_active_items', sortActiveItems)
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
     await usePanesStore.getState().setSort('left', 'items')
     sortActiveItems.mockClear()
 
     await usePanesStore.getState().reloadPane('left')
-    expect(sortActiveItems).toHaveBeenCalledTimes(1)
+    expect(sortActiveItems.mock.calls).toEqual([
+      [expect.objectContaining({ context: expect.objectContaining({ path: TEST_ROOT }) })],
+    ])
 
-    applyLeftWatchPatch('C:\\root', {
-      changed: [{ path: 'C:\\root\\Draft', entry: directoryEntry('C:\\root\\Draft') }],
+    applyLeftWatchPatch(TEST_ROOT, {
+      changed: [
+        {
+          path: windowsChildPath(TEST_ROOT, 'Draft'),
+          entry: directoryEntry(windowsChildPath(TEST_ROOT, 'Draft')),
+        },
+      ],
       removed: [],
     })
     await Promise.resolve()
-    expect(sortActiveItems).toHaveBeenCalledTimes(2)
+    expect(sortActiveItems.mock.calls).toEqual([
+      [expect.objectContaining({ context: expect.objectContaining({ path: TEST_ROOT }) })],
+      [expect.objectContaining({ context: expect.objectContaining({ path: TEST_ROOT }) })],
+    ])
     expect(usePanesStore.getState().panes.left.itemsSortStatus).toBe('counting')
   })
 
@@ -2349,16 +2583,19 @@ describe('panes-store active items sort', () => {
     })
     ipc.override('sort_active_items', sortActiveItems)
     await withFakeTimers(async () => {
-      await usePanesStore.getState().navigatePane('left', 'C:\\root')
+      await usePanesStore.getState().navigatePane('left', TEST_ROOT)
       setPaneState('left', {
         sortKey: 'items',
         sortDirection: 'desc',
         itemsSortStatus: 'idle',
-        entries: [directoryEntry('C:\\root\\Alpha'), directoryEntry('C:\\root\\Zulu')],
+        entries: [
+          directoryEntry(windowsChildPath(TEST_ROOT, 'Alpha')),
+          directoryEntry(windowsChildPath(TEST_ROOT, 'Zulu')),
+        ],
       })
 
       usePanesStore.getState().setFilterDraft('left', 'Al')
-      await vi.advanceTimersByTimeAsync(250)
+      await vi.advanceTimersByTimeAsync(FILTER_AND_SESSION_DEBOUNCE_MS)
 
       const pane = usePanesStore.getState().panes.left
       expect(sortActiveItems).toHaveBeenCalled()
@@ -2392,13 +2629,16 @@ describe('panes-store search reveals and recent folders', () => {
   })
 
   it('carries the reveal through a locked tab and into a new tab', async () => {
-    await usePanesStore.getState().navigatePane('left', 'C:\\root')
+    await usePanesStore.getState().navigatePane('left', TEST_ROOT)
     const lockedId = leftTabId()
     usePanesStore.getState().setTabLocked('left', lockedId, true)
     await usePanesStore
       .getState()
       .navigatePane('left', 'C:\\work', { revealPath: 'C:\\work\\report.docx' })
-    expect(useTabsStore.getState().panes.left.tabs).toHaveLength(2)
+    expect(useTabsStore.getState().panes.left.tabs.map((tab) => tab.path)).toEqual([
+      TEST_ROOT,
+      'C:\\work',
+    ])
     expect(useSelectionStore.getState().selections.left.selectedIds).toEqual([
       'C:\\work\\report.docx',
     ])
@@ -2417,7 +2657,7 @@ describe('panes-store search reveals and recent folders', () => {
       const saveSession = echoSavedSession()
       await usePanesStore.getState().navigatePane('left', 'C:\\one')
       await usePanesStore.getState().navigatePane('left', 'C:\\two')
-      await vi.advanceTimersByTimeAsync(250)
+      await vi.advanceTimersByTimeAsync(FILTER_AND_SESSION_DEBOUNCE_MS)
       expect(useRecentFoldersStore.getState().folders).toEqual(['C:\\two', 'C:\\one'])
       expect(saveSession).toHaveBeenLastCalledWith({
         session: expect.objectContaining({ recentFolders: ['C:\\two', 'C:\\one'] }),

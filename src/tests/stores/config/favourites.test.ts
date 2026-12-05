@@ -13,8 +13,11 @@ function favourites(paths: string[], favouriteNames: Record<string, string> = {}
 
 describe('favourites transitions', () => {
   it('adds a new favourite at a clamped index and ignores duplicates', () => {
+    const outOfBoundsNegativeIndex = -4
     expect(withAddedFavourite(favourites(['/a']), '/b')).toEqual({ favourites: ['/a', '/b'] })
-    expect(withAddedFavourite(favourites(['/a']), '/b', -4)).toEqual({ favourites: ['/b', '/a'] })
+    expect(withAddedFavourite(favourites(['/a']), '/b', outOfBoundsNegativeIndex)).toEqual({
+      favourites: ['/b', '/a'],
+    })
     expect(withAddedFavourite(favourites(['/a']), '/a')).toBeNull()
   })
 
@@ -39,7 +42,10 @@ describe('favourites transitions', () => {
 
   it('reorders relative to the drop slot and ignores no-op moves', () => {
     const state = favourites(['/a', '/b', '/c'])
-    expect(withReorderedFavourite(state, '/a', 3)).toEqual({ favourites: ['/b', '/c', '/a'] })
+    const endSlotIndex = 3
+    expect(withReorderedFavourite(state, '/a', endSlotIndex)).toEqual({
+      favourites: ['/b', '/c', '/a'],
+    })
     expect(withReorderedFavourite(state, '/c', 0)).toEqual({ favourites: ['/c', '/a', '/b'] })
     expect(withReorderedFavourite(state, '/a', 1)).toBeNull()
     expect(withReorderedFavourite(state, '/zz', 0)).toBeNull()

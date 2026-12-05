@@ -2,6 +2,11 @@ import { virtualListHeight, virtualRowsOrFallback, visibleRowCount } from '@/lib
 
 const ROW_HEIGHT = 10
 const FALLBACK_LIMIT = 3
+const MEASURED_WITH_TRAILING_HEIGHT = 54
+const ESTIMATED_LIST_HEIGHT = 20
+const VIEWPORT_HEIGHT_PX = 95
+const FITTING_ROW_COUNT = 9
+const TINY_VIEWPORT_HEIGHT_PX = 4
 
 describe('virtualRowsOrFallback', () => {
   it('returns the measured rows once the virtualizer has measured', () => {
@@ -53,12 +58,14 @@ describe('virtualListHeight', () => {
 
   it('prefers the measured height and adds the trailing gap', () => {
     expect(virtualListHeight({ measuredHeight: 50, rowCount: 2, estimated: 20, trailing: 4 })).toBe(
-      54,
+      MEASURED_WITH_TRAILING_HEIGHT,
     )
   })
 
   it('falls back to the estimate while unmeasured', () => {
-    expect(virtualListHeight({ measuredHeight: 0, rowCount: 2, estimated: 20 })).toBe(20)
+    expect(
+      virtualListHeight({ measuredHeight: 0, rowCount: 2, estimated: ESTIMATED_LIST_HEIGHT }),
+    ).toBe(ESTIMATED_LIST_HEIGHT)
   })
 })
 
@@ -70,11 +77,13 @@ describe('visibleRowCount', () => {
   }
 
   it('counts the whole rows that fit in the viewport', () => {
-    expect(visibleRowCount(scrollElementWithHeight(95), ROW_HEIGHT)).toBe(9)
+    expect(visibleRowCount(scrollElementWithHeight(VIEWPORT_HEIGHT_PX), ROW_HEIGHT)).toBe(
+      FITTING_ROW_COUNT,
+    )
   })
 
   it('never reports fewer than one row', () => {
-    expect(visibleRowCount(scrollElementWithHeight(4), ROW_HEIGHT)).toBe(1)
+    expect(visibleRowCount(scrollElementWithHeight(TINY_VIEWPORT_HEIGHT_PX), ROW_HEIGHT)).toBe(1)
     expect(visibleRowCount(null, ROW_HEIGHT)).toBe(1)
   })
 })

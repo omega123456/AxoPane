@@ -22,18 +22,16 @@ describe('ParentRow', () => {
 
     const row = screen.getByRole('row', { name: 'Go to parent folder' })
     await user.click(row)
-    expect(onPointerDown).toHaveBeenCalledOnce()
-    expect(onFocus).toHaveBeenCalledOnce()
-    expect(onActivate).toHaveBeenCalledOnce()
-    expect(onActivate).toHaveBeenLastCalledWith(expect.any(Number))
+    expect(onPointerDown.mock.calls).toEqual([[]])
+    expect(onFocus.mock.calls).toEqual([[]])
+    expect(onActivate.mock.calls).toEqual([[expect.any(Number)]])
 
     // Keyboard-synthesized clicks (detail 0) never join click pairing.
     fireEvent.click(row, { detail: 0 })
-    expect(onActivate).toHaveBeenCalledOnce()
+    expect(onActivate.mock.calls).toEqual([[expect.any(Number)]])
 
     fireEvent.keyDown(row, { key: 'Enter' })
-    expect(onActivate).toHaveBeenCalledTimes(2)
-    expect(onActivate).toHaveBeenLastCalledWith()
+    expect(onActivate.mock.calls).toEqual([[expect.any(Number)], []])
   })
 
   it('renders without the active focus ring when inactive', () => {

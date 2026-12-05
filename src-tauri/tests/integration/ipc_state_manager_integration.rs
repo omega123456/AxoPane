@@ -13,7 +13,7 @@ use crate::common::trash::isolated_fake_trash;
 use crate::common::wait::{WAIT_TIMEOUT, wait_for_value};
 use crate::common::watch::{set_watch, watch_target};
 
-use crate::common::LEFT_PANE;
+use crate::common::{FIXTURE_NETWORK_ROOT, LEFT_PANE, RIGHT_PANE};
 use axopane_lib::ipc::commands;
 use axopane_lib::ipc::types::{
     AddIndexExclusionRequest, CancelSizeRequest, CancelSizesRequest, CreateEntryRequest,
@@ -50,7 +50,8 @@ fn commands_round_trip_config_through_persistence() {
     let fixture = tempdir().expect("temp dir");
 
     let shell = commands::get_initial_shell();
-    assert_eq!(shell.panes.len(), 2);
+    let pane_ids: Vec<&str> = shell.panes.iter().map(|pane| pane.id.as_str()).collect();
+    assert_eq!(pane_ids, vec![LEFT_PANE, RIGHT_PANE]);
 
     let initial_config = commands::load_config(as_state(&persistence));
     assert_eq!(initial_config.theme, "system");
@@ -78,7 +79,7 @@ fn commands_round_trip_session_through_persistence() {
     let root = fixture.path();
 
     let saved_session = Session {
-        active_pane: "right".to_string(),
+        active_pane: RIGHT_PANE.to_string(),
         left_path: path_text(&root.join("left")),
         right_path: path_text(&root.join("right")),
         left: None,
@@ -114,7 +115,12 @@ fn commands_cover_filesystem_entry_lifecycle() {
     assert_eq!(file.name, "todo.txt");
 
     let listing = commands::list_dir(list_request(root, true)).expect("list dir");
-    assert_eq!(listing.entries.len(), 2);
+    let entry_names: Vec<&str> = listing
+        .entries
+        .iter()
+        .map(|entry| entry.name.as_str())
+        .collect();
+    assert_eq!(entry_names, vec!["Docs", "todo.txt"]);
 
     let renamed = commands::rename_entry(axopane_lib::ipc::types::RenameEntryRequest {
         path: path_text(&root.join("todo.txt")),
@@ -214,10 +220,7 @@ fn auto_sizing_without_an_available_index_calculates_the_size() {
 }
 
 fn fixture_network_root() -> String {
-    if cfg!(windows) {
-        return "Z:\\".to_string();
-    }
-    "/Volumes/fixture-network".to_string()
+    FIXTURE_NETWORK_ROOT.to_string()
 }
 
 #[test]

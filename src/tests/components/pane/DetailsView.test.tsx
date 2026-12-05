@@ -7,14 +7,19 @@ import { usePanesStore } from '@/stores/panes-store'
 import type { PaneState } from '@/types/pane'
 import { fileRowActions } from '@/tests/utils/file-row-actions'
 import { directoryEntry, fileEntry } from '@/tests/utils/entry-fixtures'
+import { TEST_ROOT, windowsChildPath } from '@/tests/utils/fixture-constants'
 import { resetAppStores } from '@/tests/utils/stores'
 
 const ENTRY_DATES = { modifiedAt: '2026-06-20T14:05:09Z', createdAt: '2026-06-01T09:00:00Z' }
 const FOLDER_ITEM_COUNT = 3
 const FOLDER_INDEX = 0
+const FALLBACK_ENTRY_COUNT = 200
+const FALLBACK_VISIBLE_ENTRIES = 29
+const HORIZONTAL_SCROLL_PX = 48
+const DOUBLE_CLICK_DETAIL = 2
 
 function entry(index: number): DirectoryEntry {
-  const path = `C:\\root\\Entry ${index}.txt`
+  const path = windowsChildPath(TEST_ROOT, `Entry ${index}.txt`)
   const identity = { id: `entry-${index}`, ...ENTRY_DATES }
   if (index === FOLDER_INDEX) {
     return directoryEntry(path, { ...identity, itemCount: FOLDER_ITEM_COUNT })
@@ -25,7 +30,7 @@ function entry(index: number): DirectoryEntry {
 function pane(entries: DirectoryEntry[] = [entry(0), entry(1)]): PaneState {
   return {
     ...usePanesStore.getState().panes.left,
-    path: 'C:\\root',
+    path: TEST_ROOT,
     entries: entries,
     focusedEntryId: null,
   }
@@ -78,10 +83,16 @@ describe('DetailsView', () => {
   })
 
   it('keeps the unmeasured virtualized fallback bounded and reports entry-only visible ranges', async () => {
-    const entries = Array.from({ length: 200 }, (_, index) => entry(index))
+    const entries = Array.from({ length: FALLBACK_ENTRY_COUNT }, (_, index) => entry(index))
     const { onVisibleRangeChange } = renderDetails({ pane: pane(entries) })
 
-    expect(screen.getAllByRole('row')).toHaveLength(30)
+    const expectedRowNames = [
+      'Go to parent folder',
+      ...Array.from({ length: FALLBACK_VISIBLE_ENTRIES }, (_, index) => `Entry ${index}.txt`),
+    ]
+    expect(
+      screen.getAllByRole('row').map((row) => row.getAttribute('aria-label') ?? row.textContent),
+    ).toEqual(expectedRowNames.map((name) => expect.stringContaining(name)))
     await waitFor(() => expect(onVisibleRangeChange).toHaveBeenCalled())
     expect(onVisibleRangeChange.mock.calls.at(-1)).toEqual([
       { startIndex: 0, endIndex: 28, viewportCount: 29 },
@@ -94,9 +105,9 @@ describe('DetailsView', () => {
     const header = screen.getByTestId('file-pane-header-scroll-left')
     const content = screen.getByTestId('file-pane-scroll-left').firstElementChild as HTMLDivElement
     const horizontalScroll = screen.getByTestId('file-pane-horizontal-scroll-left')
-    fireEvent.scroll(horizontalScroll, { target: { scrollLeft: 48 } })
+    fireEvent.scroll(horizontalScroll, { target: { scrollLeft: HORIZONTAL_SCROLL_PX } })
 
-    expect(header.scrollLeft).toBe(48)
+    expect(header.scrollLeft).toBe(HORIZONTAL_SCROLL_PX)
     expect(content.style.transform).toBe('translateX(-48px)')
   })
 
@@ -110,11 +121,11 @@ describe('DetailsView', () => {
 
     fireEvent.click(row)
     fireEvent.contextMenu(row)
-    fireEvent.doubleClick(row, { detail: 2 })
+    fireEvent.doubleClick(row, { detail: DOUBLE_CLICK_DETAIL })
     expect(onClick.mock.calls[0][0]).toBe('entry-1')
     expect(onContextMenu.mock.calls[0][0]).toBe('entry-1')
     expect(onActivate.mock.calls[0][0]).toBe('entry-1')
-    expect(onActivate.mock.calls[0][1]).toBe(2)
+    expect(onActivate.mock.calls[0][1]).toBe(DOUBLE_CLICK_DETAIL)
     expect(onActivate.mock.calls[0][2]).toEqual(expect.any(Number))
 
     rerender(
@@ -142,6 +153,6 @@ describe('DetailsView', () => {
       />,
     )
     fireEvent.click(screen.getByRole('row', { name: /Entry 1.txt/ }))
-    expect(onClick).toHaveBeenCalledTimes(2)
+    expect(onClick.mock.calls.map(([entryId]) => entryId)).toEqual(['entry-1', 'entry-1'])
   })
 })

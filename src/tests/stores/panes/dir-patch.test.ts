@@ -37,18 +37,19 @@ describe('dir patch', () => {
       filterApplied: 'a',
       entries: [fileEntry('/root/a1'), fileEntry('/root/a3'), fileEntry('/root/a4')],
     })
+    const updatedSizeBytes = 5
     const event = patch({
       removed: ['/root/a4'],
       changed: [
         { path: '/root/a2', entry: fileEntry('/root/a2') },
-        { path: '/root/a2', entry: fileEntry('/root/a2', { sizeBytes: 5 }) },
+        { path: '/root/a2', entry: fileEntry('/root/a2', { sizeBytes: updatedSizeBytes }) },
         { path: '/root/b', entry: fileEntry('/root/b') },
         { path: '/root/hidden-a', entry: fileEntry('/root/hidden-a', { isHidden: true }) },
       ],
     })
     const entries = patchEntries(pane, event, PATCH_STATE)
     expect(entries?.map((entry) => entry.path)).toEqual(['/root/a1', '/root/a2', '/root/a3'])
-    expect(entries?.[1].sizeBytes).toBe(5)
+    expect(entries?.[1].sizeBytes).toBe(updatedSizeBytes)
     expect(patchEntries(pane, patch({ path: '/elsewhere' }), PATCH_STATE)).toBeNull()
   })
 
@@ -106,7 +107,8 @@ describe('dir patch', () => {
     const outcome = dirPatchOutcome(state, event, { paneId: 'left', activeTabId: TAB_ID })
     expect(outcome.kind).toBe('applied')
     if (outcome.kind !== 'applied') return
-    expect(outcome.entryCount).toBe(2)
+    const expectedEntryCount = 2
+    expect(outcome.entryCount).toBe(expectedEntryCount)
     expect(outcome.next.panes?.left.focusedEntryId).toBe('/root/a')
     expect(outcome.next.treeNodes?.['/root'].children).toEqual(['/root/dir'])
   })

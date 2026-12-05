@@ -6,6 +6,21 @@ import {
 } from '@/lib/tree-sticky'
 import type { TreeNodes } from '@/stores/panes/pane-state'
 import { treeNode, treeOf } from '@/tests/utils/tree-fixtures'
+import {
+  COLLAPSED_VISIBLE_COUNT,
+  deepFoldHiddenRow,
+  deepFoldPrefixRows,
+  EXPANDED_DEPTH_FIRST_ROWS,
+  FOLD_HEAD_COUNT,
+  FOLD_PREVIEW_ROW_COUNT,
+  FOLD_TAIL_START,
+  FOLDED_TWO_LEVEL_ROWS,
+  NEAREST_STICKY_FOLDERS,
+  REVEALED_ROOT_TWO_LEVEL_ROWS,
+  SIX_LEVELS,
+  TEN_LEVELS,
+  TWO_LEVELS,
+} from './tree-sticky.expected'
 
 describe('buildStickyChain', () => {
   it('returns an empty chain when there is no active path', () => {
@@ -66,12 +81,7 @@ describe('flattenVisibleTree', () => {
       treeNode('C:\\cc', { parentPath: 'C:\\', children: [], expanded: false }),
     )
 
-    expect(flattenVisibleTree(treeNodes, 'C:\\')).toEqual([
-      { kind: 'node', path: 'C:\\', depth: 0 },
-      { kind: 'node', path: 'C:\\aa', depth: 1 },
-      { kind: 'node', path: 'C:\\aa\\bb', depth: 2 },
-      { kind: 'node', path: 'C:\\cc', depth: 1 },
-    ])
+    expect(flattenVisibleTree(treeNodes, 'C:\\')).toEqual(EXPANDED_DEPTH_FIRST_ROWS)
   })
 
   it('does not include descendants under collapsed nodes', () => {
@@ -155,15 +165,11 @@ function foldOf(chain: string[], overrides: Partial<TreeFoldState> = {}): TreeFo
 
 describe('flattenVisibleTree folding', () => {
   it('shows each path folder followed by one other-folders row per level', () => {
-    const { chain, treeNodes } = pathTree(2)
+    const { chain, treeNodes } = pathTree(TWO_LEVELS)
 
-    expect(flattenVisibleTree(treeNodes, 'C:\\', { fold: foldOf(chain) })).toEqual([
-      { kind: 'node', path: 'C:\\', depth: 0 },
-      { kind: 'node', path: 'C:\\p1', depth: 1 },
-      { kind: 'node', path: 'C:\\p1\\p2', depth: 2 },
-      { kind: 'fold-siblings', parentPath: 'C:\\p1', count: 2, depth: 2 },
-      { kind: 'fold-siblings', parentPath: 'C:\\', count: 2, depth: 1 },
-    ])
+    expect(flattenVisibleTree(treeNodes, 'C:\\', { fold: foldOf(chain) })).toEqual(
+      FOLDED_TWO_LEVEL_ROWS,
+    )
   })
 
   it('omits the other-folders row when the path folder has no siblings', () => {
@@ -179,21 +185,16 @@ describe('flattenVisibleTree folding', () => {
   })
 
   it('lists every child of a revealed path folder and keeps folding below it', () => {
-    const { chain, treeNodes } = pathTree(2)
+    const { chain, treeNodes } = pathTree(TWO_LEVELS)
     const fold = foldOf(chain, { revealedSiblings: new Set(['C:\\']) })
 
-    expect(flattenVisibleTree(treeNodes, 'C:\\', { fold: fold })).toEqual([
-      { kind: 'node', path: 'C:\\', depth: 0 },
-      { kind: 'node', path: 'C:\\a', depth: 1 },
-      { kind: 'node', path: 'C:\\p1', depth: 1 },
-      { kind: 'node', path: 'C:\\p1\\p2', depth: 2 },
-      { kind: 'fold-siblings', parentPath: 'C:\\p1', count: 2, depth: 2 },
-      { kind: 'node', path: 'C:\\z', depth: 1 },
-    ])
+    expect(flattenVisibleTree(treeNodes, 'C:\\', { fold: fold })).toEqual(
+      REVEALED_ROOT_TWO_LEVEL_ROWS,
+    )
   })
 
   it('walks every child when the next path folder is not among the loaded children', () => {
-    const { chain, treeNodes } = pathTree(2)
+    const { chain, treeNodes } = pathTree(TWO_LEVELS)
     treeNodes['C:\\'] = { ...treeNodes['C:\\'], children: ['C:\\a', 'C:\\z'] }
 
     expect(flattenVisibleTree(treeNodes, 'C:\\', { fold: foldOf(chain) })).toEqual([
@@ -223,20 +224,14 @@ describe('flattenVisibleTree folding', () => {
   })
 
   it('folds the middle of a path deeper than six levels into one row', () => {
-    const { chain, treeNodes } = pathTree(10)
+    const { chain, treeNodes } = pathTree(TEN_LEVELS)
 
     const rows = flattenVisibleTree(treeNodes, 'C:\\', { fold: foldOf(chain) })
 
-    expect(rows.slice(0, 5)).toEqual([
-      { kind: 'node', path: chain[0], depth: 0 },
-      { kind: 'node', path: chain[1], depth: 1 },
-      { kind: 'node', path: chain[2], depth: 2 },
-      { kind: 'fold-levels', hiddenPaths: chain.slice(3, 7), depth: 3 },
-      { kind: 'node', path: chain[7], depth: 7 },
-    ])
+    expect(rows.slice(0, FOLD_PREVIEW_ROW_COUNT)).toEqual(deepFoldPrefixRows(chain))
     expect(rows.filter((row) => row.kind === 'node').map((row) => row.path)).toEqual([
-      ...chain.slice(0, 3),
-      ...chain.slice(7),
+      ...chain.slice(0, FOLD_HEAD_COUNT),
+      ...chain.slice(FOLD_TAIL_START),
     ])
     const foldedParents = rows.flatMap((row) =>
       row.kind === 'fold-siblings' ? [row.parentPath] : [],
@@ -245,39 +240,35 @@ describe('flattenVisibleTree folding', () => {
   })
 
   it('folds hidden levels even when the folder above them is revealed', () => {
-    const { chain, treeNodes } = pathTree(10)
+    const { chain, treeNodes } = pathTree(TEN_LEVELS)
     const fold = foldOf(chain, { revealedSiblings: new Set([chain[2]]) })
 
     const rows = flattenVisibleTree(treeNodes, 'C:\\', { fold: fold })
 
-    expect(rows.find((row) => row.kind === 'fold-levels')).toEqual({
-      kind: 'fold-levels',
-      hiddenPaths: chain.slice(3, 7),
-      depth: 3,
-    })
+    expect(rows.find((row) => row.kind === 'fold-levels')).toEqual(deepFoldHiddenRow(chain))
     expect(rows.some((row) => row.kind === 'node' && row.path === 'C:\\p1\\p2\\a')).toBe(true)
   })
 
   it('shows every level once hidden levels are revealed', () => {
-    const { chain, treeNodes } = pathTree(10)
+    const { chain, treeNodes } = pathTree(TEN_LEVELS)
 
     const rows = flattenVisibleTree(treeNodes, 'C:\\', {
       fold: foldOf(chain, { showHiddenLevels: true }),
     })
 
     expect(rows.some((row) => row.kind === 'fold-levels')).toBe(false)
-    expect(rows.filter((row) => row.kind === 'node')).toHaveLength(chain.length)
+    expect(rows.filter((row) => row.kind === 'node').map((row) => row.path)).toEqual(chain)
   })
 
   it('keeps every level when a hidden level is collapsed', () => {
-    const { chain, treeNodes } = pathTree(10)
+    const { chain, treeNodes } = pathTree(TEN_LEVELS)
     treeNodes[chain[4]] = { ...treeNodes[chain[4]], expanded: false }
 
     const rows = flattenVisibleTree(treeNodes, 'C:\\', { fold: foldOf(chain) })
 
     expect(rows.some((row) => row.kind === 'fold-levels')).toBe(false)
     expect(rows.filter((row) => row.kind === 'node').map((row) => row.path)).toEqual(
-      chain.slice(0, 5),
+      chain.slice(0, COLLAPSED_VISIBLE_COUNT),
     )
   })
 })
@@ -291,8 +282,11 @@ describe('capStickyChain', () => {
   })
 
   it('keeps the volume root and the three nearest path folders', () => {
-    const { chain } = pathTree(6)
-    expect(capStickyChain(chain, index(chain))).toEqual([chain[0], ...chain.slice(-3)])
+    const { chain } = pathTree(SIX_LEVELS)
+    expect(capStickyChain(chain, index(chain))).toEqual([
+      chain[0],
+      ...chain.slice(-NEAREST_STICKY_FOLDERS),
+    ])
   })
 
   it('skips path folders that are folded out of the tree', () => {

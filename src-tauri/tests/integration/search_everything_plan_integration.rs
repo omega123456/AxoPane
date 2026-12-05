@@ -9,6 +9,7 @@ use axopane_lib::size::everything::EverythingRow;
 use crate::common::search::{
     FOLDERS, VISIBLE, WITH_HIDDEN, WITH_HIDDEN_FILES, everything_row, parse_windows,
 };
+use crate::common::{FILETIME_TICKS_PER_SECOND, UNIX_EPOCH_FILETIME_TICKS};
 
 fn searches(raw: &str, options: &SearchOptions) -> Vec<(String, bool)> {
     passes(&parse_windows(raw), options)
@@ -133,7 +134,7 @@ fn rows_become_candidates_with_full_paths() {
     let drive = row_to_candidate(row(
         "C:",
         "Users",
-        Some(116_444_736_000_000_000 + 10_000_000),
+        Some(UNIX_EPOCH_FILETIME_TICKS + FILETIME_TICKS_PER_SECOND),
     ))
     .expect("candidate");
     assert_eq!(drive.path, r"C:\Users");

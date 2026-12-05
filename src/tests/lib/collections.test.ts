@@ -19,19 +19,23 @@ describe('withKeyFlags', () => {
   })
 })
 
+const THIRD_INDEX = 2
+const FOURTH_INDEX = 3
+const SAMPLE_ANSWER = 42
+
 describe('moveItem', () => {
   it('moves one item to a new index in a copy', () => {
     const items = ['a', 'b', 'c', 'd']
-    expect(moveItem(items, 0, 2)).toEqual(['b', 'c', 'a', 'd'])
-    expect(moveItem(items, 3, 0)).toEqual(['d', 'a', 'b', 'c'])
+    expect(moveItem(items, 0, THIRD_INDEX)).toEqual(['b', 'c', 'a', 'd'])
+    expect(moveItem(items, FOURTH_INDEX, 0)).toEqual(['d', 'a', 'b', 'c'])
     expect(items).toEqual(['a', 'b', 'c', 'd'])
   })
 })
 
 describe('lookupOwnProperty', () => {
   it('reads own entries and ignores inherited properties', () => {
-    const table: Partial<Record<string, number>> = { answer: 42 }
-    expect(lookupOwnProperty(table, 'answer')).toBe(42)
+    const table: Partial<Record<string, number>> = { answer: SAMPLE_ANSWER }
+    expect(lookupOwnProperty(table, 'answer')).toBe(SAMPLE_ANSWER)
     expect(lookupOwnProperty(table, 'missing')).toBeUndefined()
     expect(lookupOwnProperty(table, 'constructor')).toBeUndefined()
   })

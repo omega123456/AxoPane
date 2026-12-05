@@ -11,6 +11,11 @@ import {
   useLayoutStore,
 } from '@/stores/layout-store'
 
+const REORDERED_PREFIX_COUNT = 3
+const CUSTOM_TREE_WIDTH_PX = 320
+const CUSTOM_PANE_SPLIT = 0.35
+const CUSTOM_TYPE_COLUMN_WIDTH_PX = 188
+
 describe('hydratedLayout', () => {
   it('clamps sizes and fills in missing columns', () => {
     const hydrated = hydratedLayout({ ...defaultLayout, treeWidthPx: 1 }, [
@@ -18,7 +23,9 @@ describe('hydratedLayout', () => {
     ])
     expect(hydrated.treeWidthPx).toBe(TREE_WIDTH_MIN)
     expect(hydrated.columns[0]).toEqual({ key: 'size', visible: false })
-    expect(hydrated.columns).toHaveLength(defaultColumns.length)
+    expect(hydrated.columns.map((column) => column.key).sort()).toEqual(
+      defaultColumns.map((column) => column.key).sort(),
+    )
   })
 })
 
@@ -64,7 +71,11 @@ describe('layout-store', () => {
 
     useLayoutStore.getState().setColumns(reordered)
     const afterSet = useLayoutStore.getState().columns
-    expect(afterSet.slice(0, 3).map((column) => column.key)).toEqual(['modified', 'name', 'size'])
+    expect(afterSet.slice(0, REORDERED_PREFIX_COUNT).map((column) => column.key)).toEqual([
+      'modified',
+      'name',
+      'size',
+    ])
     // Missing schema columns are appended, not dropped.
     expect(afterSet.map((column) => column.key).sort()).toEqual(
       ['created', 'items', 'modified', 'name', 'size', 'type'].sort(),
@@ -76,7 +87,7 @@ describe('layout-store', () => {
     expect(
       useLayoutStore
         .getState()
-        .columns.slice(0, 3)
+        .columns.slice(0, REORDERED_PREFIX_COUNT)
         .map((column) => column.key),
     ).toEqual(['modified', 'name', 'size'])
   })
@@ -123,13 +134,13 @@ describe('layout-store', () => {
     const appRoot = document.createElement('div')
     appRoot.id = 'root'
     document.body.appendChild(appRoot)
-    useLayoutStore.getState().setTreeWidthPx(320)
-    useLayoutStore.getState().setPaneSplit(0.35)
+    useLayoutStore.getState().setTreeWidthPx(CUSTOM_TREE_WIDTH_PX)
+    useLayoutStore.getState().setPaneSplit(CUSTOM_PANE_SPLIT)
     useLayoutStore.getState().setDefaultPaneMode('single')
     useLayoutStore.getState().setDefaultViewMode('thumbnails')
     useLayoutStore.getState().setRestoreSession(false)
     useLayoutStore.getState().setZoom('125')
-    useLayoutStore.getState().setColumnWidth('type', 188)
+    useLayoutStore.getState().setColumnWidth('type', CUSTOM_TYPE_COLUMN_WIDTH_PX)
     useLayoutStore.getState().toggleColumn('created')
 
     expect(useLayoutStore.getState()).toMatchObject({

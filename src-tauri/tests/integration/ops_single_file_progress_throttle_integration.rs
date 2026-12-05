@@ -23,6 +23,12 @@ mod tests {
 
     crate::common::ops::worker_harness!();
 
+    const SAMPLE_ROOT: &str = "/tmp";
+
+    fn sample_path(name: &str) -> PathBuf {
+        Path::new(SAMPLE_ROOT).join(name)
+    }
+
     fn item(path: &Path, size_bytes: u64) -> OpItem {
         OpItem {
             source_path: path.to_string_lossy().into_owned(),
@@ -59,10 +65,10 @@ mod tests {
     #[test]
     fn op_progress_lists_item_names_within_the_preview_limit() {
         let items = vec![
-            item(Path::new("/tmp/a.txt"), 1),
-            item(Path::new("/tmp/b.txt"), 1),
-            item(Path::new("/tmp/c.txt"), 1),
-            item(Path::new("/tmp/d.txt"), 1),
+            item(&sample_path("a.txt"), 1),
+            item(&sample_path("b.txt"), 1),
+            item(&sample_path("c.txt"), 1),
+            item(&sample_path("d.txt"), 1),
         ];
         let state = operation_state_with_items(OpStatus::Active, items);
         let progress = state.progress();
@@ -85,14 +91,8 @@ mod tests {
     /// artifact for the common case).
     #[test]
     fn op_progress_keeps_a_single_item_name_untouched() {
-        let state = operation_state_with_items(
-            OpStatus::Active,
-            vec![OpItem {
-                source_path: "/tmp/solo.txt".to_string(),
-                name: "solo.txt".to_string(),
-                size_bytes: 1,
-            }],
-        );
+        let state =
+            operation_state_with_items(OpStatus::Active, vec![item(&sample_path("solo.txt"), 1)]);
         let progress = state.progress();
         assert_eq!(progress.item_names, vec!["solo.txt".to_string()]);
         assert_eq!(progress.total_items, 1);
@@ -112,8 +112,9 @@ mod tests {
             clock: instant_now,
         } = controllable_clock();
         let base = *clock.lock().expect("clock lock");
+        let big_file = sample_path("big.bin");
         let harness = WorkerHarness::recording(
-            operation_state_with_items(OpStatus::Active, vec![item(Path::new("/tmp/big.bin"), 30)]),
+            operation_state_with_items(OpStatus::Active, vec![item(&big_file, 30)]),
             instant_now,
         );
         let progress_log = &harness.progress_log;
@@ -126,7 +127,7 @@ mod tests {
         begin_file_progress(
             &context,
             FileProgressStart {
-                source: Path::new("/tmp/big.bin"),
+                source: &big_file,
                 total_bytes: 30,
             },
             Some(&mut throttle),

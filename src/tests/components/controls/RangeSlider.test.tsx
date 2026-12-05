@@ -19,8 +19,11 @@ describe('RangeSlider', () => {
 
     expect(screen.getByText('42%')).toBeInTheDocument()
 
-    fireEvent.change(screen.getByLabelText('Queue opacity'), { target: { value: '57' } })
+    const updatedOpacity = 57
+    fireEvent.change(screen.getByLabelText('Queue opacity'), {
+      target: { value: String(updatedOpacity) },
+    })
 
-    expect(onChange).toHaveBeenCalledWith(57)
+    expect(onChange).toHaveBeenCalledWith(updatedOpacity)
   })
 })

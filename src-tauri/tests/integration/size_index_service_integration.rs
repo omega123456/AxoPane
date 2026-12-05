@@ -27,6 +27,13 @@ use crate::common::size_index::{
 use crate::common::wait::{WAIT_TIMEOUT, wait_until};
 use crate::common::{LEFT_PANE, RIGHT_PANE};
 
+const DAYS_PAST_WEEKLY_VERIFICATION: u64 = 8;
+const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
+const PAST_WEEKLY_VERIFICATION_INTERVAL: Duration =
+    Duration::from_secs(DAYS_PAST_WEEKLY_VERIFICATION * SECONDS_PER_DAY);
+const TEST_HOME: &str = "/Users/me";
+const MAX_FSEVENTS_EXCLUSIONS: usize = 8;
+
 #[test]
 fn cold_scan_reports_progress_states_and_saves_the_pre_scan_event_id() {
     let mut index = Harness::new();
@@ -568,7 +575,7 @@ fn relaunch_replays_history_and_weekly_verification_rescans() {
     assert_eq!(saved.meta.event_id, 700);
 
     // Eight days later, focus triggers the weekly full rescan.
-    *index.now.lock().unwrap() += Duration::from_secs(8 * 24 * 60 * 60);
+    *index.now.lock().unwrap() += PAST_WEEKLY_VERIFICATION_INTERVAL;
     index.service().window_focus_changed(true);
     wait_until(WAIT_TIMEOUT, "weekly rescan", || index.opened(""));
     index.wait_state(IndexState::UpToDate);
@@ -795,11 +802,14 @@ fn symlinked_folders_are_sized_as_their_resolved_target() {
 
 #[test]
 fn platform_helpers_list_stream_exclusions_and_protected_folders() {
-    let home = Path::new("/Users/me");
+    let home = Path::new(TEST_HOME);
     assert_eq!(protected_roots(home).len(), 7);
     assert!(protected_roots(home).contains(&home.join("Library/Mobile Documents")));
     let excluded = stream_exclusions(home);
-    assert!(excluded.len() <= 8, "FSEvents takes at most eight");
+    assert!(
+        excluded.len() <= MAX_FSEVENTS_EXCLUSIONS,
+        "FSEvents takes at most eight"
+    );
     for path in ["/Volumes", "/dev"] {
         assert!(excluded.contains(&PathBuf::from(path)), "{path}");
     }
@@ -810,10 +820,7 @@ fn platform_helpers_list_stream_exclusions_and_protected_folders() {
         normalize(Path::new(DATA_VOLUME_PREFIX)),
         PathBuf::from(DATA_VOLUME_PREFIX)
     );
-    assert_eq!(
-        normalize(Path::new("/Users/me")),
-        PathBuf::from("/Users/me")
-    );
+    assert_eq!(normalize(Path::new(TEST_HOME)), PathBuf::from(TEST_HOME));
 }
 
 /// The protected roots search must hide right now.

@@ -41,7 +41,8 @@ const THUMBNAIL_DATA_URL = 'data:image/png;base64,AA=='
 const REPORT_ICON_DATA_URL = 'data:image/png;base64,report-icon'
 const SELECTED_ROW_CLASSES = 'bg-light-tint dark:bg-dark-tint'
 const STITCHED_SESSION_ID = 42
-const FIRST_PAGE_FILLER_COUNT = SESSION_PAGE_SIZE - 2
+const PINNED_ENTRIES_COUNT = 2
+const FIRST_PAGE_FILLER_COUNT = SESSION_PAGE_SIZE - PINNED_ENTRIES_COUNT
 
 const ROOT_PATHS = new Set([OMEGA_HOME, PROJECTS_ROOT, 'C:\\', 'D:\\'])
 
@@ -202,7 +203,7 @@ describe('App', () => {
     })
     expect(usePanesStore.getState().folderSizeIndexStatus?.state).toBe('upToDate')
     await waitForRowInPane(LEFT_PANE_LABEL, documents.name)
-    expect(listenersAtFetch).toHaveLength(1)
+    expect(listenersAtFetch).toEqual([1])
   })
 
   it('renders both panes and the shared tree from IPC-backed data', async () => {

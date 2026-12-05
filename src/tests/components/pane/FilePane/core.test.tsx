@@ -37,6 +37,32 @@ const ENTRY_ITEM_COUNT = 1
 const ENTRY_SIZE_BYTES = 10
 const GRID_VIEWPORT_WIDTH = 640
 const GRID_VIEWPORT_HEIGHT = 480
+const LOADING_SKELETON_DELAY_MS = 1000
+const BEFORE_LOADING_SKELETON_MS = 200
+const FIRST_CLICK_MS = 100
+const SECOND_CLICK_MS = 140
+const STRAY_CLICK_MS = 180
+const SECOND_PAIR_START_MS = 400
+const SECOND_PAIR_END_MS = 440
+const LATE_SINGLE_CLICK_MS = 2000
+const HORIZONTAL_SCROLL_OFFSET_PX = 128
+const MAC_WHEEL_DELTA_PX = 64
+const FIRST_DBLCLICK_DETAIL = 2
+const FIRST_DBLCLICK_MS = 100
+const CONTINUATION_CLICK_DETAIL = 4
+const CONTINUATION_CLICK_MS = 150
+const MACRO_CLICK_DETAIL = 6
+const MACRO_CLICK_MS = 250
+const SAVED_SCROLL_TOP_PX = 180
+const LIVE_SCROLL_TOP_PX = 20
+const PERSISTED_SCROLL_TOP_PX = 240
+const MID_LIST_SCROLL_TOP_PX = 300
+const INTER_COLUMN_GAP_X = 215
+const FIRST_ROW_TOP_MARGIN_Y = 3
+const SECOND_COLUMN_TILE_X = 300
+const FIRST_ROW_TILE_Y = 50
+const SECOND_THUMBNAIL_ROW_Y = 231
+const SECOND_THUMBNAIL_TILE_Y = 300
 
 function folder(name: string) {
   return testRootFolder(name, { itemCount: ENTRY_ITEM_COUNT })
@@ -88,12 +114,18 @@ describe('FilePane state rendering', () => {
     act(() => {
       useTabsStore.getState().patchActiveTab('left', { viewMode: 'icons' })
     })
-    seedPane({ path: 'C:\\root\\dir', entries: [folder('Alpha'), file('notes.txt')] })
+    seedPane({
+      path: windowsChildPath(TEST_ROOT, 'dir'),
+      entries: [folder('Alpha'), file('notes.txt')],
+    })
 
     renderWithCommandBar()
 
-    expect(screen.getByRole('grid', { name: 'Icons for C:\\root\\dir' })).toBeInTheDocument()
-    expect(screen.getAllByRole('gridcell')).toHaveLength(2)
+    expect(screen.getByRole('grid', { name: `Icons for ${DIR_PATH}` })).toBeInTheDocument()
+    expect(screen.getAllByRole('gridcell').map((cell) => cell.textContent)).toEqual([
+      'Alpha1 item',
+      'notes.txt10 B',
+    ])
     expect(screen.queryByRole('row', { name: 'Go to parent folder' })).not.toBeInTheDocument()
     expect(screen.getByLabelText('View: Icons')).toBeInTheDocument()
   })
@@ -101,17 +133,20 @@ describe('FilePane state rendering', () => {
   it('keeps view mode tab-owned when another tab is selected', () => {
     act(() => {
       useTabsStore.getState().patchActiveTab('left', { viewMode: 'icons' })
-      const tabId = useTabsStore
-        .getState()
-        .addTab('left', { ...tabInput('C:\\root\\other'), viewMode: 'thumbnails' })
+      const tabId = useTabsStore.getState().addTab('left', {
+        ...tabInput(windowsChildPath(TEST_ROOT, 'other')),
+        viewMode: 'thumbnails',
+      })
       useTabsStore.getState().setActiveTab('left', tabId)
     })
-    seedPane({ path: 'C:\\root\\other', entries: [file('Preview.png')] })
+    seedPane({ path: windowsChildPath(TEST_ROOT, 'other'), entries: [file('Preview.png')] })
 
     renderWithCommandBar()
 
     expect(
-      screen.getByRole('grid', { name: 'Large thumbnails for C:\\root\\other' }),
+      screen.getByRole('grid', {
+        name: `Large thumbnails for ${windowsChildPath(TEST_ROOT, 'other')}`,
+      }),
     ).toBeInTheDocument()
     expect(screen.getByLabelText('View: Large thumbnails')).toBeInTheDocument()
   })
@@ -121,33 +156,39 @@ describe('FilePane state rendering', () => {
     ipc.override('cancel_thumbnails', cancel)
     const tabs = useTabsStore.getState()
     const movedTabId = tabs.addTab('left', {
-      ...tabInput('C:\\root\\moved'),
+      ...tabInput(windowsChildPath(TEST_ROOT, 'moved')),
       viewMode: 'thumbnails',
     })
     const destinationTabId = tabs.panes.right.tabs[0].id
     tabs.patchActiveTab('left', { viewMode: 'thumbnails' })
-    tabs.patchActiveTab('right', { path: 'C:\\root\\destination', viewMode: 'thumbnails' })
-    setPaneState('left', { path: 'C:\\root\\moved' })
-    setPaneState('right', { path: 'C:\\root\\destination' })
+    tabs.patchActiveTab('right', {
+      path: windowsChildPath(TEST_ROOT, 'destination'),
+      viewMode: 'thumbnails',
+    })
+    setPaneState('left', { path: windowsChildPath(TEST_ROOT, 'moved') })
+    setPaneState('right', { path: windowsChildPath(TEST_ROOT, 'destination') })
     const candidate: ThumbnailCandidateRequest = {
-      path: 'C:\\root\\moved\\preview.png',
+      path: windowsChildPath(TEST_ROOT, 'moved\\preview.png'),
       modifiedUnixSeconds: 1,
       sizeBytes: 1,
       isDirectory: false,
       priority: 'visible',
       order: 0,
     }
-    await useThumbnailStore
-      .getState()
-      .setVisibleCandidates(
-        { paneId: 'left', tabId: movedTabId, path: 'C:\\root\\moved', mode: 'thumbnails' },
-        [candidate],
-      )
+    await useThumbnailStore.getState().setVisibleCandidates(
+      {
+        paneId: 'left',
+        tabId: movedTabId,
+        path: windowsChildPath(TEST_ROOT, 'moved'),
+        mode: 'thumbnails',
+      },
+      [candidate],
+    )
     await useThumbnailStore.getState().setVisibleCandidates(
       {
         paneId: 'right',
         tabId: destinationTabId,
-        path: 'C:\\root\\destination',
+        path: windowsChildPath(TEST_ROOT, 'destination'),
         mode: 'thumbnails',
       },
       [candidate],
@@ -182,7 +223,7 @@ describe('FilePane state rendering', () => {
       {
         paneId: 'left',
         tabId: movedTabId,
-        path: 'C:\\root\\moved',
+        path: windowsChildPath(TEST_ROOT, 'moved'),
         generation: 1,
         fingerprintPath: candidate.path,
         modifiedUnixSeconds: candidate.modifiedUnixSeconds,
@@ -206,7 +247,7 @@ describe('FilePane state rendering', () => {
     seedPane({ entries: [folder('Alpha'), folder('Media')] })
 
     renderWithCommandBar()
-    screen.getByRole('grid', { name: `${viewLabel} for C:\\root\\dir` }).focus()
+    screen.getByRole('grid', { name: `${viewLabel} for ${DIR_PATH}` }).focus()
 
     await user.keyboard('m')
 
@@ -238,7 +279,7 @@ describe('FilePane state rendering', () => {
       seedPane({ entries: entries, focusedEntryId: 'Alpha' })
 
       renderWithCommandBar()
-      const grid = screen.getByRole('grid', { name: `${viewLabel} for C:\\root\\dir` })
+      const grid = screen.getByRole('grid', { name: `${viewLabel} for ${DIR_PATH}` })
       await waitFor(() => expect(grid).toHaveAttribute('aria-colcount', '3'))
       grid.focus()
 
@@ -266,7 +307,7 @@ describe('FilePane state rendering', () => {
     expect(screen.queryByRole('status', { name: 'Loading folder' })).not.toBeInTheDocument()
 
     act(() => {
-      vi.advanceTimersByTime(1000)
+      vi.advanceTimersByTime(LOADING_SKELETON_DELAY_MS)
     })
 
     expect(screen.getByRole('status', { name: 'Loading folder' })).toBeInTheDocument()
@@ -278,7 +319,7 @@ describe('FilePane state rendering', () => {
     const view = render(<FilePane paneId="left" />)
 
     act(() => {
-      vi.advanceTimersByTime(200)
+      vi.advanceTimersByTime(BEFORE_LOADING_SKELETON_MS)
     })
     // Loading finishes before the delay elapses.
     act(() => {
@@ -287,7 +328,7 @@ describe('FilePane state rendering', () => {
     })
 
     act(() => {
-      vi.advanceTimersByTime(1000)
+      vi.advanceTimersByTime(LOADING_SKELETON_DELAY_MS)
     })
 
     expect(screen.queryByRole('status', { name: 'Loading folder' })).not.toBeInTheDocument()
@@ -303,7 +344,12 @@ describe('FilePane state rendering', () => {
   it('keeps unknown item counts rendered as an em dash', () => {
     seedPane({ entries: [testRootFolder('Alpha')] })
     render(<FilePane paneId="left" />)
-    expect(screen.getAllByText('—').length).toBeGreaterThan(0)
+    const row = within(screen.getByLabelText('Left pane')).getByRole('row', { name: /Alpha/ })
+    expect(
+      within(row)
+        .getAllByText('—')
+        .map((cell) => cell.textContent),
+    ).toEqual(['—', '—', '—'])
   })
 
   it('shows explicit items-sort pending feedback without changing row placeholders', () => {
@@ -316,7 +362,12 @@ describe('FilePane state rendering', () => {
 
     render(<FilePane paneId="left" />)
 
-    expect(screen.getAllByText('—').length).toBeGreaterThan(0)
+    const row = within(screen.getByLabelText('Left pane')).getByRole('row', { name: /Alpha/ })
+    expect(
+      within(row)
+        .getAllByText('—')
+        .map((cell) => cell.textContent),
+    ).toEqual(['—', '—', '—'])
     expect(screen.getByRole('button', { name: 'Items' })).toHaveAccessibleDescription(
       'Counting items. Current row order will update when counting finishes.',
     )
@@ -329,7 +380,7 @@ describe('FilePane state rendering', () => {
       stubStoreAction(usePanesStore, 'requestVisibleItemCounts', requestVisibleItemCounts),
     )
     seedPane({
-      path: 'C:\\root',
+      path: TEST_ROOT,
       entries: [testRootFolder('Alpha'), testRootFolder('Beta'), testRootFolder('Gamma')],
     })
 
@@ -338,12 +389,16 @@ describe('FilePane state rendering', () => {
       vi.runOnlyPendingTimers()
     })
 
-    expect(requestVisibleItemCounts).toHaveBeenCalledWith('left', {
-      startIndex: 0,
-      endIndex: 2,
-      viewportCount: 3,
-    })
-    expect(requestVisibleItemCounts).toHaveBeenCalledTimes(1)
+    expect(requestVisibleItemCounts.mock.calls).toEqual([
+      [
+        'left',
+        {
+          startIndex: 0,
+          endIndex: 2,
+          viewportCount: 3,
+        },
+      ],
+    ])
   })
 
   it('does not spam visible-row count requests across unrelated rerenders', () => {
@@ -353,7 +408,7 @@ describe('FilePane state rendering', () => {
       stubStoreAction(usePanesStore, 'requestVisibleItemCounts', requestVisibleItemCounts),
     )
     seedPane({
-      path: 'C:\\root',
+      path: TEST_ROOT,
       entries: [testRootFolder('Alpha'), testRootFolder('Beta')],
     })
 
@@ -366,14 +421,23 @@ describe('FilePane state rendering', () => {
       vi.runOnlyPendingTimers()
     })
 
-    expect(requestVisibleItemCounts).toHaveBeenCalledTimes(1)
+    expect(requestVisibleItemCounts.mock.calls).toEqual([
+      [
+        'left',
+        {
+          startIndex: 0,
+          endIndex: 1,
+          viewportCount: 2,
+        },
+      ],
+    ])
   })
 
   it('renders a synthetic parent row that navigates up on activation', async () => {
     const user = userEvent.setup()
     const goUp = vi.fn(() => Promise.resolve())
     onTestFinished(stubStoreAction(usePanesStore, 'goUp', goUp))
-    seedPane({ path: 'C:\\root\\dir', entries: [] })
+    seedPane({ path: windowsChildPath(TEST_ROOT, 'dir'), entries: [] })
 
     render(<FilePane paneId="left" />)
     const parentRow = screen.getByRole('row', { name: 'Go to parent folder' })
@@ -388,7 +452,11 @@ describe('FilePane state rendering', () => {
     const user = userEvent.setup()
     const goUp = vi.fn(() => Promise.resolve())
     onTestFinished(stubStoreAction(usePanesStore, 'goUp', goUp))
-    seedPane({ path: 'C:\\root\\dir', entries: [folder('Alpha')], focusedEntryId: 'Alpha' })
+    seedPane({
+      path: windowsChildPath(TEST_ROOT, 'dir'),
+      entries: [folder('Alpha')],
+      focusedEntryId: 'Alpha',
+    })
 
     render(<FilePane paneId="left" />)
     const pane = screen.getByLabelText('Left pane')
@@ -405,33 +473,33 @@ describe('FilePane state rendering', () => {
   it('pairs raw parent-row clicks so consecutive double-clicks each go up one level', () => {
     const goUp = vi.fn(() => Promise.resolve())
     onTestFinished(stubStoreAction(usePanesStore, 'goUp', goUp))
-    seedPane({ path: 'C:\\root\\a\\b', entries: [] })
+    seedPane({ path: windowsChildPath(TEST_ROOT, 'a\\b'), entries: [] })
 
     const view = render(<FilePane paneId="left" />)
     const parentRow = () => screen.getByRole('row', { name: 'Go to parent folder' })
 
     // First double-click: the pair completes on the second click.
-    clickAt(parentRow(), 100)
+    clickAt(parentRow(), FIRST_CLICK_MS)
     expect(goUp).not.toHaveBeenCalled()
-    clickAt(parentRow(), 140)
-    expect(goUp).toHaveBeenCalledOnce()
+    clickAt(parentRow(), SECOND_CLICK_MS)
+    expect(goUp.mock.calls).toEqual([['left']])
 
-    setPaneState('left', { path: 'C:\\root\\a', entries: [] })
+    setPaneState('left', { path: windowsChildPath(TEST_ROOT, 'a'), entries: [] })
     view.rerender(<FilePane paneId="left" />)
 
     // A stray click from the same generated burst is dropped entirely.
-    clickAt(parentRow(), 180)
-    expect(goUp).toHaveBeenCalledOnce()
+    clickAt(parentRow(), STRAY_CLICK_MS)
+    expect(goUp.mock.calls).toEqual([['left']])
 
     // Second double-click — the webview may report these as OS clicks 3/4,
     // but pairing raw clicks still yields exactly one more level.
-    clickAt(parentRow(), 400)
-    clickAt(parentRow(), 440)
-    expect(goUp).toHaveBeenCalledTimes(2)
+    clickAt(parentRow(), SECOND_PAIR_START_MS)
+    clickAt(parentRow(), SECOND_PAIR_END_MS)
+    expect(goUp.mock.calls).toEqual([['left'], ['left']])
 
     // A lone click much later only focuses, never navigates.
-    clickAt(parentRow(), 2000)
-    expect(goUp).toHaveBeenCalledTimes(2)
+    clickAt(parentRow(), LATE_SINGLE_CLICK_MS)
+    expect(goUp.mock.calls).toEqual([['left'], ['left']])
   })
 
   it('omits the parent row at a drive root', () => {
@@ -443,7 +511,7 @@ describe('FilePane state rendering', () => {
   it('focuses the parent row when arrowing up from the first entry', async () => {
     const user = userEvent.setup()
     seedPane({
-      path: 'C:\\root\\dir',
+      path: windowsChildPath(TEST_ROOT, 'dir'),
       entries: [folder('Alpha'), folder('Beta')],
       focusedEntryId: 'Alpha',
     })
@@ -549,9 +617,9 @@ describe('FilePane state rendering', () => {
       value: 0,
     })
 
-    fireEvent.scroll(horizontalScroller, { target: { scrollLeft: 128 } })
+    fireEvent.scroll(horizontalScroller, { target: { scrollLeft: HORIZONTAL_SCROLL_OFFSET_PX } })
 
-    expect(header.scrollLeft).toBe(128)
+    expect(header.scrollLeft).toBe(HORIZONTAL_SCROLL_OFFSET_PX)
   })
 
   it('routes macOS horizontal wheel deltas to the pinned horizontal scroller', () => {
@@ -575,10 +643,10 @@ describe('FilePane state rendering', () => {
       value: 0,
     })
 
-    fireEvent.wheel(scroller, { deltaX: 64 })
+    fireEvent.wheel(scroller, { deltaX: MAC_WHEEL_DELTA_PX })
 
-    expect(horizontalScroller.scrollLeft).toBe(64)
-    expect(header.scrollLeft).toBe(64)
+    expect(horizontalScroller.scrollLeft).toBe(MAC_WHEEL_DELTA_PX)
+    expect(header.scrollLeft).toBe(MAC_WHEEL_DELTA_PX)
   })
 
   it('keeps the header aligned with the pane body while horizontally scrolling off macOS', () => {
@@ -597,9 +665,11 @@ describe('FilePane state rendering', () => {
       value: 0,
     })
 
-    fireEvent.scroll(scroller, { target: { scrollTop: 0, scrollLeft: 128 } })
+    fireEvent.scroll(scroller, {
+      target: { scrollTop: 0, scrollLeft: HORIZONTAL_SCROLL_OFFSET_PX },
+    })
 
-    expect(header.scrollLeft).toBe(128)
+    expect(header.scrollLeft).toBe(HORIZONTAL_SCROLL_OFFSET_PX)
   })
 
   it('renders permission denied for an access error', () => {
@@ -613,47 +683,58 @@ describe('FilePane state rendering', () => {
     ipc.override('list_dir', (payload) => ({ path: payload.path, entries: [] }))
     echoSavedSession()
     seedPane({ entries: [folder('Alpha')], focusedEntryId: 'Alpha' })
+    const initialPath = useTabsStore.getState().panes.left.tabs[0].path
 
     render(<FilePane paneId="left" />)
     const row = requireRowInPane(LEFT_PANE_LABEL, 'Alpha')
 
     await user.pointer({ keys: '[MouseMiddle]', target: row })
-    expect(useTabsStore.getState().panes.left.tabs.length).toBeGreaterThan(1)
+    expect(useTabsStore.getState().panes.left.tabs.map((tab) => tab.path)).toEqual([
+      initialPath,
+      windowsChildPath(TEST_ROOT, 'Alpha'),
+    ])
   })
 
   it('ignores a rapid folder continuation but accepts a later macro invocation', () => {
     const navigatePane = vi.fn(() => Promise.resolve())
     onTestFinished(stubStoreAction(usePanesStore, 'navigatePane', navigatePane))
+    const alphaPath = windowsChildPath(TEST_ROOT, 'Alpha')
     seedPane({
       entries: [folder('Alpha')],
       focusedEntryId: 'Alpha',
     })
 
     const view = render(<FilePane paneId="left" />)
-    doubleClick(screen.getByRole('row', { name: /Alpha/ }), 2, 100)
+    doubleClick(
+      screen.getByRole('row', { name: /Alpha/ }),
+      FIRST_DBLCLICK_DETAIL,
+      FIRST_DBLCLICK_MS,
+    )
 
     setPaneState('left', {
-      path: 'C:\\root\\Alpha',
+      path: alphaPath,
       entries: [folder('Alpha')],
       focusedEntryId: 'Alpha',
     })
     view.rerender(<FilePane paneId="left" />)
 
     const row = screen.getByRole('row', { name: /Alpha/ })
-    doubleClick(row, 4, 150)
-    expect(navigatePane).toHaveBeenCalledOnce()
-    expect(navigatePane).toHaveBeenCalledWith('left', 'C:\\root\\Alpha')
+    doubleClick(row, CONTINUATION_CLICK_DETAIL, CONTINUATION_CLICK_MS)
+    expect(navigatePane.mock.calls).toEqual([['left', alphaPath]])
 
-    doubleClick(row, 6, 250)
-    expect(navigatePane).toHaveBeenCalledTimes(2)
+    doubleClick(row, MACRO_CLICK_DETAIL, MACRO_CLICK_MS)
+    expect(navigatePane.mock.calls).toEqual([
+      ['left', alphaPath],
+      ['left', alphaPath],
+    ])
   })
 
   it('restores history scroll after returning from a folder too short to scroll', () => {
     const longEntries = Array.from({ length: 40 }, (_, index) => folder(`Item ${index}`))
     seedPane({
-      path: 'C:\\root',
+      path: TEST_ROOT,
       entries: longEntries,
-      scrollPositions: { 'C:\\root': 180 },
+      scrollPositions: { [TEST_ROOT]: 180 },
     })
 
     const view = render(<FilePane paneId="left" />)
@@ -672,9 +753,9 @@ describe('FilePane state rendering', () => {
     act(() => {
       canScroll = false
       setPaneState('left', {
-        path: 'C:\\root\\short',
+        path: windowsChildPath(TEST_ROOT, 'short'),
         entries: [folder('Only child')],
-        scrollPositions: { 'C:\\root': 180, 'C:\\root\\short': 0 },
+        scrollPositions: { [TEST_ROOT]: 180, [windowsChildPath(TEST_ROOT, 'short')]: 0 },
       })
       view.rerender(<FilePane paneId="left" />)
     })
@@ -682,9 +763,9 @@ describe('FilePane state rendering', () => {
 
     act(() => {
       setPaneState('left', {
-        path: 'C:\\root',
+        path: TEST_ROOT,
         entries: [folder('Only child')],
-        scrollPositions: { 'C:\\root': 180, 'C:\\root\\short': 0 },
+        scrollPositions: { [TEST_ROOT]: 180, [windowsChildPath(TEST_ROOT, 'short')]: 0 },
       })
       view.rerender(<FilePane paneId="left" />)
     })
@@ -696,7 +777,7 @@ describe('FilePane state rendering', () => {
       view.rerender(<FilePane paneId="left" />)
     })
 
-    expect(scroller.scrollTop).toBe(180)
+    expect(scroller.scrollTop).toBe(SAVED_SCROLL_TOP_PX)
   })
 
   it('stops forcing an unreachable saved scroll position once the folder has permanently shrunk (regression)', () => {
@@ -709,9 +790,9 @@ describe('FilePane state rendering', () => {
     // `clientHeight` on the scroll container to model the clamp.
     const longEntries = Array.from({ length: 40 }, (_, index) => folder(`Item ${index}`))
     seedPane({
-      path: 'C:\\root',
+      path: TEST_ROOT,
       entries: longEntries,
-      scrollPositions: { 'C:\\root\\shrunk': 500 },
+      scrollPositions: { [windowsChildPath(TEST_ROOT, 'shrunk')]: 500 },
     })
 
     const view = render(<FilePane paneId="left" />)
@@ -734,7 +815,10 @@ describe('FilePane state rendering', () => {
     // `totalHeight` is about to grow — so the unreachable target (500, way
     // past the 50px clamp ceiling) is not yet treated as permanent.
     act(() => {
-      setPaneState('left', { path: 'C:\\root\\shrunk', entries: [folder('OnlyItem')] })
+      setPaneState('left', {
+        path: windowsChildPath(TEST_ROOT, 'shrunk'),
+        entries: [folder('OnlyItem')],
+      })
       view.rerender(<FilePane paneId="left" />)
     })
     expect(scroller.scrollTop).toBe(maxScrollTop)
@@ -749,8 +833,8 @@ describe('FilePane state rendering', () => {
     expect(scroller.scrollTop).toBe(maxScrollTop)
 
     // The user then scrolls to a new live position...
-    fireEvent.scroll(scroller, { target: { scrollTop: 20 } })
-    expect(scroller.scrollTop).toBe(20)
+    fireEvent.scroll(scroller, { target: { scrollTop: LIVE_SCROLL_TOP_PX } })
+    expect(scroller.scrollTop).toBe(LIVE_SCROLL_TOP_PX)
 
     // ...and a further same-path re-render (another entry-count change) must
     // leave that live position alone rather than re-forcing the stale,
@@ -762,25 +846,25 @@ describe('FilePane state rendering', () => {
       })
       view.rerender(<FilePane paneId="left" />)
     })
-    expect(scroller.scrollTop).toBe(20)
+    expect(scroller.scrollTop).toBe(LIVE_SCROLL_TOP_PX)
   })
 
   it('does not write to the store on scroll, but persists the live position on path change', () => {
     const setScrollPosition = vi.fn(usePanesStore.getState().setScrollPosition)
     onTestFinished(stubStoreAction(usePanesStore, 'setScrollPosition', setScrollPosition))
 
-    seedPane({ path: 'C:\\root', entries: [folder('Alpha')], scrollPositions: {} })
+    seedPane({ path: TEST_ROOT, entries: [folder('Alpha')], scrollPositions: {} })
     render(<FilePane paneId="left" />)
     const scroller = screen.getByTestId('file-pane-scroll-left')
 
-    fireEvent.scroll(scroller, { target: { scrollTop: 240 } })
+    fireEvent.scroll(scroller, { target: { scrollTop: PERSISTED_SCROLL_TOP_PX } })
     // A scroll event only updates the internal ref — no store write, so no
     // re-render of anything subscribed to `panes` is triggered.
     expect(setScrollPosition).not.toHaveBeenCalled()
 
-    setPaneState('left', { path: 'C:\\root\\child', entries: [] })
+    setPaneState('left', { path: windowsChildPath(TEST_ROOT, 'child'), entries: [] })
 
-    expect(setScrollPosition).toHaveBeenCalledWith('left', 'C:\\root', 240)
+    expect(setScrollPosition).toHaveBeenCalledWith('left', TEST_ROOT, PERSISTED_SCROLL_TOP_PX)
   })
 
   it('does not reset the live scroll position when the entry count changes on the same path (regression)', () => {
@@ -792,13 +876,13 @@ describe('FilePane state rendering', () => {
     // — clobbering the user's current scroll position even though the path
     // never changed.
     const longEntries = Array.from({ length: 40 }, (_, index) => folder(`Item ${index}`))
-    seedPane({ path: 'C:\\root', entries: longEntries, scrollPositions: {} })
+    seedPane({ path: TEST_ROOT, entries: longEntries, scrollPositions: {} })
 
     const view = render(<FilePane paneId="left" />)
     const scroller = screen.getByTestId('file-pane-scroll-left')
 
-    fireEvent.scroll(scroller, { target: { scrollTop: 300 } })
-    expect(scroller.scrollTop).toBe(300)
+    fireEvent.scroll(scroller, { target: { scrollTop: MID_LIST_SCROLL_TOP_PX } })
+    expect(scroller.scrollTop).toBe(MID_LIST_SCROLL_TOP_PX)
 
     act(() => {
       setPaneState('left', { entries: [...longEntries, folder('Item 40'), folder('Item 41')] })
@@ -807,7 +891,7 @@ describe('FilePane state rendering', () => {
 
     // Same path, only the entry count changed: the live scroll position must
     // be left alone, not reset to the (stale, unset) saved position.
-    expect(scroller.scrollTop).toBe(300)
+    expect(scroller.scrollTop).toBe(MID_LIST_SCROLL_TOP_PX)
   })
 
   it('opens non-folder items with the OS default application on activation', async () => {
@@ -820,7 +904,7 @@ describe('FilePane state rendering', () => {
     const row = within(screen.getByLabelText('Left pane')).getByRole('row', { name: /Report\.txt/ })
 
     await user.dblClick(row)
-    expect(openPath).toHaveBeenCalledWith({ path: 'C:\\root\\Report.txt' })
+    expect(openPath).toHaveBeenCalledWith({ path: windowsChildPath(TEST_ROOT, 'Report.txt') })
   })
 
   it('handles arrow navigation, Ctrl+R refresh, and Backspace', async () => {
@@ -869,8 +953,9 @@ describe('FilePane state rendering', () => {
 
   it('navigates and opens the filtered list while keeping focus in the filter input', async () => {
     const user = userEvent.setup()
+    const betaPath = windowsChildPath(TEST_ROOT, 'Beta')
     ipc.override('list_dir', (payload) => {
-      if (payload.path === 'C:\\root\\Beta') {
+      if (payload.path === betaPath) {
         return { path: payload.path, entries: [folder('Nested')] }
       }
 
@@ -878,7 +963,7 @@ describe('FilePane state rendering', () => {
     })
     echoSavedSession()
     seedPane({
-      path: 'C:\\root',
+      path: TEST_ROOT,
       entries: [folder('Alpha'), folder('Beta')],
       focusedEntryId: 'Alpha',
     })
@@ -899,7 +984,7 @@ describe('FilePane state rendering', () => {
     await user.keyboard('{ArrowDown}')
     await user.keyboard('{Enter}')
     await waitFor(() => {
-      expect(usePanesStore.getState().panes.left.path).toBe('C:\\root\\Beta')
+      expect(usePanesStore.getState().panes.left.path).toBe(windowsChildPath(TEST_ROOT, 'Beta'))
     })
     // Opening the folder returns focus to the pane shell so arrow keys keep working.
     expect(document.activeElement).toBe(screen.getByLabelText('Left pane'))
@@ -908,7 +993,7 @@ describe('FilePane state rendering', () => {
   it('opens Search everywhere from the filter input and ignores pane keys while it is open', async () => {
     const user = userEvent.setup()
     seedPane({
-      path: 'C:\\root',
+      path: TEST_ROOT,
       entries: [folder('Alpha'), folder('Beta')],
       focusedEntryId: 'Alpha',
     })
@@ -931,7 +1016,7 @@ describe('FilePane state rendering', () => {
     // list is deterministic.
     ipc.override('list_dir', (payload) => ({ path: payload.path, entries: [folder('Alpha')] }))
     seedPane({
-      path: 'C:\\root\\dir',
+      path: windowsChildPath(TEST_ROOT, 'dir'),
       entries: [folder('Alpha')],
       filterDraft: 'Media',
       filterApplied: 'Media',
@@ -971,7 +1056,7 @@ describe('FilePane state rendering', () => {
   it('renames inline instead of opening a modal', async () => {
     const rename = vi.fn((payload: { path: string; newName: string }) => ({
       ...file(payload.newName),
-      path: `C:\\root\\${payload.newName}`,
+      path: `${TEST_ROOT}\\${payload.newName}`,
     }))
     ipc.override('rename_entry', rename)
     ipc.override('list_dir', (payload) => ({
@@ -979,7 +1064,7 @@ describe('FilePane state rendering', () => {
       entries: [file('Reports')],
     }))
     echoSavedSession()
-    seedPane({ path: 'C:\\root', entries: [file('Alpha')], focusedEntryId: 'Alpha' })
+    seedPane({ path: TEST_ROOT, entries: [file('Alpha')], focusedEntryId: 'Alpha' })
 
     render(<FilePane paneId="left" />)
     act(() => {
@@ -993,7 +1078,10 @@ describe('FilePane state rendering', () => {
     fireEvent.keyDown(input, { key: 'Enter' })
 
     await waitFor(() => {
-      expect(rename).toHaveBeenCalledWith({ path: 'C:\\root\\Alpha', newName: 'Reports' })
+      expect(rename).toHaveBeenCalledWith({
+        path: windowsChildPath(TEST_ROOT, 'Alpha'),
+        newName: 'Reports',
+      })
     })
     await waitFor(() => {
       expect(screen.queryByRole('textbox', { name: 'Rename Alpha' })).not.toBeInTheDocument()
@@ -1002,15 +1090,16 @@ describe('FilePane state rendering', () => {
 
   it('keeps pane keyboard focus after opening a folder with the mouse', async () => {
     const user = userEvent.setup()
+    const alphaPath = windowsChildPath(TEST_ROOT, 'Alpha')
     ipc.override('list_dir', (payload) => {
-      if (payload.path === 'C:\\root\\Alpha') {
+      if (payload.path === alphaPath) {
         return { path: payload.path, entries: [folder('Nested A'), folder('Nested B')] }
       }
 
       return { path: payload.path, entries: [folder('Alpha')] }
     })
     echoSavedSession()
-    seedPane({ path: 'C:\\root', entries: [folder('Alpha')], focusedEntryId: 'Alpha' })
+    seedPane({ path: TEST_ROOT, entries: [folder('Alpha')], focusedEntryId: 'Alpha' })
 
     render(<FilePane paneId="left" />)
     const pane = screen.getByLabelText('Left pane')
@@ -1027,8 +1116,9 @@ describe('FilePane state rendering', () => {
 
   it('highlights and reveals the folder navigated back from when going up', async () => {
     const user = userEvent.setup()
+    const alphaPath = windowsChildPath(TEST_ROOT, 'Alpha')
     ipc.override('list_dir', (payload) => {
-      if (payload.path === 'C:\\root\\Alpha') {
+      if (payload.path === alphaPath) {
         return { path: payload.path, entries: [folder('Nested A')] }
       }
 
@@ -1036,7 +1126,7 @@ describe('FilePane state rendering', () => {
     })
     echoSavedSession()
     seedPane({
-      path: 'C:\\root',
+      path: TEST_ROOT,
       entries: [folder('Alpha'), folder('Beta')],
       focusedEntryId: 'Alpha',
     })
@@ -1052,7 +1142,7 @@ describe('FilePane state rendering', () => {
     // file stub the goUp action on the store, and zustand reset() does not
     // restore actions, so the wrapper itself is covered by the store tests).
     await act(async () => {
-      await usePanesStore.getState().navigatePane('left', 'C:\\root')
+      await usePanesStore.getState().navigatePane('left', TEST_ROOT)
     })
 
     expect(usePanesStore.getState().panes.left.focusedEntryId).toBe('Alpha')
@@ -1076,7 +1166,7 @@ describe('FilePane state rendering', () => {
     expect(document.activeElement).not.toBe(rightPane)
 
     await act(async () => {
-      await usePanesStore.getState().openTabFromPath('right', 'C:\\root')
+      await usePanesStore.getState().openTabFromPath('right', TEST_ROOT)
     })
 
     expect(document.activeElement).toBe(rightPane)
@@ -1087,7 +1177,7 @@ describe('FilePane state rendering', () => {
     const user = userEvent.setup()
     const startSpy = vi.fn(() => 'op-1')
     ipc.override('start_op', startSpy)
-    setPaneState('left', { path: 'C:\\root', entries: [file('Alpha')], focusedEntryId: 'Alpha' })
+    setPaneState('left', { path: TEST_ROOT, entries: [file('Alpha')], focusedEntryId: 'Alpha' })
     setPaneState('right', { path: 'D:\\dest' })
 
     render(
@@ -1101,29 +1191,37 @@ describe('FilePane state rendering', () => {
     await user.keyboard('{F5}')
     const copyDialog = screen.getByRole('dialog', { name: 'Confirm copy' })
     expect(copyDialog).toBeInTheDocument()
-    expect(within(copyDialog).getByText('C:\\root')).toBeInTheDocument()
+    expect(within(copyDialog).getByText(TEST_ROOT)).toBeInTheDocument()
     expect(within(copyDialog).getByText('D:\\dest')).toBeInTheDocument()
     expect(within(copyDialog).getByText('Alpha · 10 B')).toBeInTheDocument()
     expect(startSpy).not.toHaveBeenCalled()
 
     await user.click(screen.getByRole('button', { name: 'Copy' }))
 
-    expect(startSpy).toHaveBeenNthCalledWith(1, {
+    const copyRequest = {
       kind: 'copy',
       destinationDir: 'D:\\dest',
-      items: [{ sourcePath: 'C:\\root\\Alpha', name: 'Alpha', sizeBytes: 10 }],
-    })
+      items: [{ sourcePath: windowsChildPath(TEST_ROOT, 'Alpha'), name: 'Alpha', sizeBytes: 10 }],
+    }
+    expect(startSpy.mock.calls).toEqual([[copyRequest]])
 
     screen.getByLabelText('Left pane').focus()
     await user.keyboard('{F6}')
     expect(screen.getByRole('dialog', { name: 'Confirm move' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Move' }))
 
-    expect(startSpy).toHaveBeenNthCalledWith(2, {
-      kind: 'move',
-      destinationDir: 'D:\\dest',
-      items: [{ sourcePath: 'C:\\root\\Alpha', name: 'Alpha', sizeBytes: 10 }],
-    })
+    expect(startSpy.mock.calls).toEqual([
+      [copyRequest],
+      [
+        {
+          kind: 'move',
+          destinationDir: 'D:\\dest',
+          items: [
+            { sourcePath: windowsChildPath(TEST_ROOT, 'Alpha'), name: 'Alpha', sizeBytes: 10 },
+          ],
+        },
+      ],
+    ])
   })
 
   it('dispatches a focused-pane command only once when a global window fallback is also active', async () => {
@@ -1150,7 +1248,21 @@ describe('FilePane state rendering', () => {
     render(<FilePane paneId="left" />)
     screen.getByLabelText('Left pane').focus()
     await user.keyboard('{Control>}v{/Control}')
-    expect(startSpy).toHaveBeenCalledTimes(1)
+    expect(startSpy.mock.calls).toEqual([
+      [
+        {
+          kind: 'copy',
+          destinationDir: DIR_PATH,
+          items: [
+            {
+              sourcePath: windowsChildPath(TEST_ROOT, 'Alpha'),
+              name: 'Alpha',
+              sizeBytes: ENTRY_SIZE_BYTES,
+            },
+          ],
+        },
+      ],
+    ])
   })
 
   it('selects every entry with Command+A on macOS', () => {
@@ -1241,10 +1353,12 @@ describe('FilePane state rendering', () => {
     const grid = await screen.findByRole('grid', { name: 'Icons for C:\\' })
     await waitFor(() => expect(grid).toHaveAttribute('aria-colcount', '3'))
 
-    // x=215 is the inter-column gap; the drag then overlaps only Beta's
-    // second-column tile, never the neighbouring cards in the same row.
-    fireEvent.mouseDown(grid, { button: 0, clientX: 215, clientY: 3 })
-    fireEvent.mouseMove(document, { clientX: 300, clientY: 50 })
+    fireEvent.mouseDown(grid, {
+      button: 0,
+      clientX: INTER_COLUMN_GAP_X,
+      clientY: FIRST_ROW_TOP_MARGIN_Y,
+    })
+    fireEvent.mouseMove(document, { clientX: SECOND_COLUMN_TILE_X, clientY: FIRST_ROW_TILE_Y })
 
     expect(useSelectionStore.getState().selections.left.selectedIds).toEqual(['Beta'])
     fireEvent.mouseUp(document)
@@ -1274,8 +1388,15 @@ describe('FilePane state rendering', () => {
     // The second visual row starts at 228px. Starting in its padding and
     // ending inside column two selects Epsilon alone, even though Details'
     // 30px rows would map this y-coordinate to a different entry.
-    fireEvent.mouseDown(grid, { button: 0, clientX: 215, clientY: 231 })
-    fireEvent.mouseMove(document, { clientX: 300, clientY: 300 })
+    fireEvent.mouseDown(grid, {
+      button: 0,
+      clientX: INTER_COLUMN_GAP_X,
+      clientY: SECOND_THUMBNAIL_ROW_Y,
+    })
+    fireEvent.mouseMove(document, {
+      clientX: SECOND_COLUMN_TILE_X,
+      clientY: SECOND_THUMBNAIL_TILE_Y,
+    })
 
     expect(useSelectionStore.getState().selections.left.selectedIds).toEqual(['Epsilon'])
     fireEvent.mouseUp(document)
@@ -1302,7 +1423,7 @@ describe('FilePane state rendering', () => {
 
   it('clears the selection on a plain background click that does not drag', () => {
     seedPane({
-      path: 'C:\\root',
+      path: TEST_ROOT,
       entries: [file('Alpha'), file('Beta')],
     })
     selectEntries('left', ['Alpha'])
@@ -1319,7 +1440,7 @@ describe('FilePane state rendering', () => {
 
   it('ignores a marquee drag started on a row so normal row click-selection still applies', () => {
     seedPane({
-      path: 'C:\\root',
+      path: TEST_ROOT,
       entries: [file('Alpha'), file('Beta')],
     })
 
@@ -1340,7 +1461,7 @@ describe('FilePane state rendering', () => {
     useActionDialogStore.getState().open({
       kind: 'delete',
       paneId: 'left',
-      targets: [{ id: 'Alpha', name: 'Alpha', path: 'C:\\root\\Alpha' }],
+      targets: [{ id: 'Alpha', name: 'Alpha', path: windowsChildPath(TEST_ROOT, 'Alpha') }],
     })
 
     render(<FilePane paneId="left" />)
@@ -1363,7 +1484,7 @@ describe('FilePane state rendering', () => {
 
     // Cut items fade their cells, not the row (and its selection fill).
     expect(cutRow).not.toHaveClass('opacity-50')
-    expect(cutRow.querySelectorAll('.opacity-50').length).toBeGreaterThan(0)
+    expect(cutRow.querySelector('.opacity-50')).not.toBeNull()
     expect(normalRow.querySelector('.opacity-50')).toBeNull()
   })
 
@@ -1375,7 +1496,7 @@ describe('FilePane state rendering', () => {
     }))
     ipc.override('load_native_menu', loadNativeMenu)
     seedPane({
-      path: 'C:\\root',
+      path: TEST_ROOT,
       entries: [file('Alpha'), folder('Beta')],
       focusedEntryId: 'Beta',
     })
@@ -1394,14 +1515,17 @@ describe('FilePane state rendering', () => {
     })
 
     await waitFor(() => {
-      expect(loadNativeMenu).toHaveBeenCalledTimes(1)
-    })
-    expect(loadNativeMenu).toHaveBeenCalledWith({
-      requestId: expect.any(String),
-      targetKind: 'file',
-      targetPath: 'C:\\root\\Alpha',
-      folderPath: 'C:\\root',
-      selectedPaths: ['C:\\root\\Alpha'],
+      expect(loadNativeMenu.mock.calls).toEqual([
+        [
+          {
+            requestId: expect.any(String),
+            targetKind: 'file',
+            targetPath: windowsChildPath(TEST_ROOT, 'Alpha'),
+            folderPath: TEST_ROOT,
+            selectedPaths: [windowsChildPath(TEST_ROOT, 'Alpha')],
+          },
+        ],
+      ])
     })
     expect(useSelectionStore.getState().selections.left.selectedIds).toEqual(['Alpha'])
   })
@@ -1412,18 +1536,24 @@ describe('FilePane visible-row icon requests', () => {
     const requestIcons = vi.fn(() => undefined)
     ipc.override('request_icons', requestIcons)
     seedPane({
-      path: 'C:\\root',
+      path: TEST_ROOT,
       entries: [folder('Alpha'), file('installer.exe'), file('readme.txt')],
     })
 
     render(<FilePane paneId="left" />)
 
     await waitFor(() => {
-      expect(requestIcons).toHaveBeenCalledWith({
-        paths: ['C:\\root\\installer.exe', 'C:\\root\\readme.txt'],
-      })
+      expect(requestIcons.mock.calls).toEqual([
+        [
+          {
+            paths: [
+              windowsChildPath(TEST_ROOT, 'installer.exe'),
+              windowsChildPath(TEST_ROOT, 'readme.txt'),
+            ],
+          },
+        ],
+      ])
     })
-    expect(requestIcons).toHaveBeenCalledTimes(1)
   })
 
   it('does not loop forever requesting icons that resolve to null (regression)', async () => {
@@ -1433,26 +1563,25 @@ describe('FilePane visible-row icon requests', () => {
     // forever for any folder mostly made of non-native-icon files.
     const requestIcons = vi.fn(() => undefined)
     ipc.override('request_icons', requestIcons)
+    const readmePath = windowsChildPath(TEST_ROOT, 'readme.txt')
     seedPane({
-      path: 'C:\\root',
+      path: TEST_ROOT,
       entries: [file('readme.txt')],
     })
 
     render(<FilePane paneId="left" />)
 
     await waitFor(() => {
-      expect(requestIcons).toHaveBeenCalledTimes(1)
+      expect(requestIcons.mock.calls).toEqual([[{ paths: [readmePath] }]])
     })
     vi.useFakeTimers()
 
     act(() => {
-      usePanesStore
-        .getState()
-        .applyIconStates([{ path: 'C:\\root\\readme.txt', iconDataUrl: null }])
+      usePanesStore.getState().applyIconStates([{ path: readmePath, iconDataUrl: null }])
     })
     await act(() => vi.advanceTimersByTimeAsync(VISIBLE_RANGE_REQUEST_DEBOUNCE_MS))
 
-    expect(requestIcons).toHaveBeenCalledTimes(1)
+    expect(requestIcons.mock.calls).toEqual([[{ paths: [readmePath] }]])
   })
 })
 
@@ -1461,41 +1590,56 @@ describe('FilePane visible-row native-menu warming', () => {
     const warm = vi.fn<(payload: WarmNativeMenusRequest) => void>(() => undefined)
     ipc.override('warm_native_menus', warm)
     seedPane({
-      path: 'C:\\root',
+      path: TEST_ROOT,
       entries: [file('a.pdf'), file('b.pdf'), folder('Documents')],
     })
 
     render(<FilePane paneId="left" />)
 
     await waitFor(() => {
-      expect(warm).toHaveBeenCalledTimes(1)
+      expect(warm.mock.calls).toEqual([
+        [
+          {
+            requests: [
+              expect.objectContaining({
+                targetKind: 'file',
+                selectedPaths: [windowsChildPath(TEST_ROOT, 'a.pdf')],
+              }),
+              expect.objectContaining({
+                targetKind: 'folder',
+                selectedPaths: [windowsChildPath(TEST_ROOT, 'Documents')],
+              }),
+            ],
+          },
+        ],
+      ])
     })
-    const payload = warm.mock.calls[0]?.[0]
-    expect(payload?.requests).toHaveLength(2)
-    expect(payload?.requests).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ targetKind: 'file', selectedPaths: ['C:\\root\\a.pdf'] }),
-        expect.objectContaining({ targetKind: 'folder', selectedPaths: ['C:\\root\\Documents'] }),
-      ]),
-    )
   })
 
   it('warms only newly revealed types on a visible-range update and never re-warms seen types', async () => {
     const warm = vi.fn<(payload: WarmNativeMenusRequest) => void>(() => undefined)
     ipc.override('warm_native_menus', warm)
     seedPane({
-      path: 'C:\\root',
+      path: TEST_ROOT,
       entries: [file('a.pdf'), file('b.pdf')],
     })
 
     const view = render(<FilePane paneId="left" />)
 
     await waitFor(() => {
-      expect(warm).toHaveBeenCalledTimes(1)
+      expect(warm.mock.calls).toEqual([
+        [
+          {
+            requests: [
+              expect.objectContaining({
+                targetKind: 'file',
+                selectedPaths: [windowsChildPath(TEST_ROOT, 'a.pdf')],
+              }),
+            ],
+          },
+        ],
+      ])
     })
-    expect(warm.mock.calls[0]?.[0]?.requests).toEqual([
-      expect.objectContaining({ targetKind: 'file', selectedPaths: ['C:\\root\\a.pdf'] }),
-    ])
 
     warm.mockClear()
 
@@ -1504,11 +1648,19 @@ describe('FilePane visible-row native-menu warming', () => {
     view.rerender(<FilePane paneId="left" />)
 
     await waitFor(() => {
-      expect(warm).toHaveBeenCalledTimes(1)
+      expect(warm.mock.calls).toEqual([
+        [
+          {
+            requests: [
+              expect.objectContaining({
+                targetKind: 'folder',
+                selectedPaths: [windowsChildPath(TEST_ROOT, 'Documents')],
+              }),
+            ],
+          },
+        ],
+      ])
     })
-    expect(warm.mock.calls[0]?.[0]?.requests).toEqual([
-      expect.objectContaining({ targetKind: 'folder', selectedPaths: ['C:\\root\\Documents'] }),
-    ])
 
     warm.mockClear()
     vi.useFakeTimers()

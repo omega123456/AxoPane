@@ -1,4 +1,5 @@
 import { joinLines, lintWithLocalRules } from './local-rule-lint'
+import { EXPECTED_FUNCTION_LENGTH_LINES } from './eslint-test-function-length.expected'
 
 const RULE_ID = 'local/test-function-length'
 const SHORT_LIMIT = 3
@@ -41,7 +42,7 @@ describe('test-function-length rule', () => {
       '})',
     )
 
-    expect(reportedLines(source)).toEqual([1, 5, 9])
+    expect(reportedLines(source)).toEqual(EXPECTED_FUNCTION_LENGTH_LINES.overLimitDeclarations)
   })
 
   it('exempts describe callbacks but still checks the tests inside them', () => {
@@ -62,7 +63,7 @@ describe('test-function-length rule', () => {
       '})',
     )
 
-    expect(reportedLines(source)).toEqual([2])
+    expect(reportedLines(source)).toEqual(EXPECTED_FUNCTION_LENGTH_LINES.nestedInsideDescribe)
   })
 
   it('counts functions that are called directly or passed to other callees', () => {
@@ -77,7 +78,7 @@ describe('test-function-length rule', () => {
       '})',
     )
 
-    expect(reportedLines(source)).toEqual([1, 5])
+    expect(reportedLines(source)).toEqual(EXPECTED_FUNCTION_LENGTH_LINES.directOrNonDescribeCallees)
   })
 
   it('skips blank and comment-only lines but counts code next to comments', () => {
@@ -95,7 +96,7 @@ describe('test-function-length rule', () => {
       '}',
     )
 
-    expect(reportedLines(source)).toEqual([8])
+    expect(reportedLines(source)).toEqual(EXPECTED_FUNCTION_LENGTH_LINES.mixedCommentAndCode)
   })
 
   it('names the line count and the limit in the message', () => {

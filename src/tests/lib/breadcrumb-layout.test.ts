@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { computeBreadcrumbLayout } from '@/lib/breadcrumb-layout'
 
+const CHAR_WIDTH_PX = 10
+const SEGMENT_CHROME_PX = 20
+const CURRENT_SEGMENT_CHROME_PX = 10
+const COLLAPSE_MARKER_WIDTH_PX = 18
+
 const measure = {
-  segment: (label: string) => label.length * 10 + 20,
-  currentSegment: (label: string) => label.length * 10 + 10,
-  collapseMarker: () => 18,
+  segment: (label: string) => label.length * CHAR_WIDTH_PX + SEGMENT_CHROME_PX,
+  currentSegment: (label: string) => label.length * CHAR_WIDTH_PX + CURRENT_SEGMENT_CHROME_PX,
+  collapseMarker: () => COLLAPSE_MARKER_WIDTH_PX,
 }
 
 describe('computeBreadcrumbLayout', () => {
@@ -151,7 +156,12 @@ describe('computeBreadcrumbLayout', () => {
     })
 
     expect(layout.collapsed).toBe(true)
-    expect(layout.items).toHaveLength(1)
+    expect(layout.items).toEqual([
+      expect.objectContaining({
+        fullLabel: 'pages-desktop-cookie-conse-b8d88--Banner-section-screenshots-tablet-retry2',
+        truncated: true,
+      }),
+    ])
     expect(layout.items[0]?.label.length).toBeLessThan(
       'pages-desktop-cookie-conse-b8d88--Banner-section-screenshots-tablet-retry2'.length,
     )

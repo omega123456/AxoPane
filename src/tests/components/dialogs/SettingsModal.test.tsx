@@ -65,7 +65,10 @@ describe('SettingsModal', () => {
     await waitFor(() => {
       expect(useKeymapStore.getState().bindings.rename).toEqual(['Ctrl+R'])
     })
-    expect(screen.getAllByText('Conflict').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Conflict').map((badge) => badge.textContent)).toEqual([
+      'Conflict',
+      'Conflict',
+    ])
 
     const renameRow = requireTableRow(renameButton)
 
@@ -139,11 +142,18 @@ describe('SettingsModal', () => {
     const showTimeSwitch = screen.getByRole('switch', { name: 'Show time' })
 
     await user.click(showTimeSwitch)
-    await waitFor(() => expect(saveConfig).toHaveBeenCalledTimes(1))
+    await waitFor(() =>
+      expect(saveConfig.mock.calls.map(([payload]) => payload.config.showTime)).toEqual([true]),
+    )
     expect(useConfigStore.getState().showTime).toBe(true)
 
     await user.click(showTimeSwitch)
-    await waitFor(() => expect(saveConfig).toHaveBeenCalledTimes(2))
+    await waitFor(() =>
+      expect(saveConfig.mock.calls.map(([payload]) => payload.config.showTime)).toEqual([
+        true,
+        false,
+      ]),
+    )
     expect(useConfigStore.getState().showTime).toBe(false)
   })
 
@@ -271,7 +281,8 @@ describe('SettingsModal', () => {
     const labels = within(nav)
       .getAllByRole('button')
       .map((button) => button.textContent)
-    expect(labels.slice(0, 2)).toEqual(['View and layout', 'Search index'])
+    const leadingSections = 2
+    expect(labels.slice(0, leadingSections)).toEqual(['View and layout', 'Search index'])
     expect(
       screen.queryByRole('switch', { name: 'Automatically calculate folder sizes' }),
     ).not.toBeInTheDocument()
@@ -321,7 +332,7 @@ describe('SettingsModal', () => {
 
     await user.click(screen.getByRole('button', { name: 'Try again' }))
 
-    await waitFor(() => expect(retry).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(retry.mock.calls).toEqual([[undefined]]))
   })
 
   it.each([

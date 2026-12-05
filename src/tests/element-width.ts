@@ -1,5 +1,7 @@
 import { vi } from 'vitest'
 
+const CSS_PIXEL_UNIT = 'px'
+
 /**
  * jsdom has no layout, so `useElementWidth` reads an empty computed width.
  * Reports `width` px for every element (or only those `matches` accepts).
@@ -18,7 +20,10 @@ export function mockComputedWidth(
     .mockImplementation((element: Element, pseudoElement?: string | null) => {
       const style = originalGetComputedStyle(element, pseudoElement)
       if (matches(element)) {
-        Object.defineProperty(style, 'width', { configurable: true, value: `${width}px` })
+        Object.defineProperty(style, 'width', {
+          configurable: true,
+          value: `${width}${CSS_PIXEL_UNIT}`,
+        })
       }
       return style
     })

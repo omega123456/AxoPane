@@ -4,11 +4,18 @@ import { describe, expect, it, vi } from 'vitest'
 import { JobCard } from '@/components/queue/JobCard'
 import type { ComponentProps } from 'react'
 import type { OpProgress } from '@/lib/types/ipc'
-import { opProgress } from '@/tests/utils/queue-fixtures'
+import {
+  opProgress,
+  PEAK_RATE_BYTES_PER_SECOND,
+  THROUGHPUT_CHART_TEST_IDS,
+} from '@/tests/utils/queue-fixtures'
 
 type JobCardProps = ComponentProps<typeof JobCard>
 
-const PEAK_RATE_BYTES_PER_SECOND = 260_046_848
+const GROWING_TOTAL_STEP_MS = 500
+const METRICS_REFRESH_INTERVAL_MS = 1000
+const JUST_BEFORE_ANNOUNCE_THROTTLE_MS = 4999
+const ANNOUNCE_THROTTLE_MS = 5000
 
 const MEDIA_TRANSFER: Partial<OpProgress> = {
   itemNames: ['footage'],
@@ -77,12 +84,12 @@ describe('JobCard', () => {
     expect(screen.getByText('master-reel-final.mkv')).toBeInTheDocument()
     expect(screen.getByText('item 813 of 1,248')).toBeInTheDocument()
     expect(screen.getByText('248.0 MB/s')).toBeInTheDocument()
-    expect(screen.getByTestId('throughput-chart-line')).toBeInTheDocument()
+    expect(screen.getByTestId(THROUGHPUT_CHART_TEST_IDS.line)).toBeInTheDocument()
     expect(screen.getByRole('progressbar', { name: 'Copying 1,248 items' })).toHaveAttribute(
       'aria-valuenow',
       '63',
     )
-    expect(screen.getByTestId('throughput-chart-fill-extent')).toHaveAttribute('width', '63')
+    expect(screen.getByTestId(THROUGHPUT_CHART_TEST_IDS.fillExtent)).toHaveAttribute('width', '63')
     expect(screen.getByRole('button', { name: /Pause/ })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Skip/ })).toBeDisabled()
     expect(screen.getByRole('button', { name: /Cancel/ })).toBeInTheDocument()
@@ -91,7 +98,7 @@ describe('JobCard', () => {
   it('prints the speed once, above the chart', () => {
     renderJobCard()
     // Only the rate line; the chart carries no speed label of its own.
-    expect(screen.getAllByText(/\/s$/)).toHaveLength(1)
+    expect(screen.getAllByText(/\/s$/).map((node) => node.textContent)).toEqual(['248.0 MB/s'])
   })
 
   it('shows estimating until the ETA stabilizes', () => {
@@ -111,13 +118,13 @@ describe('JobCard', () => {
         rerender(jobCard({ operation: progress({ totalBytes: 128_849_018_880 }) }))
       })
       act(() => {
-        vi.advanceTimersByTime(500)
+        vi.advanceTimersByTime(GROWING_TOTAL_STEP_MS)
       })
       expect(screen.getByText('10.4 GB of 120.0 GB (still scanning)')).toBeInTheDocument()
 
       // Once the scan settles the total stops moving and the estimate returns.
       act(() => {
-        vi.advanceTimersByTime(500)
+        vi.advanceTimersByTime(GROWING_TOTAL_STEP_MS)
       })
       expect(screen.getByText('10.4 GB of 120.0 GB · about 3 min left')).toBeInTheDocument()
     } finally {
@@ -293,8 +300,11 @@ describe('JobCard', () => {
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
     expect(toggle).toHaveAccessibleName('Hide items')
     const list = screen.getByRole('list')
-    expect(within(list).getAllByRole('listitem')).toHaveLength(5)
-    expect(within(list).getByText('Season 03')).toBeInTheDocument()
+    expect(
+      within(list)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent),
+    ).toEqual(['Season 01', 'Season 02', 'Season 03', 'Season 04', 'Season 05'])
 
     await user.click(toggle)
     expect(screen.queryByRole('list')).not.toBeInTheDocument()
@@ -373,7 +383,7 @@ describe('JobCard', () => {
     // Items, not bytes: a transfer rate and a throughput curve would report
     // something the rest of the card does not.
     expect(screen.queryByText(/\/s$/)).not.toBeInTheDocument()
-    expect(screen.queryByTestId('throughput-chart')).not.toBeInTheDocument()
+    expect(screen.queryByTestId(THROUGHPUT_CHART_TEST_IDS.root)).not.toBeInTheDocument()
   })
 
   it('labels archive operations', () => {
@@ -410,7 +420,7 @@ describe('JobCard', () => {
 
       // After the metrics refresh interval the visible card catches up…
       act(() => {
-        vi.advanceTimersByTime(1000)
+        vi.advanceTimersByTime(METRICS_REFRESH_INTERVAL_MS)
       })
       expect(screen.getByText('21.3 GB of 80.0 GB · about 2 min left')).toBeInTheDocument()
       expect(screen.getByText('286.1 MB/s')).toBeInTheDocument()
@@ -420,7 +430,7 @@ describe('JobCard', () => {
       // The live region announces what the card shows, so its 5s throttle only
       // starts once the visible numbers change.
       act(() => {
-        vi.advanceTimersByTime(4999)
+        vi.advanceTimersByTime(JUST_BEFORE_ANNOUNCE_THROTTLE_MS)
       })
       expect(liveRegion).toHaveTextContent('10.4 GB of 80.0 GB, about 3 min left')
 
@@ -456,7 +466,7 @@ describe('JobCard', () => {
       })
 
       act(() => {
-        vi.advanceTimersByTime(5000)
+        vi.advanceTimersByTime(ANNOUNCE_THROTTLE_MS)
       })
       expect(liveRegion).toHaveTextContent('10.4 GB of 80.0 GB, about 3 min left')
     } finally {

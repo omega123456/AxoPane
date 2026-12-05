@@ -11,46 +11,54 @@ import {
   visualRowCount,
   visualRowForIndex,
 } from '@/lib/pane-grid'
+import {
+  CELL_MINIMUM_PX,
+  GRID_MOVEMENT_EXPECTED,
+  GRID_MOVEMENT_INPUT,
+  MAX_GRID_COLUMNS,
+  NARROW_ICONS_LAYOUT,
+  ROW_MAJOR_GEOMETRY,
+  ULTRA_WIDE_PANE_PX,
+  ULTRA_WIDE_THUMBNAILS_LAYOUT,
+} from './pane-grid.expected'
 
 describe('pane grid geometry', () => {
   it('uses exact complete-cell plus gap thresholds through twelve columns', () => {
-    for (let columns = 1; columns <= 12; columns += 1) {
-      const threshold = columns * 208 + (columns - 1) * PANE_GRID_GAP
-      expect(columnsForPaneWidth(threshold - 1, 208)).toBe(columns - 1 || 1)
-      expect(columnsForPaneWidth(threshold, 208)).toBe(columns)
+    for (let columns = 1; columns <= MAX_GRID_COLUMNS; columns += 1) {
+      const threshold = columns * CELL_MINIMUM_PX + (columns - 1) * PANE_GRID_GAP
+      expect(columnsForPaneWidth(threshold - 1, CELL_MINIMUM_PX)).toBe(columns - 1 || 1)
+      expect(columnsForPaneWidth(threshold, CELL_MINIMUM_PX)).toBe(columns)
       expect(paneGridClassNames[columns]).toBe(`grid-cols-${columns}`)
     }
   })
 
   it('clamps narrow and ultra-wide layouts while retaining the mode geometry', () => {
-    expect(paneGridLayout('icons', 0)).toMatchObject({ columns: 1, cellMinimum: 208, rowPitch: 60 })
-    expect(paneGridLayout('thumbnails', 100000)).toMatchObject({
-      columns: 12,
-      cellMinimum: 208,
-      rowPitch: 204,
-    })
+    expect(paneGridLayout('icons', 0)).toMatchObject(NARROW_ICONS_LAYOUT)
+    expect(paneGridLayout('thumbnails', ULTRA_WIDE_PANE_PX)).toMatchObject(
+      ULTRA_WIDE_THUMBNAILS_LAYOUT,
+    )
   })
 
   it('maps entries to complete row-major visual positions', () => {
-    expect(visualRowCount(25, 4)).toBe(7)
-    expect(visualRowForIndex(10, 4)).toBe(2)
-    expect(visualColumnForIndex(10, 4)).toBe(2)
-    expect(entryIndexForPosition({ row: 2, column: 2 }, 25, 4)).toBe(10)
-    expect(entryIndexForPosition({ row: 6, column: 1 }, 25, 4)).toBe(null)
+    const {
+      entryCount,
+      columns,
+      expectedRowCount,
+      sampleIndex,
+      samplePosition,
+      outOfBoundsPosition,
+    } = ROW_MAJOR_GEOMETRY
+    expect(visualRowCount(entryCount, columns)).toBe(expectedRowCount)
+    expect(visualRowForIndex(sampleIndex, columns)).toBe(samplePosition.row)
+    expect(visualColumnForIndex(sampleIndex, columns)).toBe(samplePosition.column)
+    expect(entryIndexForPosition(samplePosition, entryCount, columns)).toBe(sampleIndex)
+    expect(entryIndexForPosition(outOfBoundsPosition, entryCount, columns)).toBe(null)
   })
 
   it('moves through visual geometry while preserving row bounds', () => {
-    const input = { index: 6, entryCount: 10, columns: 4, visibleRows: 2 }
-    expect(moveGridIndex({ ...input, movement: 'left' })).toBe(5)
-    expect(moveGridIndex({ ...input, movement: 'right' })).toBe(7)
-    expect(moveGridIndex({ ...input, movement: 'up' })).toBe(2)
-    expect(moveGridIndex({ ...input, movement: 'down' })).toBe(9)
-    expect(moveGridIndex({ ...input, movement: 'home' })).toBe(4)
-    expect(moveGridIndex({ ...input, movement: 'end' })).toBe(7)
-    expect(moveGridIndex({ ...input, movement: 'first' })).toBe(0)
-    expect(moveGridIndex({ ...input, movement: 'last' })).toBe(9)
-    expect(moveGridIndex({ ...input, movement: 'pageUp' })).toBe(2)
-    expect(moveGridIndex({ ...input, movement: 'pageDown' })).toBe(9)
+    for (const { movement, expectedIndex } of GRID_MOVEMENT_EXPECTED) {
+      expect(moveGridIndex({ ...GRID_MOVEMENT_INPUT, movement: movement })).toBe(expectedIndex)
+    }
   })
 })
 

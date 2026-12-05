@@ -13,7 +13,7 @@ import {
   type ViewportPoint,
 } from '@/tests/utils/drag-position'
 import { fileEntry, testRootFile, testRootFolder } from '@/tests/utils/entry-fixtures'
-import { windowsChildPath } from '@/tests/utils/fixture-constants'
+import { TEST_ROOT, windowsChildPath } from '@/tests/utils/fixture-constants'
 import { resetAppStores, selectEntries, setPaneState } from '@/tests/utils/stores'
 
 const DESTINATION_PATH = 'D:\\dest'
@@ -100,7 +100,7 @@ describe('FilePane internal drag-and-drop', () => {
   it('moves a dropped item into a folder row on the same volume', async () => {
     const startOp = vi.fn(() => 'op-1')
     ipc.override('start_op', startOp)
-    setPaneState('left', { path: 'C:\\root', entries: [file('Alpha'), folder('Target')] })
+    setPaneState('left', { path: TEST_ROOT, entries: [file('Alpha'), folder('Target')] })
 
     render(<FilePane paneId="left" />)
     const pane = within(screen.getByLabelText('Left pane'))
@@ -117,8 +117,8 @@ describe('FilePane internal drag-and-drop', () => {
     await waitFor(() => {
       expect(startOp).toHaveBeenCalledWith({
         kind: 'move',
-        destinationDir: 'C:\\root\\Target',
-        items: [{ sourcePath: 'C:\\root\\Alpha', name: 'Alpha', sizeBytes: 10 }],
+        destinationDir: windowsChildPath(TEST_ROOT, 'Target'),
+        items: [{ sourcePath: windowsChildPath(TEST_ROOT, 'Alpha'), name: 'Alpha', sizeBytes: 10 }],
       })
     })
     // The highlight and active drag are cleared afterwards.
@@ -129,7 +129,7 @@ describe('FilePane internal drag-and-drop', () => {
   it('copies across volumes when dropped onto the other pane background', async () => {
     const startOp = vi.fn(() => 'op-2')
     ipc.override('start_op', startOp)
-    setPaneState('left', { path: 'C:\\root', entries: [file('Alpha')] })
+    setPaneState('left', { path: TEST_ROOT, entries: [file('Alpha')] })
     setPaneState('right', {
       path: 'D:\\dest',
       entries: [fileEntry(windowsChildPath(DESTINATION_PATH, 'Existing'), { id: 'Existing' })],
@@ -152,7 +152,7 @@ describe('FilePane internal drag-and-drop', () => {
       expect(startOp).toHaveBeenCalledWith({
         kind: 'copy',
         destinationDir: 'D:\\dest',
-        items: [{ sourcePath: 'C:\\root\\Alpha', name: 'Alpha', sizeBytes: 10 }],
+        items: [{ sourcePath: windowsChildPath(TEST_ROOT, 'Alpha'), name: 'Alpha', sizeBytes: 10 }],
       })
     })
   })
@@ -161,7 +161,7 @@ describe('FilePane internal drag-and-drop', () => {
     const startOp = vi.fn(() => 'op-3')
     ipc.override('start_op', startOp)
     setPaneState('left', {
-      path: 'C:\\root',
+      path: TEST_ROOT,
       entries: [file('Alpha'), file('Beta'), folder('Target')],
     })
     selectEntries('left', ['Alpha', 'Beta'])
@@ -175,8 +175,8 @@ describe('FilePane internal drag-and-drop', () => {
       expect(startOp).toHaveBeenCalledWith(
         expect.objectContaining({
           items: [
-            { sourcePath: 'C:\\root\\Alpha', name: 'Alpha', sizeBytes: 10 },
-            { sourcePath: 'C:\\root\\Beta', name: 'Beta', sizeBytes: 10 },
+            { sourcePath: windowsChildPath(TEST_ROOT, 'Alpha'), name: 'Alpha', sizeBytes: 10 },
+            { sourcePath: windowsChildPath(TEST_ROOT, 'Beta'), name: 'Beta', sizeBytes: 10 },
           ],
         }),
       )
@@ -186,7 +186,7 @@ describe('FilePane internal drag-and-drop', () => {
   it('rejects dropping a folder onto itself', async () => {
     const startOp = vi.fn(() => 'op-4')
     ipc.override('start_op', startOp)
-    setPaneState('left', { path: 'C:\\root', entries: [folder('Self')] })
+    setPaneState('left', { path: TEST_ROOT, entries: [folder('Self')] })
 
     render(<FilePane paneId="left" />)
     const self = within(screen.getByLabelText('Left pane')).getByRole('row', { name: /Self/ })
@@ -204,7 +204,7 @@ describe('FilePane internal drag-and-drop', () => {
 
 describe('FilePane drag-out to other applications', () => {
   it('hands the grabbed row to the OS as an absolute path', async () => {
-    setPaneState('left', { path: 'C:\\root', entries: [file('Alpha')] })
+    setPaneState('left', { path: TEST_ROOT, entries: [file('Alpha')] })
 
     render(<FilePane paneId="left" />)
     const row = within(screen.getByLabelText('Left pane')).getByRole('row', { name: /Alpha/ })
@@ -212,7 +212,7 @@ describe('FilePane drag-out to other applications', () => {
     fireEvent.dragStart(row, { dataTransfer: transfer })
 
     await waitFor(() => {
-      expect(nativeDrag.paths).toEqual([['C:\\root\\Alpha']])
+      expect(nativeDrag.paths).toEqual([[windowsChildPath(TEST_ROOT, 'Alpha')]])
     })
     // The webview drag is cancelled in favour of the OS one, so nothing is
     // written to `dataTransfer`.
@@ -220,13 +220,13 @@ describe('FilePane drag-out to other applications', () => {
     // In-app drop targets still resolve their payload from the store.
     expect(useDragStore.getState().drag).toMatchObject({
       kind: 'file-transfer',
-      sourceDir: 'C:\\root',
+      sourceDir: TEST_ROOT,
     })
   })
 
   it('hands the whole selection to the OS when the grabbed row is part of it', async () => {
     setPaneState('left', {
-      path: 'C:\\root',
+      path: TEST_ROOT,
       entries: [file('Alpha'), file('Beta'), file('Gamma')],
     })
     selectEntries('left', ['Alpha', 'Gamma'])
@@ -236,12 +236,14 @@ describe('FilePane drag-out to other applications', () => {
     fireEvent.dragStart(pane.getByRole('row', { name: /Alpha/ }), { dataTransfer: dataTransfer() })
 
     await waitFor(() => {
-      expect(nativeDrag.paths).toEqual([['C:\\root\\Alpha', 'C:\\root\\Gamma']])
+      expect(nativeDrag.paths).toEqual([
+        [windowsChildPath(TEST_ROOT, 'Alpha'), windowsChildPath(TEST_ROOT, 'Gamma')],
+      ])
     })
   })
 
   it('clears the drag state when the OS drag ends without an in-app drop', async () => {
-    setPaneState('left', { path: 'C:\\root', entries: [file('Alpha')] })
+    setPaneState('left', { path: TEST_ROOT, entries: [file('Alpha')] })
 
     render(<FilePane paneId="left" />)
     const row = within(screen.getByLabelText('Left pane')).getByRole('row', { name: /Alpha/ })
@@ -255,7 +257,7 @@ describe('FilePane drag-out to other applications', () => {
   })
 
   it('clears the drag state when the OS refuses to start the drag', async () => {
-    setPaneState('left', { path: 'C:\\root', entries: [file('Alpha')] })
+    setPaneState('left', { path: TEST_ROOT, entries: [file('Alpha')] })
 
     render(<FilePane paneId="left" />)
     const row = within(screen.getByLabelText('Left pane')).getByRole('row', { name: /Alpha/ })
@@ -270,7 +272,7 @@ describe('FilePane drag-out to other applications', () => {
 
   it('never starts an OS drag for a trash row, which has no real path', async () => {
     setPaneState('left', {
-      path: 'C:\\root',
+      path: TEST_ROOT,
       entries: [testRootFile('Deleted', { sizeBytes: ENTRY_SIZE_BYTES, trashId: 'trash-1' })],
     })
 
@@ -288,7 +290,7 @@ describe('FilePane in-app drops during an OS-owned drag', () => {
   it('highlights a folder row the OS pointer moves over and drops onto it', async () => {
     const startOp = vi.fn(() => 'op-native-1')
     ipc.override('start_op', startOp)
-    setPaneState('left', { path: 'C:\\root', entries: [file('Alpha'), folder('Target')] })
+    setPaneState('left', { path: TEST_ROOT, entries: [file('Alpha'), folder('Target')] })
 
     render(<FilePane paneId="left" />)
     const pane = within(screen.getByLabelText('Left pane'))
@@ -297,7 +299,7 @@ describe('FilePane in-app drops during an OS-owned drag', () => {
 
     fireEvent.dragStart(source, { dataTransfer: dataTransfer() })
     await waitFor(() => {
-      expect(nativeDrag.paths).toEqual([['C:\\root\\Alpha']])
+      expect(nativeDrag.paths).toEqual([[windowsChildPath(TEST_ROOT, 'Alpha')]])
     })
 
     // The webview sees no DOM drag events for an OS drag; the position stream is
@@ -310,8 +312,8 @@ describe('FilePane in-app drops during an OS-owned drag', () => {
     await waitFor(() => {
       expect(startOp).toHaveBeenCalledWith({
         kind: 'move',
-        destinationDir: 'C:\\root\\Target',
-        items: [{ sourcePath: 'C:\\root\\Alpha', name: 'Alpha', sizeBytes: 10 }],
+        destinationDir: windowsChildPath(TEST_ROOT, 'Target'),
+        items: [{ sourcePath: windowsChildPath(TEST_ROOT, 'Alpha'), name: 'Alpha', sizeBytes: 10 }],
       })
     })
     expect(target).not.toHaveClass('ring-light-accent dark:ring-dark-accent')
@@ -321,13 +323,13 @@ describe('FilePane in-app drops during an OS-owned drag', () => {
   it('drops nothing when the drag ends outside the window', async () => {
     const startOp = vi.fn(() => 'op-native-2')
     ipc.override('start_op', startOp)
-    setPaneState('left', { path: 'C:\\root', entries: [file('Alpha'), folder('Target')] })
+    setPaneState('left', { path: TEST_ROOT, entries: [file('Alpha'), folder('Target')] })
 
     render(<FilePane paneId="left" />)
     const pane = within(screen.getByLabelText('Left pane'))
     fireEvent.dragStart(pane.getByRole('row', { name: /Alpha/ }), { dataTransfer: dataTransfer() })
     await waitFor(() => {
-      expect(nativeDrag.paths).toHaveLength(1)
+      expect(nativeDrag.paths).toEqual([[windowsChildPath(TEST_ROOT, 'Alpha')]])
     })
 
     await dragPointerOnto(pane.getByRole('row', { name: /Target/ }))
@@ -344,13 +346,13 @@ describe('FilePane in-app drops during an OS-owned drag', () => {
   it('honours a modifier pressed after the drag has already started', async () => {
     const startOp = vi.fn(() => 'op-native-3')
     ipc.override('start_op', startOp)
-    setPaneState('left', { path: 'C:\\root', entries: [file('Alpha'), folder('Target')] })
+    setPaneState('left', { path: TEST_ROOT, entries: [file('Alpha'), folder('Target')] })
 
     render(<FilePane paneId="left" />)
     const pane = within(screen.getByLabelText('Left pane'))
     fireEvent.dragStart(pane.getByRole('row', { name: /Alpha/ }), { dataTransfer: dataTransfer() })
     await waitFor(() => {
-      expect(nativeDrag.paths).toHaveLength(1)
+      expect(nativeDrag.paths).toEqual([[windowsChildPath(TEST_ROOT, 'Alpha')]])
     })
 
     // No modifier at drag start; Ctrl goes down mid-gesture, which the OS keyboard
@@ -367,13 +369,13 @@ describe('FilePane in-app drops during an OS-owned drag', () => {
 
 describe('FilePane drag cursor badge', () => {
   it('reports the operation the hovered drop target resolved', async () => {
-    setPaneState('left', { path: 'C:\\root', entries: [file('Alpha'), folder('Target')] })
+    setPaneState('left', { path: TEST_ROOT, entries: [file('Alpha'), folder('Target')] })
 
     render(<FilePane paneId="left" />)
     const pane = within(screen.getByLabelText('Left pane'))
     fireEvent.dragStart(pane.getByRole('row', { name: /Alpha/ }), { dataTransfer: dataTransfer() })
     await waitFor(() => {
-      expect(nativeDrag.paths).toHaveLength(1)
+      expect(nativeDrag.paths).toEqual([[windowsChildPath(TEST_ROOT, 'Alpha')]])
     })
 
     // Same volume, no modifier: a move.
@@ -386,13 +388,13 @@ describe('FilePane drag cursor badge', () => {
   })
 
   it('shows nothing over a target that rejects the drop', async () => {
-    setPaneState('left', { path: 'C:\\root', entries: [folder('Self')] })
+    setPaneState('left', { path: TEST_ROOT, entries: [folder('Self')] })
 
     render(<FilePane paneId="left" />)
     const self = within(screen.getByLabelText('Left pane')).getByRole('row', { name: /Self/ })
     fireEvent.dragStart(self, { dataTransfer: dataTransfer() })
     await waitFor(() => {
-      expect(nativeDrag.paths).toHaveLength(1)
+      expect(nativeDrag.paths).toEqual([[windowsChildPath(TEST_ROOT, 'Self')]])
     })
 
     // Dropping a folder into itself is invalid, so there is no operation to name.
@@ -401,13 +403,13 @@ describe('FilePane drag cursor badge', () => {
   })
 
   it('clears the badge when the drag ends', async () => {
-    setPaneState('left', { path: 'C:\\root', entries: [file('Alpha'), folder('Target')] })
+    setPaneState('left', { path: TEST_ROOT, entries: [file('Alpha'), folder('Target')] })
 
     render(<FilePane paneId="left" />)
     const pane = within(screen.getByLabelText('Left pane'))
     fireEvent.dragStart(pane.getByRole('row', { name: /Alpha/ }), { dataTransfer: dataTransfer() })
     await waitFor(() => {
-      expect(nativeDrag.paths).toHaveLength(1)
+      expect(nativeDrag.paths).toEqual([[windowsChildPath(TEST_ROOT, 'Alpha')]])
     })
     await dragPointerOnto(pane.getByRole('row', { name: /Target/ }))
     expect(useDragCursorStore.getState().cursor).not.toBeNull()

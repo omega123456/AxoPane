@@ -12,7 +12,9 @@ use axopane_lib::native_menu::token_store::{IssuedInvocation, NativeMenuTokenSto
 use axopane_lib::native_menu::types::NativeMenuCanonicalActionKind;
 use axopane_lib::native_menu::unsupported::{self, UnsupportedNativeMenuProvider};
 
-use crate::common::native_menu::{FIXTURE_FILE, FIXTURE_FOLDER, file_request};
+use crate::common::native_menu::{
+    FIXTURE_DOCS_FOLDER, FIXTURE_FILE, FIXTURE_FOLDER, FIXTURE_NOTES_FILE, file_request,
+};
 
 fn fixture_folder_request(request_id: &str) -> LoadNativeMenuRequest {
     load_request(
@@ -137,14 +139,14 @@ const TARGET_MAPPING_CASES: [TargetMappingCase; 7] = [
         kind: NativeMenuTargetKind::Multi,
         target_path: Some(FIXTURE_FILE),
         folder_path: FIXTURE_FOLDER,
-        selected_paths: &[FIXTURE_FILE, "C:\\fixture\\notes.txt"],
+        selected_paths: &[FIXTURE_FILE, FIXTURE_NOTES_FILE],
         expected_first_id: "fixture-target-multi",
     },
     TargetMappingCase {
         kind: NativeMenuTargetKind::Mixed,
         target_path: Some(FIXTURE_FILE),
         folder_path: FIXTURE_FOLDER,
-        selected_paths: &[FIXTURE_FILE, "C:\\fixture\\docs"],
+        selected_paths: &[FIXTURE_FILE, FIXTURE_DOCS_FOLDER],
         expected_first_id: "fixture-target-mixed",
     },
     TargetMappingCase {

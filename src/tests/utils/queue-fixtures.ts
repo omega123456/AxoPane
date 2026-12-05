@@ -1,8 +1,24 @@
 import type { OpProgress, OpSnapshot, ThroughputSample } from '@/lib/types/ipc'
 
+export const DEFAULT_OPERATION_ID = 'op-1'
+export const PEAK_RATE_BYTES_PER_SECOND = 260_046_848
+
+export const THROUGHPUT_CHART_TEST_IDS = {
+  root: 'throughput-chart',
+  area: 'throughput-chart-area',
+  line: 'throughput-chart-line',
+  ceiling: 'throughput-chart-ceiling',
+  baseline: 'throughput-chart-baseline',
+  fillExtent: 'throughput-chart-fill-extent',
+  progressFill: 'throughput-chart-progress-fill',
+  unfilled: 'throughput-chart-unfilled',
+  track: 'throughput-chart-track',
+  leadingEdge: 'throughput-chart-leading-edge',
+} as const
+
 export function opProgress(overrides: Partial<OpProgress> = {}): OpProgress {
   return {
-    operationId: 'op-1',
+    operationId: DEFAULT_OPERATION_ID,
     kind: 'copy',
     status: 'active',
     sourceDir: 'C:\\src',
