@@ -26,9 +26,13 @@ struct TwoLevelTree {
     rightmost_leaf: Vec<u8>,
 }
 
+fn to_u32(value: usize) -> u32 {
+    u32::try_from(value).expect("value fits u32")
+}
+
 fn utf16be(text: &str) -> Vec<u8> {
     let code_units: Vec<u16> = text.encode_utf16().collect();
-    let mut bytes = (code_units.len() as u32).to_be_bytes().to_vec();
+    let mut bytes = to_u32(code_units.len()).to_be_bytes().to_vec();
     for unit in code_units {
         bytes.extend_from_slice(&unit.to_be_bytes());
     }
@@ -53,7 +57,7 @@ fn name_record(name: &str) -> Vec<u8> {
 
 fn node(rightmost_child: u32, entries: &[Vec<u8>]) -> Vec<u8> {
     let mut bytes = rightmost_child.to_be_bytes().to_vec();
-    bytes.extend_from_slice(&(entries.len() as u32).to_be_bytes());
+    bytes.extend_from_slice(&to_u32(entries.len()).to_be_bytes());
     for entry in entries {
         bytes.extend_from_slice(entry);
     }
@@ -98,13 +102,13 @@ fn append_aligned_block(file: &mut Vec<u8>, block: &[u8]) -> u32 {
     while !ends_on_block_boundary(file) {
         file.push(0);
     }
-    let offset = (file.len() - BLOCK_OFFSET_BASE) as u32;
+    let offset = to_u32(file.len() - BLOCK_OFFSET_BASE);
     file.extend_from_slice(block);
     offset
 }
 
 fn root_block(block_offsets: &[u32]) -> Vec<u8> {
-    let mut block = (block_offsets.len() as u32).to_be_bytes().to_vec();
+    let mut block = to_u32(block_offsets.len()).to_be_bytes().to_vec();
     block.extend_from_slice(&0u32.to_be_bytes());
     for slot in 0..ADDRESS_TABLE_SLOTS {
         let offset = block_offsets.get(slot).copied().unwrap_or_default();
@@ -112,7 +116,7 @@ fn root_block(block_offsets: &[u32]) -> Vec<u8> {
     }
     let table_of_contents_count: u32 = 1;
     block.extend_from_slice(&table_of_contents_count.to_be_bytes());
-    block.push(b"DSDB".len() as u8);
+    block.push(u8::try_from(b"DSDB".len()).expect("tag len fits u8"));
     block.extend_from_slice(b"DSDB");
     block.extend_from_slice(&DSDB_BLOCK_ID.to_be_bytes());
     block
@@ -144,7 +148,7 @@ fn two_level_dsstore() -> Vec<u8> {
     let root_offset = append_aligned_block(&mut file, &root);
 
     write_u32(&mut file, HEADER_ROOT_OFFSET_POSITION, root_offset);
-    write_u32(&mut file, HEADER_ROOT_SIZE_POSITION, root.len() as u32);
+    write_u32(&mut file, HEADER_ROOT_SIZE_POSITION, to_u32(root.len()));
     write_u32(&mut file, HEADER_ROOT_OFFSET_COPY_POSITION, root_offset);
     file
 }

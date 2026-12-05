@@ -497,7 +497,7 @@ fn item_count_cache_never_exceeds_approved_entry_limit() {
             path: &format!("/count-{index}"),
             generation: 1,
             state: ItemCountState::Exact {
-                value: index as u64,
+                value: u64::try_from(index).expect("index fits u64"),
             },
         });
     }

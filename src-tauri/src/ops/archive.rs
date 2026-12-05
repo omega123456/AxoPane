@@ -358,7 +358,7 @@ impl ArchiveAppend<'_, '_> {
     fn append_symlink(&mut self, source: &Path, archive_path: &Path) -> Result<(), String> {
         let target = fs::read_link(source).stringify_err()?;
         let target = target.to_string_lossy();
-        let target_length = target.len() as u64;
+        let target_length = u64::try_from(target.len()).unwrap_or(u64::MAX);
         if self.add_discovered_totals {
             add_discovered_total(self.context, target_length, self.throttle.as_deref_mut());
         }

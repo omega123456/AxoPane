@@ -107,7 +107,7 @@ export const TEST_CONFORMANCE_RULE_SCOPES = [
   { files: TEST_FILES, ignores: TEST_DATA_FILES, rules: MAGIC_NUMBERS_RULE },
   { files: TEST_FILES, rules: COUNT_ONLY_ASSERTIONS_RULE },
   { files: TEST_FILES, rules: OBJECT_SHORTHAND_RULE },
-  { files: [], rules: NON_NULL_ASSERTION_RULE },
+  { files: TEST_FILES, rules: NON_NULL_ASSERTION_RULE },
   { files: TEST_FILES, rules: UNNECESSARY_TYPE_ASSERTION_RULE },
 ]
 

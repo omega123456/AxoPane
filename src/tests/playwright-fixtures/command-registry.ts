@@ -7,9 +7,9 @@ import { shellFixtures } from './shell'
 
 export { resolveThumbnailFixtureBatch, thumbnailFixture } from './pane-views'
 
-const registry: Partial<{
+const registry: {
   [CommandName in keyof IpcCommandMap]: IpcCommandMap[CommandName]['response']
-}> = {
+} = {
   ...fixtures,
   ...shellFixtures,
   ...searchIndexCommandFixtures,
@@ -22,11 +22,5 @@ export function getFixtureResponse<CommandName extends keyof IpcCommandMap>(comm
   if (!(command in registry)) {
     throw new Error(`[playwright] Unmocked Tauri IPC command: ${String(command)}`)
   }
-
-  const response = registry[command]
-  if (response === undefined) {
-    return undefined as IpcCommandMap[CommandName]['response']
-  }
-
-  return structuredClone(response)
+  return structuredClone(registry[command])
 }

@@ -91,7 +91,7 @@ fn idempotent_forward_and_backward_page_reads_return_identical_content() {
     let navigation = begin_left_pane(&service, &temp_dir.root_text());
 
     let request_for = |page_index: u64| range_request(navigation.baseline, page_index);
-    let last_page_index = FULL_PAGE_COUNT as u64;
+    let last_page_index = u64::try_from(FULL_PAGE_COUNT).expect("page count fits u64");
 
     let page3_first = service
         .get_range(&request_for(last_page_index))
@@ -109,7 +109,10 @@ fn idempotent_forward_and_backward_page_reads_return_identical_content() {
     assert_eq!(page0.page.entries.len(), SESSION_PAGE_SIZE);
     assert_eq!(page3_first.page.page_index, last_page_index);
     assert_eq!(page3_first.page.entries.len(), REMAINDER_ROWS);
-    assert_eq!(page0.total_rows, total_entries as u64);
+    assert_eq!(
+        page0.total_rows,
+        u64::try_from(total_entries).expect("total entries fits u64")
+    );
     assert_eq!(page3_first.total_rows, page0.total_rows);
 }
 

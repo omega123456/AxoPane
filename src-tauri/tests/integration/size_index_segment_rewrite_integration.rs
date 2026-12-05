@@ -150,7 +150,7 @@ const EDITED: usize = 10;
 fn an_unchanged_base_is_rewritten_by_copying_every_block() {
     let fixture = Fixture::new();
     let base = fixture.base(ONE_FOLDER_PER_BLOCK);
-    let block_count = base.names.block_count() as u64;
+    let block_count = u64::try_from(base.names.block_count()).expect("block count fits u64");
     assert!(block_count > 10, "{block_count} blocks");
 
     let rewritten = rewrite(&fixture, &base).expect("rewritten");
@@ -176,7 +176,7 @@ fn an_unchanged_base_is_rewritten_by_copying_every_block() {
 fn only_blocks_touched_by_the_overlay_are_rebuilt() {
     let fixture = Fixture::new();
     let mut base = fixture.base(ONE_FOLDER_PER_BLOCK);
-    let block_count = base.names.block_count() as u64;
+    let block_count = u64::try_from(base.names.block_count()).expect("block count fits u64");
     let edited = base.tree.lookup(&fixture.folder(EDITED)).expect("edited");
     base.names
         .set_names(edited, PackedNames::from_names(["fresh.txt"]));

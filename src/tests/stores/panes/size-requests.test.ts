@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SizeStateEvent } from '@/lib/types/ipc'
+import type { EntrySizeState } from '@/stores/panes/pane-state'
 import {
   AUTO_FOLDER_SIZE_MAX_DIRECTORIES,
   appliedSizeStates,
@@ -13,6 +14,7 @@ import {
   withPendingSizeRequests,
 } from '@/stores/panes/size-requests'
 import { directoryEntry, fileEntry } from '@/tests/utils/entry-fixtures'
+import { EVERYTHING_INDEX_READY } from '@/tests/utils/index-status-fixtures'
 import { panesData, paneWith } from './pane-fixtures'
 
 function sizeEvent(path: string, state: SizeStateEvent['state'], sizeBytes: number | null = null) {
@@ -24,8 +26,8 @@ function sizeEvent(path: string, state: SizeStateEvent['state'], sizeBytes: numb
   } satisfies SizeStateEvent
 }
 
-const READY = { state: 'ready' as const, sizeBytes: 4, source: 'manual' as const }
-const CALCULATING = { state: 'calculating' as const, sizeBytes: null, source: 'manual' as const }
+const READY: EntrySizeState = { state: 'ready', sizeBytes: 4, source: 'manual' }
+const CALCULATING: EntrySizeState = { state: 'calculating', sizeBytes: null, source: 'manual' }
 
 describe('size requests', () => {
   it('disables eager sizing above the per-pane folder limit', () => {
@@ -37,9 +39,8 @@ describe('size requests', () => {
   })
 
   it('needs an available index and the auto setting for eager sizes', () => {
-    const available = { isAvailable: true } as never
-    expect(eagerSizesEnabled(available, true)).toBe(true)
-    expect(eagerSizesEnabled(available, false)).toBe(false)
+    expect(eagerSizesEnabled(EVERYTHING_INDEX_READY, true)).toBe(true)
+    expect(eagerSizesEnabled(EVERYTHING_INDEX_READY, false)).toBe(false)
     expect(eagerSizesEnabled(null, true)).toBe(false)
   })
 

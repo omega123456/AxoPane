@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ColumnConfig } from '@/lib/types/ipc'
 import {
   COLUMN_WIDTH_MAX,
   defaultColumns,
@@ -63,10 +64,10 @@ describe('layout-store', () => {
   })
 
   it('preserves a user-defined column order through setColumns and hydrate', () => {
-    const reordered = [
-      { key: 'modified' as const, visible: true },
-      { key: 'name' as const, visible: true },
-      { key: 'size' as const, visible: false },
+    const reordered: ColumnConfig[] = [
+      { key: 'modified', visible: true },
+      { key: 'name', visible: true },
+      { key: 'size', visible: false },
     ]
 
     useLayoutStore.getState().setColumns(reordered)

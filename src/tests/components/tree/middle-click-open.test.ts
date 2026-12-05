@@ -1,12 +1,10 @@
-import type { MouseEvent } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { middleClickOpenProps } from '@/components/tree/middle-click-open'
 import { MIDDLE_MOUSE_BUTTON, PRIMARY_MOUSE_BUTTON } from '@/lib/mouse-buttons'
+import { mouseEventFixture } from '@/tests/utils/event-fixtures'
 
 function mouseEvent(button: number) {
-  return { button: button, preventDefault: vi.fn() } as unknown as MouseEvent & {
-    preventDefault: ReturnType<typeof vi.fn>
-  }
+  return mouseEventFixture({ button: button })
 }
 
 describe('middleClickOpenProps', () => {

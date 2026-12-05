@@ -22,7 +22,7 @@ const BULK_FOLDERS: usize = 300;
 
 fn walked_top_folder(root: &Path, position: usize) -> Vec<Walked> {
     let top = root.join(TOP_FOLDERS[position]);
-    let weight = position as u64 + 1;
+    let weight = u64::try_from(position + 1).expect("position fits u64");
     vec![
         Walked {
             subdirs: strings(&["y", "x"]),
@@ -52,7 +52,10 @@ fn walked_bulk(root: &Path) -> Vec<Walked> {
     }];
     records.extend(names.iter().enumerate().map(|(index, name)| Walked {
         files: vec![format!("{name}.dat")],
-        ..walked(bulk.join(name), index as u64)
+        ..walked(
+            bulk.join(name),
+            u64::try_from(index).expect("index fits u64"),
+        )
     }));
     records
 }
@@ -160,8 +163,9 @@ impl Comparison<'_> {
     }
 
     fn assert_same_folders(&self, folders: &BTreeSet<PathBuf>) {
-        assert_eq!(self.segment.node_count() as usize, self.heap.node_count());
-        assert_eq!(self.segment.node_count() as usize, folders.len());
+        let node_count = usize::try_from(self.segment.node_count()).expect("node count fits usize");
+        assert_eq!(node_count, self.heap.node_count());
+        assert_eq!(node_count, folders.len());
         for folder in folders {
             self.assert_same_total(folder);
         }
@@ -174,13 +178,14 @@ impl Comparison<'_> {
             .collect();
         expected.sort();
         for (id, relative) in expected.iter().enumerate() {
-            let names = names_to(self.segment, id as u32);
+            let folder_id = u32::try_from(id).expect("folder id fits u32");
+            let names = names_to(self.segment, folder_id);
             assert_eq!(&names[1..], relative.as_slice());
             let below = expected
                 .iter()
                 .filter(|other| other.starts_with(relative))
                 .count();
-            let subtree = self.segment.subtree(id as u32).expect("subtree");
+            let subtree = self.segment.subtree(folder_id).expect("subtree");
             assert_eq!(subtree.len(), below, "{relative:?}");
         }
     }
@@ -225,7 +230,10 @@ fn a_segment_merged_from_many_sorted_runs_answers_like_the_heap_tree() {
     let fixture = fixture();
     let records = walked_tree(fixture.temp.root());
     let spill = fixture.spilled(&records, TINY_RUN_BYTES);
-    assert_eq!(spill.record_count(), records.len() as u64);
+    assert_eq!(
+        spill.record_count(),
+        u64::try_from(records.len()).expect("records len fits u64")
+    );
     assert!(spill.run_file_count() > 3, "{}", spill.run_file_count());
     drop(spill);
     assert_eq!(files_in(fixture.temp.directory()), Vec::<String>::new());

@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, onTestFinished, vi } from 'vitest'
 import { TreeNode, type TreeRowActions } from '@/components/tree/TreeNode'
 import { useDragStore } from '@/stores/drag-store'
+import { requireDefined, requireElement } from '@/tests/utils/assertions'
 import { stubNavigatorPlatform } from '@/tests/utils/dom-stubs'
 import { TEST_ROOT } from '@/tests/utils/fixture-constants'
 import { resetAppStores } from '@/tests/utils/stores'
@@ -77,7 +78,8 @@ describe('TreeNode', () => {
     const actions = treeRowActions()
     render(<TreeNode node={ROOT_NODE} depth={0} isCurrent={false} actions={actions} />)
 
-    const icon = screen.getByText('root').closest('button')!.querySelector('svg')!
+    const button = requireDefined(screen.getByText('root').closest('button'), 'tree node button')
+    const icon = requireElement(button.querySelector('svg'), 'tree node icon')
     await user.pointer({ keys: '[MouseMiddle]', target: icon })
     expect(actions.onOpenTab).toHaveBeenCalledWith(TEST_ROOT)
   })
@@ -85,7 +87,7 @@ describe('TreeNode', () => {
   it('suppresses middle-click autoscroll so the auxclick gesture can fire', () => {
     render(<TreeNode node={ROOT_NODE} depth={0} isCurrent={false} actions={treeRowActions()} />)
 
-    const label = screen.getByText('root').closest('button')!
+    const label = requireDefined(screen.getByText('root').closest('button'), 'tree node button')
     const prevented = !fireEvent.mouseDown(label, { button: 1 })
     expect(prevented).toBe(true)
 

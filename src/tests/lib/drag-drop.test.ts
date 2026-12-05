@@ -11,6 +11,7 @@ import {
   setDropEffect,
   type FileTransferDragPayload,
 } from '@/lib/drag-drop'
+import { dataTransferFixture } from '@/tests/utils/event-fixtures'
 import { TEST_ROOT, windowsChildPath } from '@/tests/utils/fixture-constants'
 
 function payload(overrides: Partial<FileTransferDragPayload> = {}): FileTransferDragPayload {
@@ -109,8 +110,8 @@ describe('resolveDropKind', () => {
 
 describe('setDropEffect', () => {
   it('keeps a Copy-only native source accepted while preserving ordinary move drags', () => {
-    const native = { effectAllowed: 'copy', dropEffect: 'none' } as DataTransfer
-    const ordinary = { effectAllowed: 'copyMove', dropEffect: 'none' } as DataTransfer
+    const native = dataTransferFixture('copy')
+    const ordinary = dataTransferFixture('copyMove')
 
     setDropEffect(native, 'move')
     setDropEffect(ordinary, 'move')

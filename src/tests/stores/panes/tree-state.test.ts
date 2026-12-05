@@ -13,6 +13,7 @@ import {
   withRevealedSiblings,
   withVolumes,
 } from '@/stores/panes/tree-state'
+import { requireDefined } from '@/tests/utils/assertions'
 import { panesData } from './pane-fixtures'
 
 function volume(mountRoot: string): VolumeInfo {
@@ -108,9 +109,12 @@ describe('tree state', () => {
   })
 
   it('reveals siblings once and shows hidden levels', () => {
-    const revealed = withRevealedSiblings({ treeFold: CLOSED_FOLD }, '/a')
-    expect(revealed?.treeFold.revealedSiblings).toEqual(['/a'])
-    expect(withRevealedSiblings({ treeFold: revealed!.treeFold }, '/a')).toBeNull()
+    const revealed = requireDefined(
+      withRevealedSiblings({ treeFold: CLOSED_FOLD }, '/a'),
+      'revealed tree fold',
+    )
+    expect(revealed.treeFold.revealedSiblings).toEqual(['/a'])
+    expect(withRevealedSiblings({ treeFold: revealed.treeFold }, '/a')).toBeNull()
     expect(withHiddenLevelsShown({ treeFold: CLOSED_FOLD }).treeFold.showHiddenLevels).toBe(true)
   })
 })

@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { requireDefined } from '@/tests/utils/assertions'
+import type { PaneId } from '@/types/pane'
 import {
   clampIndex,
   planTabMove,
@@ -43,6 +45,18 @@ const OVERFLOW_INDEX = 5
 const THREE_TABS = 3
 const LAST_OF_THREE_INDEX = 2
 
+function activateTab(state: TabPanes, paneId: PaneId, tabId: string): TabPanes {
+  return requireDefined(withActiveTab(state, paneId, tabId), `activated tab "${tabId}"`)
+}
+
+function closeTab(state: TabPanes, paneId: PaneId, tabId: string): TabPanes {
+  return requireDefined(withClosedTab(state, paneId, tabId), `closed tab "${tabId}"`)
+}
+
+function cloneTab(state: TabPanes, paneId: PaneId, spec: { tabId: string; cloneId: string }) {
+  return requireDefined(withClonedTab(state, paneId, spec), `cloned tab "${spec.tabId}"`)
+}
+
 describe('tab-transitions', () => {
   it('clamps indexes into the tab range', () => {
     expect(clampIndex(OVERFLOW_INDEX, 0)).toBe(0)
@@ -76,19 +90,22 @@ describe('tab-transitions', () => {
 
   it('transfers between panes with a fresh id, never emptying the source', () => {
     const state = panes(['a', 'b'], 1)
-    const move = planTabMove(
-      state,
-      { sourcePaneId: 'left', tabId: 'b', destinationPaneId: 'right', destinationIndex: 1 },
-      newId,
+    const move = requireDefined(
+      planTabMove(
+        state,
+        { sourcePaneId: 'left', tabId: 'b', destinationPaneId: 'right', destinationIndex: 1 },
+        newId,
+      ),
+      'planned cross-pane tab transfer',
     )
-    expect(move?.result).toEqual({
+    expect(move.result).toEqual({
       kind: 'transfer',
       sourcePaneId: 'left',
       destinationPaneId: 'right',
       sourceActiveChanged: true,
       destinationTabId: 'new-id',
     })
-    const moved = withMovedTabs(state, move!)
+    const moved = withMovedTabs(state, move)
     expect(moved.left).toEqual({ activeTabIndex: 0, tabs: [tab('a')], previouslyActiveTabIds: [] })
     expect(moved.right.tabs.map((item) => item.id)).toEqual(['r1', 'new-id'])
     expect(moved.right.activeTabIndex).toBe(1)
@@ -148,28 +165,28 @@ describe('tab-transitions', () => {
   })
 
   it('returns to the previously active tab when the active tab closes', () => {
-    const visitedCThenA = withActiveTab(
-      withActiveTab(panes(['a', 'b', 'c', 'd'], 1), 'left', 'c')!,
+    const visitedCThenA = activateTab(
+      activateTab(panes(['a', 'b', 'c', 'd'], 1), 'left', 'c'),
       'left',
       'a',
-    )!
-    const afterClosingA = withClosedTab(visitedCThenA, 'left', 'a')!
+    )
+    const afterClosingA = closeTab(visitedCThenA, 'left', 'a')
     expect(afterClosingA.left.tabs[afterClosingA.left.activeTabIndex].id).toBe('c')
-    const afterClosingC = withClosedTab(afterClosingA, 'left', 'c')!
+    const afterClosingC = closeTab(afterClosingA, 'left', 'c')
     expect(afterClosingC.left.tabs[afterClosingC.left.activeTabIndex].id).toBe('b')
-    const afterClosingB = withClosedTab(afterClosingC, 'left', 'b')!
+    const afterClosingB = closeTab(afterClosingC, 'left', 'b')
     expect(afterClosingB.left.tabs[afterClosingB.left.activeTabIndex].id).toBe('d')
   })
 
   it('forgets closed tabs from the activation history', () => {
-    const visitedBThenC = withActiveTab(
-      withActiveTab(panes(['a', 'b', 'c'], 0), 'left', 'b')!,
+    const visitedBThenC = activateTab(
+      activateTab(panes(['a', 'b', 'c'], 0), 'left', 'b'),
       'left',
       'c',
-    )!
-    const withoutB = withClosedTab(visitedBThenC, 'left', 'b')!
+    )
+    const withoutB = closeTab(visitedBThenC, 'left', 'b')
     expect(withoutB.left.previouslyActiveTabIds).toEqual(['a'])
-    const afterClosingC = withClosedTab(withoutB, 'left', 'c')!
+    const afterClosingC = closeTab(withoutB, 'left', 'c')
     expect(afterClosingC.left.tabs[afterClosingC.left.activeTabIndex].id).toBe('a')
   })
 
@@ -178,7 +195,7 @@ describe('tab-transitions', () => {
       tab: tab('d'),
       activate: true,
     })
-    const afterClosingD = withClosedTab(opened, 'left', 'd')!
+    const afterClosingD = closeTab(opened, 'left', 'd')
     expect(afterClosingD.left.tabs[afterClosingD.left.activeTabIndex].id).toBe('a')
     const background = withAddedTab(panes(['a', 'b'], 1), 'left', {
       tab: tab('c'),
@@ -188,13 +205,16 @@ describe('tab-transitions', () => {
   })
 
   it('returns the source pane to its previously active tab when the active tab moves away', () => {
-    const visitedC = withActiveTab(panes(['a', 'b', 'c'], 0), 'left', 'c')!
-    const move = planTabMove(
-      visitedC,
-      { sourcePaneId: 'left', tabId: 'c', destinationPaneId: 'right', destinationIndex: 0 },
-      newId,
+    const visitedC = activateTab(panes(['a', 'b', 'c'], 0), 'left', 'c')
+    const move = requireDefined(
+      planTabMove(
+        visitedC,
+        { sourcePaneId: 'left', tabId: 'c', destinationPaneId: 'right', destinationIndex: 0 },
+        newId,
+      ),
+      'planned tab move',
     )
-    const moved = withMovedTabs(visitedC, move!)
+    const moved = withMovedTabs(visitedC, move)
     expect(moved.left.tabs[moved.left.activeTabIndex].id).toBe('a')
     expect(moved.right.previouslyActiveTabIds).toEqual(['r1'])
   })
@@ -204,11 +224,11 @@ describe('tab-transitions', () => {
       tabId: 'a',
       locked: true,
     })
-    const cloned = withClonedTab(state, 'left', { tabId: 'a', cloneId: 'a-clone' })!
+    const cloned = cloneTab(state, 'left', { tabId: 'a', cloneId: 'a-clone' })
     expect(cloned.left.tabs.map((item) => item.id)).toEqual(['a', 'a-clone', 'b', 'c'])
     expect(cloned.left.tabs[1]).toEqual({ ...tab('a'), id: 'a-clone', locked: false })
     expect(cloned.left.activeTabIndex).toBe(1)
-    const afterClosingClone = withClosedTab(cloned, 'left', 'a-clone')!
+    const afterClosingClone = closeTab(cloned, 'left', 'a-clone')
     expect(afterClosingClone.left.tabs[afterClosingClone.left.activeTabIndex].id).toBe('c')
     expect(withClonedTab(state, 'left', { tabId: 'zz', cloneId: 'zz-clone' })).toBeNull()
   })

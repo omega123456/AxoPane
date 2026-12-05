@@ -88,7 +88,8 @@ fn twins() -> Twins {
     let segment = walked_segment(place, &records);
     let mut mapped = FolderSizeTree::default();
     let ids = mapped.attach_base(Arc::new(segment)).expect("attached");
-    assert_eq!(ids, 0..FOLDERS_IN_THE_WALK as u32);
+    let folder_count = u32::try_from(FOLDERS_IN_THE_WALK).expect("folder count fits u32");
+    assert_eq!(ids, 0..folder_count);
     let mut heap = heap_of(&root, &records);
     heap.drain_changed(Vec::<PathBuf>::new());
     Twins {
@@ -178,9 +179,10 @@ fn a_tree_attached_to_a_segment_answers_like_the_heap_tree() {
     assert!(twins.drain_both().is_empty());
 
     let root_id = twins.mapped.lookup(&twins.root).expect("root");
+    let folder_count = u32::try_from(FOLDERS_IN_THE_WALK).expect("folder count fits u32");
     assert_eq!(
         twins.mapped.subtree_slots(root_id),
-        (0..FOLDERS_IN_THE_WALK as u32).collect::<Vec<u32>>(),
+        (0..folder_count).collect::<Vec<u32>>(),
         "segment ids are the depth-first order"
     );
     assert_eq!(

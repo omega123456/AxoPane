@@ -62,6 +62,7 @@ fn seed_tree(root: &Path) {
 }
 
 const WIDE_FILES: usize = 20;
+const WIDE_FILES_U64: u64 = 20;
 
 fn records(root: &Path, options: &WalkOptions) -> HashMap<PathBuf, DirRecord> {
     let collected = Mutex::new(Vec::new());
@@ -86,7 +87,7 @@ fn subtree_total_matches_the_previous_walker_with_multi_fill_buffers() {
     let expected = previous_total(root);
     assert_eq!(
         expected,
-        1000 + 10 + 200 + 3000 + (0..WIDE_FILES as u64).sum::<u64>()
+        1000 + 10 + 200 + 3000 + (0..WIDE_FILES_U64).sum::<u64>()
     );
 
     for (threads, buffer_size) in [
@@ -219,14 +220,14 @@ fn per_directory_records_carry_direct_bytes_and_sum_to_the_total() {
     assert_eq!(direct("a/b"), 200);
     assert_eq!(direct("a/b/c"), 3000);
     assert_eq!(direct("empty"), 0);
-    assert_eq!(direct("wide"), (0..WIDE_FILES as u64).sum::<u64>());
+    assert_eq!(direct("wide"), (0..WIDE_FILES_U64).sum::<u64>());
     // Files only: symlinks and subdirectories are not counted.
     let files = |relative: &str| by_path[&root.join(relative)].file_count;
     assert_eq!(files(""), 1);
     assert_eq!(files("a"), 2);
     assert_eq!(files("a/b/c"), 1);
     assert_eq!(files("empty"), 0);
-    assert_eq!(files("wide"), WIDE_FILES as u64);
+    assert_eq!(files("wide"), WIDE_FILES_U64);
     assert!(by_path.values().all(|record| !record.denied));
     assert_eq!(
         by_path
@@ -247,9 +248,10 @@ fn index_walks_stop_at_exclusions_and_device_boundaries() {
     let root = fixture.root();
     seed_tree(root);
     fixture.dir("Volumes/External/deep");
+    let big_file_len = usize::try_from(EXCLUDED_BIG_FILE_BYTES).expect("size fits usize");
     fs::write(
         root.join("Volumes/External/deep/big.bin"),
-        vec![1_u8; EXCLUDED_BIG_FILE_BYTES as usize],
+        vec![1_u8; big_file_len],
     )
     .expect("big");
 

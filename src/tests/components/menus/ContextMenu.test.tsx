@@ -22,6 +22,7 @@ import type { LoadNativeMenuRequest, LoadNativeMenuResponse } from '@/lib/types/
 import { clipboardEntries, useClipboardStore } from '@/stores/clipboard-store'
 import { useContextMenuStore } from '@/stores/context-menu-store'
 import { useInlineRenameStore } from '@/stores/inline-rename-store'
+import { requireDefined } from '@/tests/utils/assertions'
 import { createDeferred } from '@/tests/utils/deferred'
 import { setViewport } from '@/tests/utils/dom-stubs'
 import { fileEntry as fileEntryAt } from '@/tests/utils/entry-fixtures'
@@ -305,7 +306,10 @@ describe('ContextMenu', () => {
     })
     rerender(<ContextMenu />)
     fireEvent.mouseDown(
-      screen.getByRole('menu', { name: 'Report.txt' }).parentElement as HTMLElement,
+      requireDefined(
+        screen.getByRole('menu', { name: 'Report.txt' }).parentElement,
+        'context menu container',
+      ),
     )
     expect(useContextMenuStore.getState().menu).toBeNull()
   })

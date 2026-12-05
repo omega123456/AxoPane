@@ -21,7 +21,7 @@ fn letters() -> impl Iterator<Item = (u32, u8)> {
 fn each_letter_owns_one_low_bit_regardless_of_case() {
     for (position, letter) in letters() {
         let expected = 1 << position;
-        assert_eq!(byte_bit(letter), expected, "{}", letter as char);
+        assert_eq!(byte_bit(letter), expected, "{}", char::from(letter));
         assert_eq!(byte_bit(letter.to_ascii_uppercase()), expected);
     }
 }

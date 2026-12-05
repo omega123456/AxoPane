@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { SessionBaseline, SessionPatchEvent } from '@/lib/types/ipc'
+import type { SessionPatchEvent } from '@/lib/types/ipc'
 import {
   dirPatchFromSessionPatch,
   replacementViewApplied,
@@ -7,9 +7,10 @@ import {
 } from '@/stores/panes/session-patch'
 import type { TreeNodeState } from '@/stores/panes/pane-state'
 import { directoryEntry, fileEntry } from '@/tests/utils/entry-fixtures'
+import { sessionBaseline } from '@/tests/utils/session-fixtures'
 import { panesDataWithLeft } from './pane-fixtures'
 
-const BASELINE = {} as SessionBaseline
+const BASELINE = sessionBaseline()
 const TARGET = { tabId: 'left-tab-1', path: '/root' }
 
 function deltaEvent(paneId: string): SessionPatchEvent {

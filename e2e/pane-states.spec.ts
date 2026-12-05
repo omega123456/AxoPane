@@ -41,10 +41,13 @@ test('long column value stays inside its column', async ({ page }) => {
       : null
   }, playwrightFixtures.fileTypes.longTypeLabel)
   expect(cell).not.toBeNull()
+  if (!cell) {
+    throw new Error('Expected long type cell to exist')
+  }
   // The value is wider than its fixed-width cell, so the cell — not the inline
   // span inside it — has to be the clipping box.
-  expect(cell!.scrollWidth).toBeGreaterThan(cell!.clientWidth)
-  expect(cell!.overflowX).toBe('hidden')
+  expect(cell.scrollWidth).toBeGreaterThan(cell.clientWidth)
+  expect(cell.overflowX).toBe('hidden')
 })
 
 test('icons view stays one column wide in a narrow pane', async ({ page }) => {

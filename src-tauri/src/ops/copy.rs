@@ -291,7 +291,8 @@ where
             break;
         }
         writer.write_all(&buffer[..read]).stringify_err()?;
-        report_chunk_progress(context, read as u64, throttle.as_deref_mut());
+        let read_bytes = u64::try_from(read).unwrap_or(u64::MAX);
+        report_chunk_progress(context, read_bytes, throttle.as_deref_mut());
     }
     Ok(())
 }

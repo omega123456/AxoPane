@@ -5,7 +5,7 @@ import { throwIfSessionFailed } from '@/stores/panes/listing-runtime'
 const FALLBACK_MESSAGE = 'Fallback failure'
 
 function sessionWith(status: ListingSession['currentStatus'], error: string | null) {
-  return { currentStatus: status, currentError: error } as ListingSession
+  return { currentStatus: status, currentError: error }
 }
 
 describe('throwIfSessionFailed', () => {

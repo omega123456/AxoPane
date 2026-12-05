@@ -27,7 +27,10 @@ fn framed_protocol_round_trips_request_ids_and_rejects_oversized_input() {
     write_frame(&mut bytes, &request).expect("bounded frame writes");
     let decoded: HelperRequest = read_frame(&mut Cursor::new(bytes)).expect("frame reads");
     assert_eq!(decoded, request);
-    let oversized = ((MAX_FRAME_BYTES + 1) as u32).to_be_bytes().to_vec();
+    let oversized = u32::try_from(MAX_FRAME_BYTES + 1)
+        .expect("oversized frame header fits u32")
+        .to_be_bytes()
+        .to_vec();
     assert!(read_frame::<_, HelperRequest>(&mut Cursor::new(oversized)).is_err());
 }
 

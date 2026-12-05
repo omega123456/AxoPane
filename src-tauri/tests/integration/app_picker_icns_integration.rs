@@ -7,7 +7,7 @@ use axopane_lib::app_picker::icns::{icns_to_data_url, largest_embedded_png};
 fn icns_chunk(os_type: &[u8; 4], payload: &[u8]) -> Vec<u8> {
     let mut chunk = Vec::new();
     chunk.extend_from_slice(os_type);
-    let length = (8 + payload.len()) as u32;
+    let length = u32::try_from(8 + payload.len()).expect("chunk length fits u32");
     chunk.extend_from_slice(&length.to_be_bytes());
     chunk.extend_from_slice(payload);
     chunk
@@ -21,8 +21,9 @@ fn fake_png(extra_bytes: usize) -> Vec<u8> {
 
 fn build_icns(chunks: &[Vec<u8>]) -> Vec<u8> {
     let mut bytes = b"icns".to_vec();
-    let total_len = 8 + chunks.iter().map(Vec::len).sum::<usize>();
-    bytes.extend_from_slice(&(total_len as u32).to_be_bytes());
+    let total_len = u32::try_from(8 + chunks.iter().map(Vec::len).sum::<usize>())
+        .expect("icns length fits u32");
+    bytes.extend_from_slice(&total_len.to_be_bytes());
     for chunk in chunks {
         bytes.extend_from_slice(chunk);
     }

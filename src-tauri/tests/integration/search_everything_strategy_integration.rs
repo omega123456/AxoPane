@@ -12,7 +12,7 @@ use axopane_lib::size::everything::{EverythingQuery, EverythingQueryResult, Ever
 use crate::common::search::{WITH_HIDDEN, everything_row, never_control, parse_windows};
 
 const EVERYTHING_RESULT_CAP: u32 = 5_000;
-const EVERYTHING_RESULT_CAP_USIZE: usize = EVERYTHING_RESULT_CAP as usize;
+const EVERYTHING_RESULT_CAP_USIZE: usize = 5_000;
 
 type Respond = dyn Fn(&EverythingQuery) -> Result<EverythingQueryResult, SearchError> + Send + Sync;
 
@@ -120,7 +120,10 @@ fn the_fuzzy_pass_is_skipped_when_strict_passes_found_plenty() {
         .collect();
     let source = Source::new(move |_| {
         let refs: Vec<(&str, bool)> = many.iter().map(|path| (path.as_str(), false)).collect();
-        Ok(result(&refs, refs.len() as u32))
+        Ok(result(
+            &refs,
+            u32::try_from(refs.len()).expect("refs len fits u32"),
+        ))
     });
     run(&source, "invoice").expect("batch");
     assert!(source.searches().iter().all(|search| !search.contains('*')));

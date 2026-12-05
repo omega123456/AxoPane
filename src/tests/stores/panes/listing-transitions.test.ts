@@ -23,17 +23,21 @@ import {
   withScrollPosition,
 } from '@/stores/panes/listing-transitions'
 import { directoryEntry, fileEntry } from '@/tests/utils/entry-fixtures'
+import {
+  EVERYTHING_INDEX_READY,
+  EVERYTHING_INDEX_UNAVAILABLE,
+} from '@/tests/utils/index-status-fixtures'
 import { panesData, panesDataWithLeft } from './pane-fixtures'
 
 const NO_SELECTION = { focusedId: null, selectedIds: [] }
 
 describe('listing transitions', () => {
   it('initializes both panes from their active tabs and keeps a newer index status', () => {
-    const newerStatus = { isAvailable: true } as never
+    const newerStatus = EVERYTHING_INDEX_READY
     const next = initializedPanes(panesData({ folderSizeIndexStatus: newerStatus }), {
       activePaneId: 'right',
       showHiddenFiles: true,
-      folderSizeIndexStatus: { isAvailable: false } as never,
+      folderSizeIndexStatus: EVERYTHING_INDEX_UNAVAILABLE,
       volumes: [],
       leftTab: { path: '/l', ...DEFAULT_TAB_VIEW },
       rightTab: { path: '/r', sortKey: 'size', sortDirection: 'desc', filter: 'x' },

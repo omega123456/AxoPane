@@ -167,7 +167,7 @@ impl FolderTreeSource for Source {
             tree: &tree,
             names: &names,
             blocked: &self.blocked,
-            generation: compactions_so_far as u64,
+            generation: u64::try_from(compactions_so_far).expect("generation fits u64"),
         });
         Ok(())
     }
@@ -293,7 +293,8 @@ impl Fixture {
     }
 
     pub fn block_count(&self) -> u64 {
-        self.source.names.lock().unwrap().block_count() as u64
+        u64::try_from(self.source.names.lock().unwrap().block_count())
+            .expect("block count fits u64")
     }
 
     pub fn graft(&self, top: &str, folders: &[Folder]) -> Range<u32> {

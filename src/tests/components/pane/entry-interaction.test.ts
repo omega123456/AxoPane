@@ -1,8 +1,8 @@
-import type { DragEvent, MouseEvent } from 'react'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { entryInteractionProps } from '@/components/pane/entry-interaction'
 import type { DirectoryEntry } from '@/lib/types/ipc'
 import { MIDDLE_MOUSE_BUTTON, PRIMARY_MOUSE_BUTTON } from '@/lib/mouse-buttons'
+import { dragEventFixture, mouseEventFixture } from '@/tests/utils/event-fixtures'
 import { fileRowActions } from '@/tests/utils/file-row-actions'
 import { directoryEntry } from '@/tests/utils/entry-fixtures'
 
@@ -15,19 +15,18 @@ const FOLDER: DirectoryEntry = directoryEntry('/root/Folder', {
 })
 
 function mouseEvent(button: number) {
-  return {
+  return mouseEventFixture<HTMLDivElement>({
     button: button,
     detail: DOUBLE_CLICK_DETAIL,
     timeStamp: CLICK_TIMESTAMP,
-    preventDefault: vi.fn(),
-  } as unknown as MouseEvent<HTMLDivElement> & { preventDefault: ReturnType<typeof vi.fn> }
+  })
 }
 
 describe('entryInteractionProps', () => {
   it('binds the entry id into every drag and pointer handler', () => {
     const actions = fileRowActions()
     const props = entryInteractionProps(FOLDER, actions)
-    const dragEvent = {} as DragEvent<HTMLDivElement>
+    const dragEvent = dragEventFixture<HTMLDivElement>()
     const clickEvent = mouseEvent(PRIMARY_MOUSE_BUTTON)
 
     props.onDragStart(dragEvent)

@@ -9,6 +9,16 @@ function baseConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   return { ...defaultAppConfig(), ...overrides }
 }
 
+function legacyConfig(overrides: Record<string, unknown>): AppConfig {
+  const raw: Record<string, unknown> = { ...defaultAppConfig(), ...overrides }
+  // Persisted JSON from older versions can omit fields or hold legacy enum values.
+  return raw as unknown as AppConfig
+}
+
+function legacyConfigWithout(omittedKeys: Array<keyof AppConfig>): AppConfig {
+  return legacyConfig(Object.fromEntries(omittedKeys.map((key) => [key, undefined])))
+}
+
 beforeEach(() => {
   resetAppStores()
 })
@@ -16,13 +26,13 @@ beforeEach(() => {
 describe('app-config favourites', () => {
   it('defaults and migrates favourites to an empty list', () => {
     expect(defaultAppConfig().favourites).toEqual([])
-    hydrateAppConfig(baseConfig({ favourites: undefined as unknown as string[] }))
+    hydrateAppConfig(legacyConfigWithout(['favourites']))
     expect(useConfigStore.getState().favourites).toEqual([])
   })
 
   it('defaults the favourites collapsed state to open and round-trips it', () => {
     expect(defaultAppConfig().favouritesCollapsed).toBe(false)
-    hydrateAppConfig(baseConfig({ favouritesCollapsed: undefined as unknown as boolean }))
+    hydrateAppConfig(legacyConfigWithout(['favouritesCollapsed']))
     expect(useConfigStore.getState().favouritesCollapsed).toBe(false)
     hydrateAppConfig(baseConfig({ favouritesCollapsed: true }))
     expect(buildAppConfig().favouritesCollapsed).toBe(true)
@@ -30,7 +40,7 @@ describe('app-config favourites', () => {
 
   it('defaults favourite names to none and round-trips them', () => {
     expect(defaultAppConfig().favouriteNames).toEqual({})
-    hydrateAppConfig(baseConfig({ favouriteNames: undefined as unknown as Record<string, string> }))
+    hydrateAppConfig(legacyConfigWithout(['favouriteNames']))
     expect(useConfigStore.getState().favouriteNames).toEqual({})
     hydrateAppConfig(baseConfig({ favouriteNames: { 'D:\\projects': 'Code' } }))
     expect(buildAppConfig().favouriteNames).toEqual({ 'D:\\projects': 'Code' })
@@ -61,7 +71,7 @@ describe('app-config log level', () => {
   })
 
   it('falls back to info for an invalid persisted log level', () => {
-    hydrateAppConfig(baseConfig({ logLevel: 'loud' as AppConfig['logLevel'] }))
+    hydrateAppConfig(legacyConfig({ logLevel: 'loud' }))
     expect(useConfigStore.getState().logLevel).toBe('info')
   })
 
@@ -83,14 +93,14 @@ describe('app-config default tab view', () => {
     expect(useLayoutStore.getState().defaultViewMode).toBe('icons')
 
     hydrateAppConfig(
-      baseConfig({
-        layout: { ...defaultAppConfig().layout, defaultViewMode: 'legacy' as never },
+      legacyConfig({
+        layout: { ...defaultAppConfig().layout, defaultViewMode: 'legacy' },
       }),
     )
     expect(useLayoutStore.getState().defaultViewMode).toBe('details')
 
     hydrateAppConfig(
-      baseConfig({ layout: { ...defaultAppConfig().layout, defaultViewMode: undefined as never } }),
+      legacyConfig({ layout: { ...defaultAppConfig().layout, defaultViewMode: undefined } }),
     )
     expect(useLayoutStore.getState().defaultViewMode).toBe('details')
   })
@@ -130,14 +140,14 @@ describe('app-config date display', () => {
   })
 
   it('falls back to the default for an invalid persisted date format', () => {
-    hydrateAppConfig(baseConfig({ dateFormat: 'iso8601' as AppConfig['dateFormat'] }))
+    hydrateAppConfig(legacyConfig({ dateFormat: 'iso8601' }))
     expect(useConfigStore.getState().dateFormat).toBe('ymd')
   })
 
   it('migrates a legacy combined format (e.g. dmy_his) into format + showTime + showSeconds', () => {
     hydrateAppConfig(
-      baseConfig({
-        dateFormat: 'dmy_his' as AppConfig['dateFormat'],
+      legacyConfig({
+        dateFormat: 'dmy_his',
         showTime: false,
         showSeconds: false,
       }),
@@ -149,12 +159,12 @@ describe('app-config date display', () => {
 
   it('treats missing time, seconds, and relative toggles as disabled', () => {
     hydrateAppConfig(
-      baseConfig({
-        showTime: undefined as unknown as boolean,
-        showSeconds: undefined as unknown as boolean,
-        relativeDates: undefined as unknown as boolean,
-        autoExpandActiveQueueToasts: undefined as unknown as boolean,
-      }),
+      legacyConfigWithout([
+        'showTime',
+        'showSeconds',
+        'relativeDates',
+        'autoExpandActiveQueueToasts',
+      ]),
     )
     expect(useConfigStore.getState().showTime).toBe(false)
     expect(useConfigStore.getState().showSeconds).toBe(false)

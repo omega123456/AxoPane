@@ -5,6 +5,7 @@ import { DetailsView } from '@/components/pane/DetailsView'
 import type { DirectoryEntry } from '@/lib/types/ipc'
 import { usePanesStore } from '@/stores/panes-store'
 import type { PaneState } from '@/types/pane'
+import { requireHtmlElement } from '@/tests/utils/assertions'
 import { fileRowActions } from '@/tests/utils/file-row-actions'
 import { directoryEntry, fileEntry } from '@/tests/utils/entry-fixtures'
 import { TEST_ROOT, windowsChildPath } from '@/tests/utils/fixture-constants'
@@ -103,7 +104,10 @@ describe('DetailsView', () => {
     renderDetails({ usesDetachedMacScrollbars: true })
 
     const header = screen.getByTestId('file-pane-header-scroll-left')
-    const content = screen.getByTestId('file-pane-scroll-left').firstElementChild as HTMLDivElement
+    const content = requireHtmlElement(
+      screen.getByTestId('file-pane-scroll-left').firstElementChild,
+      'details view content',
+    )
     const horizontalScroll = screen.getByTestId('file-pane-horizontal-scroll-left')
     fireEvent.scroll(horizontalScroll, { target: { scrollLeft: HORIZONTAL_SCROLL_PX } })
 

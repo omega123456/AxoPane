@@ -8,6 +8,7 @@ import { useConfigStore } from '@/stores/config-store'
 import { usePanesStore } from '@/stores/panes-store'
 import { useRecentFoldersStore } from '@/stores/recent-folders-store'
 import { useSearchPaletteStore } from '@/stores/search-palette-store'
+import { requireInputElement } from '@/tests/utils/assertions'
 import type { Restore } from '@/tests/utils/dom-stubs'
 import { EVERYTHING_INDEX_READY, macIndexStatus } from '@/tests/utils/index-status-fixtures'
 import { resetAppStores, stubStoreAction } from '@/tests/utils/stores'
@@ -225,8 +226,9 @@ describe('SearchPalette', () => {
     await user.type(input(), 'inv')
     await user.keyboard('{F4}')
     expect(screen.getByRole('dialog')).toBeInTheDocument()
-    expect((input() as HTMLInputElement).selectionStart).toBe(0)
-    expect((input() as HTMLInputElement).selectionEnd).toBe(DEFAULT_QUERY_LENGTH)
+    const searchInput = requireInputElement(input(), 'search input')
+    expect(searchInput.selectionStart).toBe(0)
+    expect(searchInput.selectionEnd).toBe(DEFAULT_QUERY_LENGTH)
   })
 
   it('activates rows with the mouse and follows the hover', async () => {

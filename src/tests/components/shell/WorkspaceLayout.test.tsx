@@ -5,6 +5,7 @@ import { WorkspaceLayout } from '@/components/shell/WorkspaceLayout'
 import type { PaneMode } from '@/lib/types/ipc'
 import { useLayoutStore } from '@/stores/layout-store'
 import { spyOnCommand } from '@/tests/ipc-mock'
+import { requireElement } from '@/tests/utils/assertions'
 import { resetAppStores } from '@/tests/utils/stores'
 
 const RESIZED_TREE_WIDTH_PX = 258
@@ -72,8 +73,10 @@ describe('WorkspaceLayout', () => {
   it('resizes the pane split by the drag distance over the pane width', () => {
     renderLayout()
     // Each pane card sits in a wrapper that also holds its active rule.
-    const grid = document.querySelector('[data-pane-id="left"]')?.parentElement
-      ?.parentElement as Element
+    const grid = requireElement(
+      document.querySelector('[data-pane-id="left"]')?.parentElement?.parentElement,
+      'pane grid',
+    )
     mockRect(grid, PANE_GRID_LEFT_PX, PANE_GRID_WIDTH_PX)
     const handle = screen.getByRole('separator', { name: 'Resize panes' })
 
@@ -86,8 +89,10 @@ describe('WorkspaceLayout', () => {
   it('keeps the split unchanged when the pane row has no measurable width', () => {
     renderLayout()
     // Each pane card sits in a wrapper that also holds its active rule.
-    const grid = document.querySelector('[data-pane-id="left"]')?.parentElement
-      ?.parentElement as Element
+    const grid = requireElement(
+      document.querySelector('[data-pane-id="left"]')?.parentElement?.parentElement,
+      'pane grid',
+    )
     mockRect(grid, 0, 0)
     const handle = screen.getByRole('separator', { name: 'Resize panes' })
 

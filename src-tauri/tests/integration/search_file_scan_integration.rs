@@ -186,8 +186,9 @@ fn path_scoped_queries_read_only_blocks_covering_matching_subtrees() {
     let project = fixture.slot("/Users/alex/project");
     let project_slots = fixture.source.tree.lock().unwrap().subtree_slots(project);
     let names = fixture.source.names.lock().unwrap();
-    let block_count = names.block_count() as u64;
-    let covering = names.blocks_for_slots(&project_slots).len() as u64;
+    let block_count = u64::try_from(names.block_count()).expect("block count fits u64");
+    let covering =
+        u64::try_from(names.blocks_for_slots(&project_slots).len()).expect("covering fits u64");
     drop(names);
     assert!(covering > 0);
     assert!(covering < block_count / 2, "{covering} of {block_count}");
@@ -200,7 +201,7 @@ fn path_scoped_queries_read_only_blocks_covering_matching_subtrees() {
     assert_eq!(fixture.ranked("record", &FILES).len(), FILLER_FOLDERS);
     assert_eq!(fixture.blocks_read() - before_global, block_count);
     assert!(
-        block_count as usize > BLOCKS_PER_READ,
+        block_count > u64::try_from(BLOCKS_PER_READ).expect("blocks per read fits u64"),
         "global reads are chunked"
     );
 }
@@ -341,7 +342,7 @@ fn blocks_inside_the_dead_range_of_a_replaced_subtree_are_never_read() {
     );
     assert_eq!(
         blocks_read_by(&fixture, "record", &WITH_HIDDEN_FILES),
-        block_count - dead_blocks.len() as u64
+        block_count - u64::try_from(dead_blocks.len()).expect("dead blocks len fits u64")
     );
 }
 
@@ -385,7 +386,10 @@ fn cancellation_and_budget_expiry_stop_file_scanning() {
     };
     let partial = run_with(&fixture.source, "record", &expiring).expect("partial");
     assert!(partial.truncated);
-    assert_eq!(fixture.blocks_read(), BLOCKS_PER_READ as u64);
+    assert_eq!(
+        fixture.blocks_read(),
+        u64::try_from(BLOCKS_PER_READ).expect("blocks per read fits u64")
+    );
 }
 
 fn bulk_source(count: usize) -> (TempDir, Source) {

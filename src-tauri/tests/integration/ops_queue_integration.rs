@@ -17,11 +17,11 @@ use crate::common::ops::{
 use crate::common::wait::{WAIT_TIMEOUT, wait_for_value, wait_until};
 
 const LARGE_FILE_BYTES: usize = 3 * 1024 * 1024;
-const LARGE_FILE_SIZE: u64 = LARGE_FILE_BYTES as u64;
+const LARGE_FILE_SIZE: u64 = 3 * 1024 * 1024;
 
 fn seed_file(path: &Path, bytes: usize) -> OpItem {
     fs::write(path, vec![0_u8; bytes]).expect("seed file");
-    item_at(path, bytes as u64)
+    item_at(path, u64::try_from(bytes).expect("bytes fit u64"))
 }
 
 fn deterministic_instants(
@@ -53,7 +53,7 @@ fn pending_transfer_state(id: &str, spec: TransferSpec<'_>) -> OpState {
         destination_dir,
         items,
     } = spec;
-    let total_items = items.len() as u64;
+    let total_items = u64::try_from(items.len()).expect("items len fits u64");
     let total_bytes = items.iter().map(|item| item.size_bytes).sum();
     OpState {
         destination_dir: destination_dir.to_path_buf(),
@@ -1361,7 +1361,7 @@ fn snapshot_progress_reports_percent_and_rate() {
         .find(|snapshot| snapshot.progress.operation_id == id)
         .expect("op")
         .progress;
-    assert_eq!(final_progress.progress_percent.round() as u64, 100);
+    assert_eq!(final_progress.progress_percent.round(), 100.0);
     assert_eq!(final_progress.completed_items, 4);
 }
 

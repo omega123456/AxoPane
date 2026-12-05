@@ -127,13 +127,17 @@ fn put_u32(buffer: &mut Vec<u8>, value: u32) {
     buffer.extend_from_slice(&value.to_le_bytes());
 }
 
+fn put_len(buffer: &mut Vec<u8>, len: usize) {
+    put_u32(buffer, u32::try_from(len).expect("length fits u32"));
+}
+
 fn put_str(buffer: &mut Vec<u8>, value: &[u8]) {
-    put_u32(buffer, value.len() as u32);
+    put_len(buffer, value.len());
     buffer.extend_from_slice(value);
 }
 
 fn put_ids(buffer: &mut Vec<u8>, ids: &[u32]) {
-    put_u32(buffer, ids.len() as u32);
+    put_len(buffer, ids.len());
     for &id in ids {
         put_u32(buffer, id);
     }
@@ -231,16 +235,16 @@ impl Crafted {
         put_u32(&mut buffer, self.exclusions);
         put_u32(&mut buffer, self.segments);
         put_ids(&mut buffer, &self.roots);
-        put_u32(&mut buffer, self.folders.len() as u32);
+        put_len(&mut buffer, self.folders.len());
         for folder in &self.folders {
             Self::put_folder(&mut buffer, folder);
         }
         put_ids(&mut buffer, &self.free_slots);
-        put_u32(&mut buffer, self.patched_ids.len() as u32);
+        put_len(&mut buffer, self.patched_ids.len());
         for &id in &self.patched_ids {
             Self::put_patch(&mut buffer, id);
         }
-        put_u32(&mut buffer, self.dead_ranges.len() as u32);
+        put_len(&mut buffer, self.dead_ranges.len());
         for &(start, end) in &self.dead_ranges {
             put_u32(&mut buffer, start);
             put_u32(&mut buffer, end);

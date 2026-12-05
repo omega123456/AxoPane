@@ -42,7 +42,7 @@ mod tests {
     }
 
     fn operation_state_with_items(status: OpStatus, items: Vec<OpItem>) -> OpState {
-        let total_items = items.len() as u64;
+        let total_items = u64::try_from(items.len()).expect("items len fits u64");
         OpState {
             id: "op-1".to_string(),
             kind: OpKind::Copy,

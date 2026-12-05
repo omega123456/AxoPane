@@ -176,7 +176,8 @@ fn rename_only_falls_back_for_confirmed_cross_device_errors() {
     #[cfg(windows)]
     assert!(
         !rename_or_cross_device(paths, true, |_, _| Err(io::Error::from_raw_os_error(
-            windows_sys::Win32::Foundation::ERROR_NOT_SAME_DEVICE as i32,
+            i32::try_from(windows_sys::Win32::Foundation::ERROR_NOT_SAME_DEVICE)
+                .expect("Windows error code fits i32"),
         )))
         .expect("Windows cross-volume fallback")
     );

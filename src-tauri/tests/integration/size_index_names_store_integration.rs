@@ -323,7 +323,8 @@ fn a_rewrite_cursor_reads_every_source_and_reads_each_block_once() {
     assert_eq!(rewritten(&store, new_slot, &mut cursor), ["brand-new.txt"]);
     assert!(rewritten(&store, new_slot + 1, &mut cursor).is_empty());
     let read = store.counters().blocks_read;
-    assert!(read <= store.block_count() as u64, "{read} reads");
+    let block_count = u64::try_from(store.block_count()).expect("block count fits u64");
+    assert!(read <= block_count, "{read} reads");
     assert_eq!(rewritten(&store, 0, &mut cursor), strings(&names_for(0)));
 }
 

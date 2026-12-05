@@ -10,6 +10,7 @@ import { usePanesStore } from '@/stores/panes-store'
 import { useConfigStore } from '@/stores/config-store'
 import type { VolumeInfo } from '@/lib/types/ipc'
 import type { TreeNodeState } from '@/stores/panes/pane-state'
+import { requireHtmlElement } from '@/tests/utils/assertions'
 import { stubNavigatorPlatform } from '@/tests/utils/dom-stubs'
 import { EVERYTHING_INDEX_UNAVAILABLE } from '@/tests/utils/index-status-fixtures'
 import { resetAppStores, setPaneState, stubStoreAction } from '@/tests/utils/stores'
@@ -31,9 +32,10 @@ const MAC_VOLUMES = [
 const SCROLL_PAST_CHAIN_PX = 420
 
 function treeRow(label: string) {
-  const row = screen.getByText(label, { selector: 'span' }).closest('[data-tree-row]')
-  expect(row).not.toBeNull()
-  return row as HTMLElement
+  return requireHtmlElement(
+    screen.getByText(label, { selector: 'span' }).closest('[data-tree-row]'),
+    `tree row "${label}"`,
+  )
 }
 
 /** Set the tree's scrollTop and dispatch a scroll event so the pinned overlay recomputes. */
@@ -109,7 +111,9 @@ describe('FolderTree', () => {
     expect(navigate).toHaveBeenCalledWith('left', 'C:\\Users\\Omega\\Documents')
     await user.pointer({ keys: '[MouseMiddle]', target: favourite })
     expect(openTab).toHaveBeenCalledWith('left', 'C:\\Users\\Omega\\Documents')
-    fireEvent.contextMenu(favourite.closest('[data-favourite-row]')!)
+    fireEvent.contextMenu(
+      requireHtmlElement(favourite.closest('[data-favourite-row]'), 'favourite row'),
+    )
     expect(openContextMenuRowLabels()).toContain('Remove from Favourites')
   })
 
@@ -149,9 +153,13 @@ describe('FolderTree', () => {
       useConfigStore.getState().addFavourite(windowsChildPath(TEST_ROOT, 'Beta')),
     )
     useDragStore.getState().begin({ kind: 'favourite', path: windowsChildPath(TEST_ROOT, 'Beta') })
-    fireEvent.drop(screen.getByRole('button', { name: 'Alpha' }).closest('[data-favourite-row]')!, {
-      dataTransfer: { dropEffect: '' },
-    })
+    fireEvent.drop(
+      requireHtmlElement(
+        screen.getByRole('button', { name: 'Alpha' }).closest('[data-favourite-row]'),
+        'favourite row',
+      ),
+      { dataTransfer: { dropEffect: '' } },
+    )
     await waitFor(() =>
       expect(useConfigStore.getState().favourites).toEqual([
         windowsChildPath(TEST_ROOT, 'Beta'),

@@ -126,7 +126,7 @@ fn a_segment_backed_index_finds_what_the_heap_index_finds() {
     let files_in_the_library: usize = library().iter().map(|folder| folder.files.len()).sum();
     assert_eq!(
         names.count_saved_and_overlay_names(),
-        Ok(files_in_the_library as u64)
+        Ok(u64::try_from(files_in_the_library).expect("file count fits u64"))
     );
 }
 

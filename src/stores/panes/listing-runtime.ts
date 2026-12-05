@@ -77,7 +77,10 @@ async function loadSessionPage(
   throwIfSessionFailed(session, FAILED_RANGE_MESSAGE)
 }
 
-export function throwIfSessionFailed(session: ListingSession, fallbackMessage: string) {
+export function throwIfSessionFailed(
+  session: Pick<ListingSession, 'currentStatus' | 'currentError'>,
+  fallbackMessage: string,
+) {
   if (session.currentStatus === 'error') {
     throw new Error(session.currentError ?? fallbackMessage)
   }

@@ -28,16 +28,20 @@ fn level_parse_is_case_insensitive_and_rejects_unknown() {
 
 #[test]
 fn level_string_and_token_and_filter_round_trip() {
-    for level in [
+    for (index, level) in [
         LogLevel::Error,
         LogLevel::Warn,
         LogLevel::Info,
         LogLevel::Debug,
         LogLevel::Trace,
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let level_index = u8::try_from(index).expect("log level index fits u8");
         assert_eq!(LogLevel::parse(level.as_str()), Some(level));
         assert_eq!(level.token(), level.as_str().to_uppercase());
-        assert_eq!(LogLevel::from_index(level as u8), level);
+        assert_eq!(LogLevel::from_index(level_index), level);
     }
     assert_eq!(LogLevel::Error.to_level_filter(), log::LevelFilter::Error);
     assert_eq!(LogLevel::Trace.to_level_filter(), log::LevelFilter::Trace);

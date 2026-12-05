@@ -155,10 +155,10 @@ describe('native drag bridge', () => {
     const second = target('second')
     const related: (EventTarget | null)[] = []
     first.addEventListener('dragleave', (event) => {
-      related.push((event as MouseEvent).relatedTarget)
+      related.push(event.relatedTarget)
     })
     second.addEventListener('dragenter', (event) => {
-      related.push((event as MouseEvent).relatedTarget)
+      related.push(event.relatedTarget)
     })
     hitTest({ [FIRST_TARGET_X]: first, [SECOND_TARGET_X]: second })
 
@@ -217,7 +217,7 @@ describe('native drag bridge', () => {
     const row = target('row')
     const seen: boolean[] = []
     row.addEventListener('dragover', (event) => {
-      seen.push((event as MouseEvent).metaKey)
+      seen.push(event.metaKey)
     })
     hitTest({ [FIRST_TARGET_X]: row })
 
@@ -234,7 +234,7 @@ describe('native drag bridge', () => {
     const row = target('row')
     let dropMeta: boolean | undefined
     row.addEventListener('drop', (event) => {
-      dropMeta = (event as MouseEvent).metaKey
+      dropMeta = event.metaKey
     })
     hitTest({ [FIRST_TARGET_X]: row })
 

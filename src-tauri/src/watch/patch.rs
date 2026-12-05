@@ -141,7 +141,7 @@ pub fn classify_patch(input: ClassifyPatchInput<'_>) -> Option<SessionPatch> {
             path: path.to_string(),
             previous_baseline,
             next_baseline,
-            total_rows: next_view.len() as u64,
+            total_rows: row_count_u64(next_view.len()),
             deltas: vec![delta],
         });
     }
@@ -152,7 +152,7 @@ pub fn classify_patch(input: ClassifyPatchInput<'_>) -> Option<SessionPatch> {
         path: path.to_string(),
         previous_baseline,
         next_baseline,
-        total_rows: next_view.len() as u64,
+        total_rows: row_count_u64(next_view.len()),
     })
 }
 
@@ -179,7 +179,7 @@ fn single_row_delta(input: &ClassifyPatchInput<'_>) -> Option<RowDelta> {
             return None;
         }
         return Some(RowDelta::Removed {
-            row_index: row_index as u64,
+            row_index: row_count_u64(row_index),
             path: removed_path.clone(),
         });
     }
@@ -202,7 +202,7 @@ fn single_row_delta(input: &ClassifyPatchInput<'_>) -> Option<RowDelta> {
                 return None;
             }
             Some(RowDelta::Inserted {
-                row_index: next_index as u64,
+                row_index: row_count_u64(next_index),
                 entry: next_entry,
             })
         }
@@ -213,11 +213,15 @@ fn single_row_delta(input: &ClassifyPatchInput<'_>) -> Option<RowDelta> {
                 return None;
             }
             Some(RowDelta::Updated {
-                row_index: next_index as u64,
+                row_index: row_count_u64(next_index),
                 entry: next_entry,
             })
         }
     }
+}
+
+fn row_count_u64(value: usize) -> u64 {
+    u64::try_from(value).unwrap_or(u64::MAX)
 }
 
 fn surrounding_rows_match(

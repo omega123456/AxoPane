@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { noopContextAction } from '@/lib/context-menu/context-menu-actions'
-import type { ContextMenuDocument } from '@/lib/types/context-menu'
+import type { ContextMenuDocument, ContextMenuNativeRequest } from '@/lib/types/context-menu'
 import type { NativeMenuItem } from '@/lib/types/ipc'
 import {
   injectNativeSection,
@@ -20,7 +20,12 @@ import {
 
 const noop = noopContextAction('noop')
 const NATIVE_SECTION = 'native'
-const NATIVE_REQUEST = { targetKind: 'file', paths: ['/a'] } as never
+const NATIVE_REQUEST: ContextMenuNativeRequest = {
+  targetKind: 'file',
+  targetPath: '/a',
+  folderPath: '/',
+  selectedPaths: ['/a'],
+}
 
 function menuDocument(overrides: Partial<ContextMenuDocument> = {}): ContextMenuDocument {
   return {

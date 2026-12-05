@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useTabsStore } from '@/stores/tabs-store'
 import { TabDragDropProvider } from '@/components/pane/TabDragDropProvider'
 import type { PaneId } from '@/types/pane'
+import { requireDefined, requireHtmlElement } from '@/tests/utils/assertions'
 import { withDocumentZoom, type Restore } from '@/tests/utils/dom-stubs'
 import { renderApp } from '@/tests/utils/render-app'
 
@@ -77,9 +78,8 @@ describe('TabDragDropProvider', () => {
     restoreZoom = withDocumentZoom('0.8')
     const sourceTab = useTabsStore.getState().panes.left.tabs[0]
     const source = document.querySelector<HTMLElement>(`[data-tab-label-id="${sourceTab.id}"]`)
-    const feedback = source?.parentElement
-    expect(feedback).toBeInstanceOf(HTMLElement)
-    feedback!.setAttribute('data-dnd-dragging', '')
+    const feedback = requireHtmlElement(source?.parentElement, 'tab feedback element')
+    feedback.setAttribute('data-dnd-dragging', '')
 
     await act(async () =>
       dndKitHandlers.current.onDragStart(
@@ -94,10 +94,10 @@ describe('TabDragDropProvider', () => {
         }),
       ),
     )
-    expect(feedback!.style.zoom).toBe('1.25')
+    expect(feedback.style.zoom).toBe('1.25')
 
-    feedback!.removeAttribute('data-dnd-dragging')
-    await waitFor(() => expect(feedback!.style.zoom).toBe(''))
+    feedback.removeAttribute('data-dnd-dragging')
+    await waitFor(() => expect(feedback.style.zoom).toBe(''))
   })
 
   it('previews then commits a valid same-pane move without changing tabs during hover', async () => {
@@ -183,16 +183,15 @@ describe('TabDragDropProvider', () => {
     const source = await within(
       await screen.findByRole('group', { name: 'Left pane tabs' }),
     ).findByRole('tab')
-    const sourceTabId = source.dataset.tabLabelId
-    expect(sourceTabId).toBeDefined()
+    const sourceTabId = requireDefined(source.dataset.tabLabelId, 'source tab label id')
     source.focus()
     const event = dragEvent({
       sourcePaneId: 'left',
-      sourceTabId: sourceTabId!,
+      sourceTabId: sourceTabId,
       targetPaneId: 'right',
       projected: {
         left: [],
-        right: [...useTabsStore.getState().panes.right.tabs.map((tab) => tab.id), sourceTabId!],
+        right: [...useTabsStore.getState().panes.right.tabs.map((tab) => tab.id), sourceTabId],
       },
     })
 
@@ -265,11 +264,14 @@ describe('TabDragDropProvider', () => {
     })
     await act(async () => dndKitHandlers.current.onDragOver(dragOverEvent))
     expect(dragOverEvent.preventDefault).not.toHaveBeenCalled()
-    const sourceElement = document.querySelector<HTMLElement>(`[data-tab-id="${sourceTab.id}"]`)
+    const sourceElement = requireHtmlElement(
+      document.querySelector(`[data-tab-id="${sourceTab.id}"]`),
+      'source tab element',
+    )
     const rightStrip = document.querySelector('[data-tab-strip="right"]')
     const placeholder = document.createElement('div')
     placeholder.dataset.dndPlaceholder = 'hidden'
-    rightStrip?.append(sourceElement!, placeholder)
+    rightStrip?.append(sourceElement, placeholder)
 
     const event = dragEvent({
       sourcePaneId: 'left',

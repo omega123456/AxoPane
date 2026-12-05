@@ -1,3 +1,5 @@
+#![warn(clippy::as_conversions)]
+
 pub mod directory_session {
     pub mod model {
         pub use axopane_lib::directory_session::model::*;

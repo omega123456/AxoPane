@@ -159,7 +159,7 @@ impl OpsService {
         let operation_volumes = self.volumes_for(&path_refs);
 
         let total_bytes: u64 = request.items.iter().map(|item| item.size_bytes).sum();
-        let total_items = request.items.len() as u64;
+        let total_items = u64::try_from(request.items.len()).unwrap_or(u64::MAX);
 
         let state = OpState {
             id: id.clone(),

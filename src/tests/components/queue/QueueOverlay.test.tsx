@@ -6,6 +6,7 @@ import { QueueOverlay } from '@/components/queue/QueueOverlay'
 import { useActionDialogStore } from '@/stores/action-dialog-store'
 import { useConfigStore } from '@/stores/config-store'
 import { useQueueStore } from '@/stores/queue-store'
+import { requireDefined } from '@/tests/utils/assertions'
 import { resetAppStores } from '@/tests/utils/stores'
 import { opProgress, queueSnapshotOf } from '@/tests/utils/queue-fixtures'
 
@@ -74,11 +75,13 @@ describe('QueueOverlay', () => {
     const { container } = render(<QueueOverlay />)
 
     const toast = await screen.findByRole('button', { name: 'Expand job queue' })
-    const chevron = container.querySelector('.lucide-chevron-up')
-    expect(chevron).not.toBeNull()
-    expect(toast).toContainElement(chevron as HTMLElement)
+    const chevron = requireDefined(
+      container.querySelector<SVGElement>('.lucide-chevron-up'),
+      'queue expand chevron',
+    )
+    expect(toast).toContainElement(chevron)
 
-    await user.click(chevron as Element)
+    await user.click(chevron)
 
     expect(await screen.findByRole('region', { name: 'Job queue' })).toBeInTheDocument()
   })

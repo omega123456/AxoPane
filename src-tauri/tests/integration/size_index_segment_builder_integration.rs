@@ -111,7 +111,10 @@ fn push_all(builder: &mut SegmentBuilder, entries: &[Planned]) {
             flags: entry.flags,
             file_names: files.as_bytes(),
         });
-        assert_eq!(pushed.expect("push"), ordinal as u32);
+        assert_eq!(
+            pushed.expect("push"),
+            u32::try_from(ordinal).expect("ordinal fits u32")
+        );
     }
 }
 
@@ -125,7 +128,10 @@ fn built(entries: &[Planned]) -> Built {
     let mut builder = SegmentBuilder::create(target(directory.path())).expect("builder");
     push_all(&mut builder, entries);
     let finished = builder.finish().expect("finish");
-    assert_eq!(finished.node_count as usize, entries.len());
+    assert_eq!(
+        usize::try_from(finished.node_count).expect("node count fits usize"),
+        entries.len()
+    );
     let segment = MappedSegment::open(&finished.paths).expect("opens");
     Built { directory, segment }
 }
@@ -240,7 +246,10 @@ fn rejected(entries: &[Planned], last: SegmentEntry<'_>) -> BuildError {
     let mut builder = SegmentBuilder::create(target(directory.path())).expect("builder");
     push_all(&mut builder, entries);
     let error = builder.push(last).expect_err("rejected");
-    assert_eq!(builder.node_count() as usize, entries.len());
+    assert_eq!(
+        usize::try_from(builder.node_count()).expect("node count fits usize"),
+        entries.len()
+    );
     builder.discard();
     assert!(files_in(directory.path()).is_empty());
     error
@@ -324,7 +333,7 @@ fn built_wide() -> Built {
     builder.push(entry(0, "/wide")).expect("root");
     for (index, name) in wide_names().iter().enumerate() {
         let pushed = builder.push(SegmentEntry {
-            direct: index as u64,
+            direct: u64::try_from(index).expect("index fits u64"),
             ..entry(1, name)
         });
         pushed.expect("child");
@@ -338,7 +347,8 @@ fn built_wide() -> Built {
 fn a_wide_folder_resolves_every_child_by_binary_search() {
     let fixture = built_wide();
     let segment = &fixture.segment;
-    let expected_total: u64 = (0..WIDE_CHILDREN as u64).sum();
+    let wide_children_u64 = u64::try_from(WIDE_CHILDREN).expect("wide children fits u64");
+    let expected_total: u64 = (0..wide_children_u64).sum();
     assert_eq!(segment.row(0).expect("root").total, expected_total);
     assert_eq!(
         segment.subtree(0).expect("root subtree").len(),
@@ -346,7 +356,8 @@ fn a_wide_folder_resolves_every_child_by_binary_search() {
     );
     for (index, name) in wide_names().iter().enumerate() {
         let child = segment.child_named(0, name).expect("lookup");
-        assert_eq!(child, Some(index as u32 + 1));
+        let expected_id = u32::try_from(index + 1).expect("child id fits u32");
+        assert_eq!(child, Some(expected_id));
     }
     assert_eq!(segment.child_named(0, "child-99999").expect("lookup"), None);
 }
@@ -366,14 +377,15 @@ fn a_damaged_chunk_fails_only_the_reads_that_touch_it() {
     let Built { directory, segment } = built_wide();
     drop(segment);
     let tree = paths_in(directory.path()).tree;
-    let file_len = fs::metadata(&tree).expect("metadata").len() as usize;
+    let file_len =
+        usize::try_from(fs::metadata(&tree).expect("metadata").len()).expect("file len fits usize");
     assert!(file_len > 3 * CHUNK_BYTES, "spans several chunks");
     flip_byte(&tree, SEGMENT_HEADER_BYTES);
 
     let damaged = reopened(directory.path()).expect("header still valid");
     assert_eq!(damaged.row(0), Err(SegmentCorrupt));
     assert_eq!(damaged.row(0), Err(SegmentCorrupt));
-    let last = WIDE_CHILDREN as u32;
+    let last = u32::try_from(WIDE_CHILDREN).expect("wide children fits u32");
     assert_eq!(
         damaged.name(last).expect("name in a clean chunk"),
         "child-05999"
@@ -469,7 +481,7 @@ fn build_many(builder: &mut SegmentBuilder) {
             .push(SegmentEntry {
                 depth: 1,
                 name: &name,
-                direct: folder as u64,
+                direct: u64::try_from(folder).expect("folder fits u64"),
                 flags: SCANNED,
                 file_names: names.as_bytes(),
             })
@@ -493,7 +505,10 @@ fn a_large_build_writes_many_verified_blocks_whose_signatures_match_their_names(
 
     let segment = MappedSegment::open(&paths).expect("opens");
     let names = segment.file_names();
-    assert_eq!(names.block_count() as u64, built.names.blocks_rebuilt);
+    assert_eq!(
+        u64::try_from(names.block_count()).expect("block count fits u64"),
+        built.names.blocks_rebuilt
+    );
     for index in 0..names.block_count() {
         let touched = names.touch_block(index).expect("verifies");
         assert!(touched.newly_verified);

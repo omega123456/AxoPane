@@ -7,13 +7,14 @@ import {
   verb,
 } from '@/lib/queue-format'
 import type { OpKind, OpProgress } from '@/lib/types/ipc'
+import { opProgress } from '@/tests/utils/queue-fixtures'
 
 function operationWithKind(kind: OpKind): OpProgress {
-  return { kind } as OpProgress
+  return opProgress({ kind: kind })
 }
 
 function jobProgress(overrides: Partial<OpProgress> = {}): OpProgress {
-  return {
+  return opProgress({
     kind: 'copy',
     status: 'active',
     totalItems: 2,
@@ -22,7 +23,7 @@ function jobProgress(overrides: Partial<OpProgress> = {}): OpProgress {
     copiedBytes: 11_166_914_969,
     etaSeconds: 165,
     ...overrides,
-  } as OpProgress
+  })
 }
 
 describe('verb', () => {

@@ -216,6 +216,13 @@ pub struct OpRuntime {
     pub rename_to: Option<String>,
 }
 
+fn u64_to_f64(value: u64) -> f64 {
+    const TWO_POW_32: f64 = 4_294_967_296.0;
+    let high = u32::try_from(value >> 32).unwrap_or(0);
+    let low = u32::try_from(value & u64::from(u32::MAX)).unwrap_or(0);
+    f64::from(high) * TWO_POW_32 + f64::from(low)
+}
+
 impl OpState {
     pub(crate) fn is_held_by_pause(&self) -> bool {
         let paused = self.pause.load(Ordering::Relaxed);
@@ -229,7 +236,8 @@ impl OpState {
 
     fn progress_percent(&self, visible_copied_bytes: u64) -> f64 {
         if self.total_bytes != 0 {
-            return (visible_copied_bytes as f64 / self.total_bytes as f64) * PERCENT_SCALE;
+            return (u64_to_f64(visible_copied_bytes) / u64_to_f64(self.total_bytes))
+                * PERCENT_SCALE;
         }
         if matches!(self.status, OpStatus::Completed) {
             return PERCENT_SCALE;

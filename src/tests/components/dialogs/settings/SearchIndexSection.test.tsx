@@ -7,6 +7,7 @@ import { ipc, echoSavedConfig } from '@/tests/ipc-mock'
 import { useConfigStore } from '@/stores/config-store'
 import { usePanesStore } from '@/stores/panes-store'
 import { useSettingsStore } from '@/stores/settings-store'
+import { requireHtmlElement } from '@/tests/utils/assertions'
 import { APP_VERSION_LABEL } from '@/tests/utils/fixture-constants'
 import { macIndexStatus } from '@/tests/utils/index-status-fixtures'
 import { resetAppStores } from '@/tests/utils/stores'
@@ -168,12 +169,15 @@ describe('SearchIndexSection', () => {
     await openSearchIndex()
 
     const heading = screen.getByRole('heading', { name: 'Index progress' })
-    const row = heading.nextElementSibling as HTMLElement
+    const row = requireHtmlElement(heading.nextElementSibling, 'index progress row')
     expect(within(row).getByRole('status')).toHaveTextContent('Up to date')
     expect(within(row).getByText(scope)).toBeInTheDocument()
     for (const title of ['Folder index', 'File index']) {
-      const toggleRow = screen.getByRole('switch', { name: title }).closest('.rounded-card')
-      expect(within(toggleRow as HTMLElement).queryByRole('status')).not.toBeInTheDocument()
+      const toggleRow = requireHtmlElement(
+        screen.getByRole('switch', { name: title }).closest('.rounded-card'),
+        `toggle row "${title}"`,
+      )
+      expect(within(toggleRow).queryByRole('status')).not.toBeInTheDocument()
     }
     expect(
       screen.getByRole('switch', { name: 'Automatically calculate folder sizes' }),

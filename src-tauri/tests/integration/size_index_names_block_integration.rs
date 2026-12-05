@@ -46,7 +46,8 @@ impl RawBlock {
     }
 
     fn built(&self) -> BuiltBlock {
-        let mut bytes = (self.folders.len() as u32).to_le_bytes().to_vec();
+        let folder_count = u32::try_from(self.folders.len()).expect("folder count fits u32");
+        let mut bytes = folder_count.to_le_bytes().to_vec();
         for (relative_id, first_name) in &self.folders {
             bytes.extend_from_slice(&relative_id.to_le_bytes());
             bytes.extend_from_slice(&first_name.to_le_bytes());

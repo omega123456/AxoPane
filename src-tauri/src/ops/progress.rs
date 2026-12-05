@@ -205,23 +205,30 @@ pub(super) fn refresh_rate_locked_with_now(operation: &mut OpState, clock: RateC
         || now.duration_since(last_sample_at) >= rate_window;
 
     if should_recompute {
-        let sample_elapsed = now.duration_since(last_sample_at).as_secs_f64().max(0.001);
+        let sample_elapsed = now.duration_since(last_sample_at);
         let sample_bytes = visible_copied.saturating_sub(last_sample_bytes);
-        operation.runtime.bytes_per_second = (sample_bytes as f64 / sample_elapsed) as u64;
+        operation.runtime.bytes_per_second = bytes_per_second(sample_bytes, sample_elapsed);
         operation.runtime.rate_sample = Some(RateSample {
             at: now,
             bytes: visible_copied,
         });
     }
 
-    let stable_elapsed = start.elapsed().as_secs_f64().max(0.001);
-    let stable_rate = (visible_copied as f64 / stable_elapsed) as u64;
+    let stable_rate = bytes_per_second(visible_copied, start.elapsed());
     let rate_is_stable =
         operation.runtime.sample_count >= ETA_STABILIZATION_SAMPLES && stable_rate > 0;
     if rate_is_stable {
         let remaining = operation.total_bytes.saturating_sub(visible_copied);
         operation.runtime.eta_seconds = Some(remaining / stable_rate.max(1));
     }
+}
+
+fn bytes_per_second(bytes: u64, elapsed: Duration) -> u64 {
+    const NANOS_PER_SECOND: u128 = 1_000_000_000;
+    const MIN_ELAPSED_NANOS: u128 = 1_000_000;
+    let elapsed_nanos = elapsed.as_nanos().max(MIN_ELAPSED_NANOS);
+    let rate = u128::from(bytes).saturating_mul(NANOS_PER_SECOND) / elapsed_nanos;
+    u64::try_from(rate).unwrap_or(u64::MAX)
 }
 pub(super) fn maybe_emit_delete(context: &WorkerContext<'_>, throttle: &mut TransferThrottle) {
     if !throttle.claim_emission((context.instant_now)()) {

@@ -5,6 +5,7 @@ import { ipc } from '@/tests/ipc-mock'
 import { QueuePanel } from '@/components/queue/QueuePanel'
 import type { OpProgress } from '@/lib/types/ipc'
 import { useQueueStore } from '@/stores/queue-store'
+import { requireHtmlElement } from '@/tests/utils/assertions'
 import { resetAppStores } from '@/tests/utils/stores'
 import { opProgress } from '@/tests/utils/queue-fixtures'
 
@@ -21,7 +22,7 @@ function seed(operations: OpProgress[]) {
 }
 
 function row(title: string) {
-  return screen.getByText(title).closest('.border-t') as HTMLElement
+  return requireHtmlElement(screen.getByText(title).closest('.border-t'), `queue row "${title}"`)
 }
 
 beforeEach(() => {

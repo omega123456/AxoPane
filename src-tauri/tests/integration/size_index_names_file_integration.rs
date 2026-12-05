@@ -216,8 +216,8 @@ fn valid_crafted() -> Crafted {
         folder_count: 2,
         directory_offset: None,
         entries: vec![CraftedEntry {
-            offset: SEGMENT_HEADER_BYTES as u64,
-            byte_len: block.bytes.len() as u32,
+            offset: u64::try_from(SEGMENT_HEADER_BYTES).expect("header bytes fit u64"),
+            byte_len: u32::try_from(block.bytes.len()).expect("block len fits u32"),
             first: 0,
             count: 2,
             name_count: block.name_count,
@@ -228,13 +228,15 @@ fn valid_crafted() -> Crafted {
 /// Lays out a names file by hand with a correct header checksum.
 fn crafted_bytes(crafted: &Crafted) -> Vec<u8> {
     let block = one_block();
-    let natural_offset = (SEGMENT_HEADER_BYTES + block.bytes.len()) as u64;
+    let natural_offset =
+        u64::try_from(SEGMENT_HEADER_BYTES + block.bytes.len()).expect("natural offset fits u64");
     let mut header = crafted.magic.to_vec();
     header.extend_from_slice(&crafted.version.to_le_bytes());
     header.extend_from_slice(&crafted.folder_count.to_le_bytes());
     header.extend_from_slice(&1_u64.to_le_bytes());
     header.extend_from_slice(&2_u64.to_le_bytes());
-    header.extend_from_slice(&(crafted.entries.len() as u32).to_le_bytes());
+    let entry_count = u32::try_from(crafted.entries.len()).expect("entry count fits u32");
+    header.extend_from_slice(&entry_count.to_le_bytes());
     header.extend_from_slice(&0_u32.to_le_bytes());
     header.extend_from_slice(
         &crafted
@@ -359,8 +361,8 @@ fn a_gap_between_blocks_is_rejected() {
     let mut crafted = valid_crafted();
     crafted.folder_count = 5;
     crafted.entries.push(CraftedEntry {
-        offset: SEGMENT_HEADER_BYTES as u64,
-        byte_len: block.bytes.len() as u32,
+        offset: u64::try_from(SEGMENT_HEADER_BYTES).expect("header bytes fit u64"),
+        byte_len: u32::try_from(block.bytes.len()).expect("block len fits u32"),
         first: 3,
         count: 2,
         name_count: block.name_count,
