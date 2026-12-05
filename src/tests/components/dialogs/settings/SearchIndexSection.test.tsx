@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { SettingsModal } from '@/components/dialogs/SettingsModal'
-import type { IndexExclusionOutcome, IndexExclusionOutcomeKind } from '@/lib/types/ipc'
+import type { IndexExclusionOutcome } from '@/lib/types/ipc'
 import { ipc, echoSavedConfig } from '@/tests/ipc-mock'
 import { useConfigStore } from '@/stores/config-store'
 import { usePanesStore } from '@/stores/panes-store'
@@ -25,7 +25,7 @@ function exclusionsAfterAdd(outcomes: IndexExclusionOutcome[]) {
 }
 
 function respondToAdd(outcomes: IndexExclusionOutcome[]) {
-  const add = vi.fn(() => ({ exclusions: exclusionsAfterAdd(outcomes), outcomes }))
+  const add = vi.fn(() => ({ exclusions: exclusionsAfterAdd(outcomes), outcomes: outcomes }))
   ipc.override('add_index_exclusion', add)
   return add
 }
@@ -161,7 +161,7 @@ describe('SearchIndexSection', () => {
     [false, 'Folder index'],
     [true, 'Folder index and file index'],
   ])('reports progress in its own section (file index on: %s)', async (indexFiles, scope) => {
-    useConfigStore.setState({ indexFolders: true, indexFiles })
+    useConfigStore.setState({ indexFolders: true, indexFiles: indexFiles })
     await openSearchIndex()
 
     const heading = screen.getByRole('heading', { name: 'Index progress' })
@@ -268,7 +268,7 @@ describe('SearchIndexSection', () => {
     'reports $outcome.outcome without adding anything and keeps focus in the field',
     async ({ outcome, tone, text }) => {
       const user = userEvent.setup()
-      respondToAdd([outcome as IndexExclusionOutcome])
+      respondToAdd([outcome])
       await openSearchIndex([NODE_MODULES])
 
       await user.type(pathField(), `${outcome.path}{Enter}`)
@@ -293,7 +293,7 @@ describe('SearchIndexSection', () => {
 
   it.each([
     [
-      'mergedChildren' as IndexExclusionOutcomeKind,
+      'mergedChildren',
       { path: '/Users/alex/Projects', outcome: 'mergedChildren', mergedCount: 2 },
       [
         { tone: 'info', text: 'Added Projects.' },
@@ -304,7 +304,7 @@ describe('SearchIndexSection', () => {
       ],
     ],
     [
-      'homeWarning' as IndexExclusionOutcomeKind,
+      'homeWarning',
       { path: HOME, outcome: 'homeWarning' },
       [
         { tone: 'info', text: 'Added alex.' },
@@ -316,7 +316,7 @@ describe('SearchIndexSection', () => {
     ],
   ] as const)('adds and explains %s', async (_kind, outcome, lines) => {
     const user = userEvent.setup()
-    respondToAdd([outcome as IndexExclusionOutcome])
+    respondToAdd([outcome])
     await openSearchIndex()
 
     await user.type(pathField(), `${outcome.path}{Enter}`)

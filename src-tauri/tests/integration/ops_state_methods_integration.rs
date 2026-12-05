@@ -213,8 +213,8 @@ fn status_of(service: &OpsService, id: &str) -> OpStatus {
 
 #[test]
 fn op_state_helpers_report_progress_snapshot_and_terminal_status() {
-    let mut state = state();
-    let progress = state.progress();
+    let mut operation_state = state();
+    let progress = operation_state.progress();
     assert_eq!(progress.operation_id, "op-1");
     assert_eq!(
         progress.source_dir,
@@ -223,25 +223,25 @@ fn op_state_helpers_report_progress_snapshot_and_terminal_status() {
     assert_eq!(progress.copied_bytes, 45);
     assert!(progress.progress_percent > 0.0);
 
-    let snapshot = state.snapshot();
+    let snapshot = operation_state.snapshot();
     assert!(snapshot.conflict.is_some());
-    assert!(!state.is_terminal());
-    assert_eq!(state.visible_copied_bytes(), 45);
+    assert!(!operation_state.is_terminal());
+    assert_eq!(operation_state.visible_copied_bytes(), 45);
 
-    state.status = OpStatus::Completed;
-    assert!(state.is_terminal());
+    operation_state.status = OpStatus::Completed;
+    assert!(operation_state.is_terminal());
 
-    state.reset_runtime_state();
-    assert_eq!(state.runtime.completed_items, 0);
-    assert_eq!(state.runtime.copied_bytes, 0);
-    assert_eq!(state.runtime.bytes_per_second, 0);
-    assert_eq!(state.runtime.eta_seconds, None);
-    assert_eq!(state.runtime.current_file.name, None);
-    assert_eq!(state.runtime.error_message, None);
-    assert_eq!(state.runtime.conflict, None);
-    assert_eq!(state.runtime.conflict_resolution, None);
-    assert_eq!(state.runtime.apply_to_all, None);
-    assert_eq!(state.runtime.rename_to, None);
+    operation_state.reset_runtime_state();
+    assert_eq!(operation_state.runtime.completed_items, 0);
+    assert_eq!(operation_state.runtime.copied_bytes, 0);
+    assert_eq!(operation_state.runtime.bytes_per_second, 0);
+    assert_eq!(operation_state.runtime.eta_seconds, None);
+    assert_eq!(operation_state.runtime.current_file.name, None);
+    assert_eq!(operation_state.runtime.error_message, None);
+    assert_eq!(operation_state.runtime.conflict, None);
+    assert_eq!(operation_state.runtime.conflict_resolution, None);
+    assert_eq!(operation_state.runtime.apply_to_all, None);
+    assert_eq!(operation_state.runtime.rename_to, None);
 }
 
 #[test]
@@ -377,10 +377,10 @@ fn file_operation_helpers_delete_paths_with_progress_directly() {
     let fixture = TempTree::new();
     let root = fixture.root();
     let file = root.join("delete-file.txt");
-    let dir = root.join("delete-dir");
+    let folder = root.join("delete-dir");
     std::fs::write(&file, b"alpha").expect("file");
-    std::fs::create_dir(&dir).expect("dir");
-    std::fs::write(dir.join("child.txt"), b"beta").expect("child");
+    std::fs::create_dir(&folder).expect("dir");
+    std::fs::write(folder.join("child.txt"), b"beta").expect("child");
 
     let mut delete_state = state();
     delete_state.kind = OpKind::Delete;
@@ -391,10 +391,10 @@ fn file_operation_helpers_delete_paths_with_progress_directly() {
     let context = harness.context();
 
     delete_path_with_progress(&file, true, &context).expect("delete file");
-    delete_path_with_progress(&dir, true, &context).expect("delete dir");
+    delete_path_with_progress(&folder, true, &context).expect("delete dir");
 
     assert!(!file.exists());
-    assert!(!dir.exists());
+    assert!(!folder.exists());
     assert_eq!(
         shared_operation
             .lock()
@@ -960,8 +960,7 @@ fn process_item_test_hook_covers_conflict_emitter_and_apply_to_all() {
 
 #[test]
 fn ops_test_hooks_cover_archive_name_fallback_paths() {
-    let state = state();
-    let harness = WorkerHarness::new(state);
+    let harness = WorkerHarness::new(state());
     let shared_operation = &harness.shared_operation;
     let context = harness.context();
 

@@ -18,8 +18,8 @@ fn join_panicking(worker: thread::JoinHandle<()>) -> Box<dyn Any + Send> {
 
 #[test]
 fn panics_are_logged_with_thread_location_message_and_backtrace() {
-    let dir = tempdir().expect("dir");
-    let logger = FileLogger::new(dir.path(), LogLevel::Error).expect("logger");
+    let temp_dir = tempdir().expect("temp dir");
+    let logger = FileLogger::new(temp_dir.path(), LogLevel::Error).expect("logger");
     install_panic_logging(Arc::clone(&logger));
 
     let named = thread::Builder::new()
@@ -34,7 +34,7 @@ fn panics_are_logged_with_thread_location_message_and_backtrace() {
     join_panicking(thread::spawn(|| panic::panic_any(NON_TEXT_VALUE)));
     let _ = panic::take_hook();
 
-    let entries = read_current_day_logs(dir.path(), current_local_date());
+    let entries = read_current_day_logs(temp_dir.path(), current_local_date());
     assert_eq!(entries.len(), 3);
     assert!(entries.iter().all(|entry| entry.level == "error"));
     assert!(entries.iter().all(|entry| entry.target == PANIC_TARGET));

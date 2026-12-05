@@ -36,7 +36,7 @@ describe('dispatchContextMenuAction', () => {
   it('dispatches tab locking and favourite mutations through their typed stores', async () => {
     echoSavedConfig()
     const tabId = useTabsStore.getState().panes.left.tabs[0].id
-    dispatchContextMenuAction('left', { kind: 'set-tab-locked', tabId, locked: true })
+    dispatchContextMenuAction('left', { kind: 'set-tab-locked', tabId: tabId, locked: true })
     expect(useTabsStore.getState().panes.left.tabs[0].locked).toBe(true)
 
     dispatchContextMenuAction('left', { kind: 'add-favourite', path: 'C:\\root' })

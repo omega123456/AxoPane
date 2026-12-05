@@ -16,7 +16,12 @@ import { directoryEntry, fileEntry } from '@/tests/utils/entry-fixtures'
 import { panesData, paneWith } from './pane-fixtures'
 
 function sizeEvent(path: string, state: SizeStateEvent['state'], sizeBytes: number | null = null) {
-  return { path, state, sizeBytes, source: 'manual' } satisfies SizeStateEvent
+  return {
+    path: path,
+    state: state,
+    sizeBytes: sizeBytes,
+    source: 'manual',
+  } satisfies SizeStateEvent
 }
 
 const READY = { state: 'ready' as const, sizeBytes: 4, source: 'manual' as const }

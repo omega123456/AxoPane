@@ -15,9 +15,9 @@ function loadedNode(path: string, children: string[]): TreeNodeState {
   return {
     id: path,
     name: path,
-    path,
+    path: path,
     parentPath: null,
-    children,
+    children: children,
     expanded: true,
     loaded: true,
   }
@@ -59,9 +59,9 @@ describe('dir patch', () => {
       path: '/root',
       sortKey: 'size',
       sortDirection: 'desc',
-      entries,
+      entries: entries,
     })
-    const byItems = paneWith('left', { path: '/root', sortKey: 'items', entries })
+    const byItems = paneWith('left', { path: '/root', sortKey: 'items', entries: entries })
     const event = patch({ changed: [added] })
     expect(patchEntries(bySize, event, PATCH_STATE)?.map((entry) => entry.path)).toEqual([
       '/root/big',
@@ -113,7 +113,7 @@ describe('dir patch', () => {
 
   it('marks an items-sorted pane as counting without touching its rows', () => {
     const entries = [fileEntry('/root/a')]
-    const state = panesDataWithLeft({ path: '/root', sortKey: 'items', entries })
+    const state = panesDataWithLeft({ path: '/root', sortKey: 'items', entries: entries })
     const outcome = dirPatchOutcome(state, patch({ removed: ['/root/a'] }), {
       paneId: 'left',
       activeTabId: TAB_ID,

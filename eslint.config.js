@@ -96,7 +96,7 @@ const HELPER_ADOPTED_TEST_FILES = [
 
 export const TEST_CONFORMANCE_RULE_SCOPES = [
   { files: HELPER_ADOPTED_TEST_FILES, rules: NAMED_CONDITIONS_RULE },
-  { files: [], rules: ID_LENGTH_RULE },
+  { files: TEST_FILES, rules: ID_LENGTH_RULE },
   { files: [], rules: COMPLEXITY_RULE },
   { files: HELPER_ADOPTED_TEST_FILES, rules: MAX_PARAMS_RULE },
   { files: [], rules: MAX_DEPTH_RULE },
@@ -106,9 +106,9 @@ export const TEST_CONFORMANCE_RULE_SCOPES = [
   { files: [], rules: ELSE_RULE },
   { files: [], ignores: TEST_DATA_FILES, rules: MAGIC_NUMBERS_RULE },
   { files: [], rules: COUNT_ONLY_ASSERTIONS_RULE },
-  { files: [], rules: OBJECT_SHORTHAND_RULE },
+  { files: TEST_FILES, rules: OBJECT_SHORTHAND_RULE },
   { files: [], rules: NON_NULL_ASSERTION_RULE },
-  { files: [], rules: UNNECESSARY_TYPE_ASSERTION_RULE },
+  { files: TEST_FILES, rules: UNNECESSARY_TYPE_ASSERTION_RULE },
 ]
 
 function hasFiles(ruleScope) {

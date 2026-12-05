@@ -133,7 +133,7 @@ describe('queue operations', () => {
   it('hydrates snapshots, keeping existing tracks', () => {
     const queue = queueWith(progress())
     const hydrated = hydratedQueue(queue, [
-      { progress: progress(), conflict },
+      { progress: progress(), conflict: conflict },
       { progress: progress({ operationId: 'other' }), conflict: null },
     ])
     expect(hydrated.order).toEqual(['op', 'other'])

@@ -17,7 +17,7 @@ function systemMedia(initiallyDark: boolean) {
     value: () => media,
   })
   return {
-    switchTo(dark: boolean) {
+    switchTo: (dark: boolean) => {
       media.matches = dark
       listeners.forEach((listener) => listener())
     },

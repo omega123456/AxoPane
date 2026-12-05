@@ -35,18 +35,18 @@ fn fake_trash_relocates_sources_under_test_utils() {
     let file_name = format!("report-{token}.txt");
     let dir_name = format!("folder-{token}");
     let file = fixture.path().join(&file_name);
-    let dir = fixture.path().join(&dir_name);
+    let folder = fixture.path().join(&dir_name);
     fs::write(&file, b"report").expect("file");
-    fs::create_dir(&dir).expect("dir");
+    fs::create_dir(&folder).expect("dir");
 
     move_to_trash(&[
         file.to_string_lossy().into_owned(),
-        dir.to_string_lossy().into_owned(),
+        folder.to_string_lossy().into_owned(),
     ])
     .expect("move to fake trash");
 
     assert!(!file.exists());
-    assert!(!dir.exists());
+    assert!(!folder.exists());
     assert!(fake_trash_dir().join(&file_name).exists());
     assert!(fake_trash_dir().join(&dir_name).exists());
 }

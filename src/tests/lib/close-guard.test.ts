@@ -7,15 +7,15 @@ type CloseHandler = (event: { preventDefault: () => void }) => void | Promise<vo
 function fakeWindow() {
   const destroy = vi.fn(() => Promise.resolve())
   let handler: CloseHandler | undefined
-  const win: GuardableWindow = {
+  const guardableWindow: GuardableWindow = {
     onCloseRequested: (next) => {
       handler = next
       return Promise.resolve(() => {})
     },
-    destroy,
+    destroy: destroy,
   }
   return {
-    win,
+    guardableWindow,
     destroy,
     async fireClose() {
       const preventDefault = vi.fn()
@@ -43,8 +43,8 @@ describe('installCloseGuard', () => {
   it('uses window.confirm by default and proceeds when accepted', async () => {
     ipc.override('has_unfinished_ops', true)
     const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
-    const { win, fireClose, destroy } = fakeWindow()
-    await installCloseGuard(async () => win)
+    const { guardableWindow, fireClose, destroy } = fakeWindow()
+    await installCloseGuard(async () => guardableWindow)
 
     const preventDefault = await fireClose()
     expect(confirmSpy).toHaveBeenCalled()
@@ -55,8 +55,8 @@ describe('installCloseGuard', () => {
 
   it('allows close immediately when no work is unfinished', async () => {
     ipc.override('has_unfinished_ops', false)
-    const { win, fireClose, destroy } = fakeWindow()
-    await installCloseGuard(async () => win)
+    const { guardableWindow, fireClose, destroy } = fakeWindow()
+    await installCloseGuard(async () => guardableWindow)
 
     const preventDefault = await fireClose()
     expect(preventDefault).not.toHaveBeenCalled()
@@ -65,9 +65,9 @@ describe('installCloseGuard', () => {
 
   it('blocks close when work is unfinished and the user declines', async () => {
     ipc.override('has_unfinished_ops', true)
-    const { win, fireClose, destroy } = fakeWindow()
+    const { guardableWindow, fireClose, destroy } = fakeWindow()
     await installCloseGuard(
-      async () => win,
+      async () => guardableWindow,
       () => false,
     )
 
@@ -78,9 +78,9 @@ describe('installCloseGuard', () => {
 
   it('proceeds to destroy when the user confirms closing', async () => {
     ipc.override('has_unfinished_ops', true)
-    const { win, fireClose, destroy } = fakeWindow()
+    const { guardableWindow, fireClose, destroy } = fakeWindow()
     await installCloseGuard(
-      async () => win,
+      async () => guardableWindow,
       () => true,
     )
 

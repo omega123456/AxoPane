@@ -108,7 +108,9 @@ describe('menu-focus', () => {
     const menu = menuDocument()
     menu.topStrip = []
     menu.sections = []
-    expect(movedFocus(focusState({ menu, activeItemId: 'gone' }), 1)?.activeItemId).toBe('gone')
+    expect(movedFocus(focusState({ menu: menu, activeItemId: 'gone' }), 1)?.activeItemId).toBe(
+      'gone',
+    )
   })
 
   it('jumps to either edge of the current level', () => {

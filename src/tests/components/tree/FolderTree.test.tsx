@@ -190,9 +190,9 @@ describe('FolderTree', () => {
     // z-index so a deeper ancestor always paints above a shallower one.
     const tops = pinned.map((row) => Number.parseFloat(row.style.top))
     const zIndexes = pinned.map((row) => Number(row.style.zIndex))
-    for (let i = 1; i < pinned.length; i += 1) {
-      expect(tops[i]).toBeGreaterThan(tops[i - 1])
-      expect(zIndexes[i]).toBeGreaterThan(zIndexes[i - 1])
+    for (let index = 1; index < pinned.length; index += 1) {
+      expect(tops[index]).toBeGreaterThan(tops[index - 1])
+      expect(zIndexes[index]).toBeGreaterThan(zIndexes[index - 1])
     }
 
     // The pinned current row (bb) uses the opaque stand-in, not the translucent
@@ -376,9 +376,9 @@ describe('FolderTree', () => {
 
     const tops = pinned.map((row) => Number.parseFloat(row.style.top))
     const zIndexes = pinned.map((row) => Number(row.style.zIndex))
-    for (let i = 1; i < pinned.length; i += 1) {
-      expect(tops[i]).toBeGreaterThan(tops[i - 1])
-      expect(zIndexes[i]).toBeGreaterThan(zIndexes[i - 1])
+    for (let index = 1; index < pinned.length; index += 1) {
+      expect(tops[index]).toBeGreaterThan(tops[index - 1])
+      expect(zIndexes[index]).toBeGreaterThan(zIndexes[index - 1])
     }
   })
 

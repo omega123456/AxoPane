@@ -53,7 +53,7 @@ describe('icon requests', () => {
       { path: '/a', iconDataUrl: ICON },
       { path: '/b', iconDataUrl: null },
     ]
-    const next = appliedIconStates(state, { events, now: NOW, windowsPlatform: true })
+    const next = appliedIconStates(state, { events: events, now: NOW, windowsPlatform: true })
     expect(next.panes?.left.entries[0].iconDataUrl).toBe(ICON)
     expect(next.pendingIconRequests).toEqual({})
     expect(next.resolvedIconPaths).toEqual({ '/a': ICON, '/b': null })

@@ -128,7 +128,7 @@ describe('date-format', () => {
         showTime: true,
         showSeconds: true,
         relative: true,
-        now,
+        now: now,
       })
 
     it('shows "just now" for sub-minute ages with the recent tone', () => {
@@ -212,7 +212,7 @@ describe('date-format', () => {
           showTime: false,
           showSeconds: false,
           relative: true,
-          now,
+          now: now,
         }),
       ).toEqual({ text: 'on Friday', tone: 'default' })
     })
@@ -271,7 +271,7 @@ describe('date-format', () => {
         showTime: false,
         showSeconds: false,
         relative: true,
-        now,
+        now: now,
       }
 
       const first = formatEntryDate(value, options)
@@ -293,7 +293,7 @@ describe('date-format', () => {
         showTime: false,
         showSeconds: false,
         relative: true,
-        now,
+        now: now,
       }
       const absoluteOptions = {
         format: 'ymd' as const,

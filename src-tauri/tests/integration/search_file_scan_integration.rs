@@ -394,19 +394,23 @@ fn bulk_source(count: usize) -> (TempDir, Source) {
         .collect();
     files.push("inv".to_owned());
     let tree = build(&["/bulk"]);
-    let dir = tempdir().expect("temp dir");
-    let mut names = FileNameStore::new(dir.path().join(NAMES_FILE));
+    let temp_dir = tempdir().expect("temp dir");
+    let mut names = FileNameStore::new(temp_dir.path().join(NAMES_FILE));
     names.set_names(
         slot(&tree, "/bulk"),
         PackedNames::from_names(files.iter().map(String::as_bytes)),
     );
-    let source = saved_in_a_segment(dir.path(), UnsavedIndex { tree, names }, LARGE_BLOCK_TARGET);
-    (dir, source)
+    let source = saved_in_a_segment(
+        temp_dir.path(),
+        UnsavedIndex { tree, names },
+        LARGE_BLOCK_TARGET,
+    );
+    (temp_dir, source)
 }
 
 #[test]
 fn file_hits_share_the_candidate_cap_and_keep_the_best_tiers() {
-    let (_dir, source) = bulk_source(2 * CANDIDATE_CAP + 500);
+    let (_temp_dir, source) = bulk_source(2 * CANDIDATE_CAP + 500);
     let batch = run(&source, "inv", &FILES);
     assert!(batch.truncated);
     assert_eq!(batch.candidates.len(), CANDIDATE_CAP);
@@ -451,8 +455,8 @@ fn fresh_overlay_names_and_tombstones_win_over_blocks() {
 fn names_held_only_in_the_overlay_are_searchable() {
     let folders = library();
     let tree = tree_of(&folders);
-    let dir = tempdir().expect("temp dir");
-    let mut names = FileNameStore::new(dir.path().join(NAMES_FILE));
+    let temp_dir = tempdir().expect("temp dir");
+    let mut names = FileNameStore::new(temp_dir.path().join(NAMES_FILE));
     for folder in &folders {
         names.set_names(slot(&tree, &folder.path), packed(&folder.files));
     }
@@ -487,12 +491,12 @@ fn privacy_blocked_roots_hide_their_files_but_not_themselves() {
 #[test]
 fn a_corrupt_block_falls_back_to_folders_and_marks_results_truncated() {
     let fixture = Fixture::new(&library());
-    let Fixture { dir, source } = fixture;
+    let Fixture { temp_dir, source } = fixture;
     drop(source);
-    let segment_paths = paths_in(dir.path());
+    let segment_paths = paths_in(temp_dir.path());
     corrupt_byte_at(&segment_paths.names, SEGMENT_HEADER_BYTES);
     let segment = MappedSegment::open(&segment_paths).expect("the header still opens");
-    let source = source_over(segment, dir.path());
+    let source = source_over(segment, temp_dir.path());
     assert!(source.file_names_available());
 
     let batch = run(&source, "invoice", &VISIBLE);

@@ -332,15 +332,15 @@ mod tests {
         let resolver = &harness.resolver;
         let progress_log = &harness.progress_log;
         let context = harness.context();
-        let cancel_arc = shared_operation.clone();
+        let operation_for_cancel = shared_operation.clone();
         let resolver_for_thread = resolver.clone();
         std::thread::spawn(move || {
             wait_until(
                 WAIT_TIMEOUT,
                 "the operation to park on its conflict",
-                || cancel_arc.lock().expect("op lock").status == OpStatus::Conflict,
+                || operation_for_cancel.lock().expect("op lock").status == OpStatus::Conflict,
             );
-            cancel_arc
+            operation_for_cancel
                 .lock()
                 .expect("op lock")
                 .cancel
@@ -401,6 +401,10 @@ mod tests {
         assert!(!nested_dest.join("tree").exists());
     }
 
+    fn completed_items(operation: &Arc<Mutex<OpState>>) -> u64 {
+        operation.lock().expect("op lock").runtime.completed_items
+    }
+
     #[test]
     fn process_item_covers_delete_compress_and_extract_paths() {
         let fixture = tempdir().expect("temp dir");
@@ -411,14 +415,11 @@ mod tests {
         delete_state.kind = OpKind::Delete;
         delete_state.items = vec![item(&delete_source, 6)];
         let delete_harness = WorkerHarness::recording(delete_state, real_clock());
-        let delete_arc = &delete_harness.shared_operation;
+        let delete_operation = &delete_harness.shared_operation;
         let delete_context = delete_harness.context();
         process_item(&delete_context, &item(&delete_source, 6), &None);
         assert!(!delete_source.exists());
-        assert_eq!(
-            delete_arc.lock().expect("op lock").runtime.completed_items,
-            1
-        );
+        assert_eq!(completed_items(delete_operation), 1);
 
         let source_dir = fixture.path().join("payload");
         std::fs::create_dir_all(&source_dir).expect("source dir");
@@ -429,18 +430,11 @@ mod tests {
         compress_state.destination_dir = archive_path.clone();
         compress_state.items = vec![item(&source_dir, 0)];
         let compress_harness = WorkerHarness::recording(compress_state, real_clock());
-        let compress_arc = &compress_harness.shared_operation;
+        let compress_operation = &compress_harness.shared_operation;
         let compress_context = compress_harness.context();
         process_item(&compress_context, &item(&source_dir, 0), &None);
         assert!(archive_path.exists());
-        assert_eq!(
-            compress_arc
-                .lock()
-                .expect("op lock")
-                .runtime
-                .completed_items,
-            1
-        );
+        assert_eq!(completed_items(compress_operation), 1);
 
         let extract_root = fixture.path().join("extract");
         let mut extract_state = operation_state(OpStatus::Active, &["/"]);
@@ -448,7 +442,7 @@ mod tests {
         extract_state.destination_dir = extract_root.clone();
         extract_state.items = vec![item(&archive_path, 0)];
         let extract_harness = WorkerHarness::recording(extract_state, real_clock());
-        let extract_arc = &extract_harness.shared_operation;
+        let extract_operation = &extract_harness.shared_operation;
         let extract_context = extract_harness.context();
         process_item(&extract_context, &item(&archive_path, 0), &None);
         assert_eq!(
@@ -461,10 +455,7 @@ mod tests {
             .expect("extract"),
             b"payload"
         );
-        assert_eq!(
-            extract_arc.lock().expect("op lock").runtime.completed_items,
-            1
-        );
+        assert_eq!(completed_items(extract_operation), 1);
     }
 
     #[test]

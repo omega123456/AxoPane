@@ -26,7 +26,7 @@ function pane(entries: DirectoryEntry[] = [entry(0), entry(1)]): PaneState {
   return {
     ...usePanesStore.getState().panes.left,
     path: 'C:\\root',
-    entries,
+    entries: entries,
     focusedEntryId: null,
   }
 }

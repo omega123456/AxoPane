@@ -11,7 +11,7 @@ import type { LogFrontendRequest } from '@/lib/types/ipc'
 function captureLogCalls() {
   const calls: LogFrontendRequest[] = []
   ipc.override('log_frontend', (payload) => {
-    calls.push(payload as LogFrontendRequest)
+    calls.push(payload)
     return undefined
   })
   return calls

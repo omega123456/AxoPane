@@ -9,7 +9,7 @@ const FIXTURE_ENTRY_BYTES: u64 = 1;
 const FIXTURE_ENTRY_TYPE: &str = "TXT file";
 
 pub struct TempTree {
-    dir: TempDir,
+    temp_dir: TempDir,
     root: PathBuf,
 }
 
@@ -21,19 +21,19 @@ impl Default for TempTree {
 
 impl TempTree {
     pub fn new() -> Self {
-        let dir = tempdir().expect("temp dir");
-        let root = dir.path().to_path_buf();
-        Self { dir, root }
+        let temp_dir = tempdir().expect("temp dir");
+        let root = temp_dir.path().to_path_buf();
+        Self { temp_dir, root }
     }
 
     pub fn with_root(relative: &str) -> Self {
-        let dir = tempdir().expect("temp dir");
-        let root = dir.path().join(relative);
-        Self { dir, root }
+        let temp_dir = tempdir().expect("temp dir");
+        let root = temp_dir.path().join(relative);
+        Self { temp_dir, root }
     }
 
     pub fn directory(&self) -> &Path {
-        self.dir.path()
+        self.temp_dir.path()
     }
 
     pub fn root(&self) -> &Path {

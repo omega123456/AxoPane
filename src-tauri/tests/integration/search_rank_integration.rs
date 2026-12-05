@@ -193,9 +193,9 @@ fn scored(path: &str, is_dir: bool, modified: Option<u64>) -> Scored {
 
 #[test]
 fn ties_break_on_folders_depth_recency_name_then_path() {
-    let dir = scored("/a/report", true, None);
+    let folder_hit = scored("/a/report", true, None);
     let file_hit = scored("/a/report.txt", false, None);
-    assert_eq!(compare(&dir, &file_hit), Ordering::Less);
+    assert_eq!(compare(&folder_hit, &file_hit), Ordering::Less);
     assert_eq!(
         compare(&scored("/report.md", false, None), &file_hit),
         Ordering::Less

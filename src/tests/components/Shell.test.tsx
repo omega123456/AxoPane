@@ -36,7 +36,7 @@ describe('CommandBar', () => {
   it('toggles the global hidden-files setting through the store action', async () => {
     const user = userEvent.setup()
     const setShowHiddenFiles = vi.fn(() => Promise.resolve())
-    usePanesStore.setState({ showHiddenFiles: false, setShowHiddenFiles })
+    usePanesStore.setState({ showHiddenFiles: false, setShowHiddenFiles: setShowHiddenFiles })
 
     render(<CommandBar theme="light" setTheme={vi.fn()} />)
     const toggle = screen.getByRole('button', { name: /hidden files/i })

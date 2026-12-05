@@ -45,8 +45,8 @@ describe('SizeValue', () => {
         sizeBytes: 2048,
         source: 'index',
         isLowerBound: true,
-        skippedRoots,
-        skippedMore,
+        skippedRoots: skippedRoots,
+        skippedMore: skippedMore,
       }) as const
     usePanesStore.setState({
       sizeStates: {

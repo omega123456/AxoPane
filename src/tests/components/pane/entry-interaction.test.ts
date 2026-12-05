@@ -13,7 +13,7 @@ const FOLDER: DirectoryEntry = directoryEntry('/root/Folder', {
 
 function mouseEvent(button: number) {
   return {
-    button,
+    button: button,
     detail: 2,
     timeStamp: 42,
     preventDefault: vi.fn(),

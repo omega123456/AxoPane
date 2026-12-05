@@ -122,19 +122,19 @@ fn restored_names(snapshot_names: axopane_lib::size::index::names::SavedNames) -
     names
 }
 
-fn put_u32(out: &mut Vec<u8>, value: u32) {
-    out.extend_from_slice(&value.to_le_bytes());
+fn put_u32(buffer: &mut Vec<u8>, value: u32) {
+    buffer.extend_from_slice(&value.to_le_bytes());
 }
 
-fn put_str(out: &mut Vec<u8>, value: &[u8]) {
-    put_u32(out, value.len() as u32);
-    out.extend_from_slice(value);
+fn put_str(buffer: &mut Vec<u8>, value: &[u8]) {
+    put_u32(buffer, value.len() as u32);
+    buffer.extend_from_slice(value);
 }
 
-fn put_ids(out: &mut Vec<u8>, ids: &[u32]) {
-    put_u32(out, ids.len() as u32);
+fn put_ids(buffer: &mut Vec<u8>, ids: &[u32]) {
+    put_u32(buffer, ids.len() as u32);
     for &id in ids {
-        put_u32(out, id);
+        put_u32(buffer, id);
     }
 }
 
@@ -203,52 +203,52 @@ fn crafted() -> Crafted {
 }
 
 impl Crafted {
-    fn put_folder(out: &mut Vec<u8>, folder: &CraftedFolder) {
-        put_u32(out, folder.id);
-        put_u32(out, folder.parent);
-        put_str(out, folder.name);
-        out.extend_from_slice(&5_u64.to_le_bytes());
-        out.push(folder.flags);
-        out.extend_from_slice(&[0; 20]);
-        put_ids(out, &folder.children);
+    fn put_folder(buffer: &mut Vec<u8>, folder: &CraftedFolder) {
+        put_u32(buffer, folder.id);
+        put_u32(buffer, folder.parent);
+        put_str(buffer, folder.name);
+        buffer.extend_from_slice(&5_u64.to_le_bytes());
+        buffer.push(folder.flags);
+        buffer.extend_from_slice(&[0; 20]);
+        put_ids(buffer, &folder.children);
     }
 
-    fn put_patch(out: &mut Vec<u8>, id: u32) {
-        put_u32(out, id);
-        out.extend_from_slice(&[0; 20]);
-        out.extend_from_slice(&[0, 0, 0]);
+    fn put_patch(buffer: &mut Vec<u8>, id: u32) {
+        put_u32(buffer, id);
+        buffer.extend_from_slice(&[0; 20]);
+        buffer.extend_from_slice(&[0, 0, 0]);
     }
 
     fn bytes(&self) -> Vec<u8> {
-        let mut out = b"AXOSIZE\0".to_vec();
-        put_u32(&mut out, self.version);
-        put_str(&mut out, b"uuid");
-        put_str(&mut out, b"build");
-        out.extend_from_slice(&[0; 16]);
-        put_u32(&mut out, self.visited);
-        out.extend([NO_FILE_NAMES, NO_NAMES_PURGE_DUE, NO_FULL_SCAN_RUNNING]);
-        put_u32(&mut out, self.exclusions);
-        put_u32(&mut out, self.segments);
-        put_ids(&mut out, &self.roots);
-        put_u32(&mut out, self.folders.len() as u32);
+        let mut buffer = b"AXOSIZE\0".to_vec();
+        put_u32(&mut buffer, self.version);
+        put_str(&mut buffer, b"uuid");
+        put_str(&mut buffer, b"build");
+        buffer.extend_from_slice(&[0; 16]);
+        put_u32(&mut buffer, self.visited);
+        buffer.extend([NO_FILE_NAMES, NO_NAMES_PURGE_DUE, NO_FULL_SCAN_RUNNING]);
+        put_u32(&mut buffer, self.exclusions);
+        put_u32(&mut buffer, self.segments);
+        put_ids(&mut buffer, &self.roots);
+        put_u32(&mut buffer, self.folders.len() as u32);
         for folder in &self.folders {
-            Self::put_folder(&mut out, folder);
+            Self::put_folder(&mut buffer, folder);
         }
-        put_ids(&mut out, &self.free_slots);
-        put_u32(&mut out, self.patched_ids.len() as u32);
+        put_ids(&mut buffer, &self.free_slots);
+        put_u32(&mut buffer, self.patched_ids.len() as u32);
         for &id in &self.patched_ids {
-            Self::put_patch(&mut out, id);
+            Self::put_patch(&mut buffer, id);
         }
-        put_u32(&mut out, self.dead_ranges.len() as u32);
+        put_u32(&mut buffer, self.dead_ranges.len() as u32);
         for &(start, end) in &self.dead_ranges {
-            put_u32(&mut out, start);
-            put_u32(&mut out, end);
+            put_u32(&mut buffer, start);
+            put_u32(&mut buffer, end);
         }
-        out.extend_from_slice(&self.names);
-        put_u32(&mut out, 0);
-        out.extend_from_slice(&self.trailing);
-        append_checksum_for_tests(&mut out);
-        out
+        buffer.extend_from_slice(&self.names);
+        put_u32(&mut buffer, 0);
+        buffer.extend_from_slice(&self.trailing);
+        append_checksum_for_tests(&mut buffer);
+        buffer
     }
 
     fn decodes(&self) -> bool {
@@ -498,8 +498,8 @@ fn a_manifest_over_a_format_one_tree_segment_takes_the_full_rescan_path() {
 
 #[test]
 fn save_is_atomic_and_load_reads_it_back() {
-    let dir = tempdir().expect("temp dir");
-    let path = dir.path().join("cache").join("size-index.bin");
+    let temp_dir = tempdir().expect("temp dir");
+    let path = temp_dir.path().join("cache").join("size-index.bin");
     let empty = encoded(&FolderSizeTree::default(), &names_store());
     save_encoded(&path, &empty).expect("first save");
     save_encoded(&path, &sample_bytes()).expect("overwrite");
@@ -507,8 +507,8 @@ fn save_is_atomic_and_load_reads_it_back() {
     assert!(!path.with_extension("tmp").exists());
     assert_eq!(load(&path).expect("loads").meta, meta());
 
-    assert!(load(&dir.path().join("missing.bin")).is_none());
-    let blocked = dir.path().join("file");
+    assert!(load(&temp_dir.path().join("missing.bin")).is_none());
+    let blocked = temp_dir.path().join("file");
     fs::write(&blocked, b"x").expect("file");
     assert!(save_encoded(&blocked.join("snap.bin"), &sample_bytes()).is_err());
 }
@@ -649,11 +649,11 @@ fn patches_and_dead_ranges_must_point_into_a_segment() {
 }
 
 fn overlay_names(has_names: u8, packed: &[u8]) -> Vec<u8> {
-    let mut out = 1_u32.to_le_bytes().to_vec();
-    put_u32(&mut out, overlay_id(0));
-    out.push(has_names);
-    put_str(&mut out, packed);
-    out
+    let mut buffer = 1_u32.to_le_bytes().to_vec();
+    put_u32(&mut buffer, overlay_id(0));
+    buffer.push(has_names);
+    put_str(&mut buffer, packed);
+    buffer
 }
 
 #[test]
@@ -697,8 +697,8 @@ fn file_name_presence_and_exclusions_round_trip() {
 
 #[test]
 fn write_temp_leaves_the_target_alone_until_renamed() {
-    let dir = tempdir().expect("temp dir");
-    let path = dir.path().join("cache").join("size-index.bin");
+    let temp_dir = tempdir().expect("temp dir");
+    let path = temp_dir.path().join("cache").join("size-index.bin");
     let empty = encoded(&FolderSizeTree::default(), &names_store());
     save_encoded(&path, &empty).expect("first save");
     let bytes = sample_bytes();

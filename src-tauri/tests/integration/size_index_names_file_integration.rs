@@ -253,11 +253,11 @@ fn crafted_bytes(crafted: &Crafted) -> Vec<u8> {
     }
     let mut covered = header.clone();
     covered.extend_from_slice(&directory);
-    let mut out = header;
-    out.extend_from_slice(&block.bytes);
-    out.extend_from_slice(&directory);
-    out.extend_from_slice(&checksum(&covered).to_le_bytes());
-    out
+    let mut encoded = header;
+    encoded.extend_from_slice(&block.bytes);
+    encoded.extend_from_slice(&directory);
+    encoded.extend_from_slice(&checksum(&covered).to_le_bytes());
+    encoded
 }
 
 fn crafted_opens(crafted: &Crafted) -> bool {

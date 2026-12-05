@@ -152,8 +152,8 @@ impl Default for Harness {
 
 impl Harness {
     pub fn new() -> Self {
-        let dir = tempdir().expect("temp dir");
-        let base = dir.path().canonicalize().expect("canonical temp dir");
+        let temp_dir = tempdir().expect("temp dir");
+        let base = temp_dir.path().canonicalize().expect("canonical temp dir");
         let root = base.join("idx");
         fs::create_dir_all(root.join("a/b")).unwrap();
         fs::create_dir_all(root.join("s")).unwrap();
@@ -167,7 +167,7 @@ impl Harness {
         Self {
             snapshot: base.join("cache").join(SNAPSHOT_FILE),
             protected: vec![root.join("home/Documents")],
-            _dir: dir,
+            _dir: temp_dir,
             roots: vec![root.clone()],
             excluded: Vec::new(),
             root,
@@ -480,8 +480,8 @@ pub fn owned(names: &[&str]) -> Option<Vec<String>> {
     Some(names.iter().map(|name| name.to_string()).collect())
 }
 
-pub fn files_on_disk(dir: &Path) -> Option<Vec<String>> {
-    let mut names: Vec<String> = fs::read_dir(dir)
+pub fn files_on_disk(folder: &Path) -> Option<Vec<String>> {
+    let mut names: Vec<String> = fs::read_dir(folder)
         .expect("fixture folder")
         .map(|entry| entry.expect("entry"))
         .filter(|entry| entry.file_type().expect("type").is_file())

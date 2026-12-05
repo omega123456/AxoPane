@@ -30,7 +30,14 @@ function hit(spec: HitSpec): SearchHit {
 const everything = { backend: 'everything', foldersOnly: false } as const
 
 function windowsPage(items: SearchHit[], total = items.length): SearchPage {
-  return { queryId: 1, offset: 0, total, truncated: false, items, capabilities: everything }
+  return {
+    queryId: 1,
+    offset: 0,
+    total: total,
+    truncated: false,
+    items: items,
+    capabilities: everything,
+  }
 }
 
 /** `report`: a name search across drives. */
@@ -151,7 +158,14 @@ const macFilesAndFolders = { backend: 'macIndex', foldersOnly: false } as const
 const macFoldersOnly = { backend: 'macIndex', foldersOnly: true } as const
 
 function macPage(items: SearchHit[], capabilities: SearchPage['capabilities']): SearchPage {
-  return { queryId: 1, offset: 0, total: items.length, truncated: false, items, capabilities }
+  return {
+    queryId: 1,
+    offset: 0,
+    total: items.length,
+    truncated: false,
+    items: items,
+    capabilities: capabilities,
+  }
 }
 
 /** `photo` on a Mac: files and folders from the file-name index. */

@@ -55,7 +55,7 @@ describe('pane grid geometry', () => {
 })
 
 describe('gridKeyMovement', () => {
-  const plainKey = (key: string) => ({ key, ctrlKey: false, metaKey: false })
+  const plainKey = (key: string) => ({ key: key, ctrlKey: false, metaKey: false })
 
   it('maps navigation keys to grid movements', () => {
     expect(gridKeyMovement(plainKey('ArrowLeft'))).toBe('left')

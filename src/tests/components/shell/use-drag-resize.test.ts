@@ -7,7 +7,7 @@ describe('useDragResize', () => {
   it('resizes relative to the value captured when the drag started', () => {
     const setValue = vi.fn()
     const { result, rerender } = renderHook(
-      (value: number) => useDragResize({ value, stepSize: 10, setValue }),
+      (value: number) => useDragResize({ value: value, stepSize: 10, setValue: setValue }),
       { initialProps: 100 },
     )
 
@@ -20,7 +20,9 @@ describe('useDragResize', () => {
 
   it('steps from the current value by the step size', () => {
     const setValue = vi.fn()
-    const { result } = renderHook(() => useDragResize({ value: 50, stepSize: 16, setValue }))
+    const { result } = renderHook(() =>
+      useDragResize({ value: 50, stepSize: 16, setValue: setValue }),
+    )
 
     result.current.onStep(-2)
 

@@ -58,14 +58,14 @@ describe('favourite drop', () => {
 
   it('moves a dragged favourite to the end of the list', async () => {
     const reorderFavourite = vi.fn(async () => undefined)
-    useConfigStore.setState({ favourites: ['/a', '/b', '/c'], reorderFavourite })
+    useConfigStore.setState({ favourites: ['/a', '/b', '/c'], reorderFavourite: reorderFavourite })
     await dropAtFavouritesEnd({ kind: 'favourite', path: '/a' })
     expect(reorderFavourite).toHaveBeenCalledWith('/a', 3)
   })
 
   it('appends dropped folders in order after the existing favourites', async () => {
     const addFavourite = vi.fn(async () => undefined)
-    useConfigStore.setState({ favourites: ['/a'], addFavourite })
+    useConfigStore.setState({ favourites: ['/a'], addFavourite: addFavourite })
     const drag = fileTransfer([
       { path: '/one', isDir: true },
       { path: '/file', isDir: false },

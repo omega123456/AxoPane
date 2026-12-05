@@ -17,7 +17,7 @@ import { panesData } from './pane-fixtures'
 
 function volume(mountRoot: string): VolumeInfo {
   return {
-    mountRoot,
+    mountRoot: mountRoot,
     label: mountRoot,
     totalBytes: 1,
     freeBytes: 1,
@@ -30,7 +30,7 @@ function node(path: string, overrides: Partial<TreeNodeState> = {}): TreeNodeSta
   return {
     id: path,
     name: path.split('/').at(-1) || path,
-    path,
+    path: path,
     parentPath: null,
     children: [],
     expanded: false,

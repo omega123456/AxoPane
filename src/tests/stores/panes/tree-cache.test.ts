@@ -11,13 +11,13 @@ function node(path: string, lastAccess: number, children: string[] = []): LazyTr
   return {
     id: path,
     name: path,
-    path,
+    path: path,
     parentPath: null,
-    children,
+    children: children,
     expanded: false,
     loaded: true,
     expandability: 'unknown',
-    lastAccess,
+    lastAccess: lastAccess,
   }
 }
 

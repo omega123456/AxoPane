@@ -6,7 +6,7 @@ import {
   jobFlags,
   verb,
 } from '@/lib/queue-format'
-import type { OpKind, OpProgress, OpStatus } from '@/lib/types/ipc'
+import type { OpKind, OpProgress } from '@/lib/types/ipc'
 
 function operationWithKind(kind: OpKind): OpProgress {
   return { kind } as OpProgress
@@ -15,7 +15,7 @@ function operationWithKind(kind: OpKind): OpProgress {
 function jobProgress(overrides: Partial<OpProgress> = {}): OpProgress {
   return {
     kind: 'copy',
-    status: 'active' as OpStatus,
+    status: 'active',
     totalItems: 2,
     completedItems: 0,
     totalBytes: 85_899_345_920,

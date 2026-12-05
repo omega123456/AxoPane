@@ -471,14 +471,14 @@ impl FakeDevices {
     const SECOND_DEVICE: u64 = 2;
     const THIRD_DEVICE: u64 = 3;
 
-    fn device_of(&self, dir: &Path) -> u64 {
-        if dir == Path::new(DATA_VOLUME_PREFIX) {
+    fn device_of(&self, directory: &Path) -> u64 {
+        if directory == Path::new(DATA_VOLUME_PREFIX) {
             return self.data_dev;
         }
-        if dir == self.second {
+        if directory == self.second {
             return Self::SECOND_DEVICE;
         }
-        if dir == self.third {
+        if directory == self.third {
             return Self::THIRD_DEVICE;
         }
         Self::ROOT_DEVICE

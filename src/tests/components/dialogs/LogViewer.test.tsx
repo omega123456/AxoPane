@@ -7,10 +7,10 @@ import type { LogEntry } from '@/lib/types/ipc'
 
 function entry(id: number, level: string, message: string): LogEntry {
   return {
-    id,
-    level,
+    id: id,
+    level: level,
     target: 'file_explorer_lib::test',
-    message,
+    message: message,
     timestamp: '2026-06-30T09:15:04Z',
   }
 }

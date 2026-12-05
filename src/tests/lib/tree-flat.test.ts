@@ -161,8 +161,11 @@ describe('buildTreeFlatModel', () => {
     // drives header, C:\ (a drive with a capacity bar), C:\aa, trash
     expect(offsets).toHaveLength(rows.length + 1)
     expect(offsets[0]).toBe(0)
-    for (let i = 0; i < rows.length; i += 1) {
-      expect(offsets[i + 1] - offsets[i]).toBeCloseTo(treeRowHeight(rows[i]), 5)
+    for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
+      expect(offsets[rowIndex + 1] - offsets[rowIndex]).toBeCloseTo(
+        treeRowHeight(rows[rowIndex]),
+        5,
+      )
     }
     expect(offsets[rows.length]).toBeCloseTo(
       TREE_HEADER_HEIGHT_PX + TREE_DRIVE_ROW_HEIGHT_PX + TREE_ROW_HEIGHT_PX * 2,
@@ -284,7 +287,7 @@ describe('buildTreeFlatModel', () => {
         }),
       ),
     )
-    const fold = { chain, revealedSiblings: new Set<string>(), showHiddenLevels: false }
+    const fold = { chain: chain, revealedSiblings: new Set<string>(), showHiddenLevels: false }
 
     const { rows } = buildTreeFlatModel(treeNodes, volumes, { fold: fold })
 

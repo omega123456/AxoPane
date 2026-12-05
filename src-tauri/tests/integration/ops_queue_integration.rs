@@ -138,13 +138,13 @@ fn run_to_completion(service: &OpsService, spec: TransferSpec<'_>) {
 
 #[test]
 fn copies_files_into_destination_and_completes() {
-    let dir = tempdir().expect("temp dir");
-    let dest = dir.path().join("dest");
+    let temp_dir = tempdir().expect("temp dir");
+    let dest = temp_dir.path().join("dest");
     fs::create_dir(&dest).expect("dest");
-    let item = seed_file(&dir.path().join("alpha.txt"), 32);
+    let item = seed_file(&temp_dir.path().join("alpha.txt"), 32);
 
     let service = OpsService::new(Duration::from_millis(50));
-    service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
+    service.set_volumes(vec![volume(&temp_dir.path().to_string_lossy())]);
 
     run_to_completion(
         &service,
@@ -190,15 +190,15 @@ fn assert_symlink_to(link: &Path, expected_target: &str) {
 #[cfg(unix)]
 #[test]
 fn copying_and_moving_a_folder_preserves_its_symlinks() {
-    let dir = tempdir().expect("temp dir");
-    let source = symlinked_source_tree(dir.path());
-    let copy_destination = dir.path().join("copies");
-    let move_destination = dir.path().join("moves");
+    let temp_dir = tempdir().expect("temp dir");
+    let source = symlinked_source_tree(temp_dir.path());
+    let copy_destination = temp_dir.path().join("copies");
+    let move_destination = temp_dir.path().join("moves");
     fs::create_dir(&copy_destination).expect("copy destination");
     fs::create_dir(&move_destination).expect("move destination");
 
     let service = OpsService::new(Duration::from_millis(50));
-    service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
+    service.set_volumes(vec![volume(&temp_dir.path().to_string_lossy())]);
     let item = unsized_item(&source, "source");
 
     run_to_completion(
@@ -235,14 +235,14 @@ fn copying_and_moving_a_folder_preserves_its_symlinks() {
 
 #[test]
 fn move_removes_source() {
-    let dir = tempdir().expect("temp dir");
-    let dest = dir.path().join("dest");
+    let temp_dir = tempdir().expect("temp dir");
+    let dest = temp_dir.path().join("dest");
     fs::create_dir(&dest).expect("dest");
-    let source = dir.path().join("beta.txt");
+    let source = temp_dir.path().join("beta.txt");
     let item = seed_file(&source, 16);
 
     let service = OpsService::new(Duration::from_millis(50));
-    service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
+    service.set_volumes(vec![volume(&temp_dir.path().to_string_lossy())]);
 
     run_to_completion(
         &service,
@@ -258,15 +258,15 @@ fn move_removes_source() {
 
 #[test]
 fn delete_removes_files_and_directories_through_the_queue() {
-    let dir = tempdir().expect("temp dir");
-    let file = dir.path().join("doomed.txt");
-    let tree = dir.path().join("tree");
+    let temp_dir = tempdir().expect("temp dir");
+    let file = temp_dir.path().join("doomed.txt");
+    let tree = temp_dir.path().join("tree");
     fs::create_dir(&tree).expect("tree");
     fs::write(&file, b"doomed").expect("file");
     fs::write(tree.join("child.txt"), b"child").expect("child");
 
     let service = OpsService::new(Duration::from_millis(50));
-    service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
+    service.set_volumes(vec![volume(&temp_dir.path().to_string_lossy())]);
 
     let id = service.start_op(StartOpRequest {
         kind: OpKind::Delete,
@@ -295,8 +295,8 @@ fn delete_removes_files_and_directories_through_the_queue() {
 
 #[test]
 fn delete_removes_read_only_files_and_directories() {
-    let dir = tempdir().expect("temp dir");
-    let tree = dir.path().join("game");
+    let temp_dir = tempdir().expect("temp dir");
+    let tree = temp_dir.path().join("game");
     let locked_dir = tree.join("Win64");
     let locked_file = tree.join("steam_api64.dll");
     fs::create_dir_all(&locked_dir).expect("locked dir");
@@ -308,7 +308,7 @@ fn delete_removes_read_only_files_and_directories() {
     }
 
     let service = OpsService::new(Duration::from_millis(50));
-    service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
+    service.set_volumes(vec![volume(&temp_dir.path().to_string_lossy())]);
     run_to_completion(
         &service,
         TransferSpec {
@@ -322,8 +322,8 @@ fn delete_removes_read_only_files_and_directories() {
 
 #[test]
 fn delete_directory_progress_is_monotonic_and_coalesced() {
-    let dir = tempdir().expect("temp dir");
-    let tree = dir.path().join("many");
+    let temp_dir = tempdir().expect("temp dir");
+    let tree = temp_dir.path().join("many");
     fs::create_dir(&tree).expect("tree");
     for index in 0..25 {
         fs::write(tree.join(format!("file-{index}.txt")), b"abcd").expect("child");
@@ -378,9 +378,9 @@ fn delete_directory_progress_is_monotonic_and_coalesced() {
 
 #[test]
 fn copy_directory_progress_is_monotonic_and_coalesced() {
-    let dir = tempdir().expect("temp dir");
-    let tree = dir.path().join("many");
-    let dest = dir.path().join("dest");
+    let temp_dir = tempdir().expect("temp dir");
+    let tree = temp_dir.path().join("many");
+    let dest = temp_dir.path().join("dest");
     fs::create_dir(&tree).expect("tree");
     for index in 0..25 {
         fs::write(tree.join(format!("file-{index}.txt")), b"abcd").expect("child");
@@ -449,16 +449,16 @@ fn copy_directory_progress_is_monotonic_and_coalesced() {
 
 #[test]
 fn archive_jobs_compress_and_extract_through_the_queue() {
-    let dir = tempdir().expect("temp dir");
-    let archive_dir = dir.path().join("archives");
-    let extract_dir = dir.path().join("extracted");
+    let temp_dir = tempdir().expect("temp dir");
+    let archive_dir = temp_dir.path().join("archives");
+    let extract_dir = temp_dir.path().join("extracted");
     fs::create_dir(&archive_dir).expect("archive dir");
-    let source = dir.path().join("payload");
+    let source = temp_dir.path().join("payload");
     fs::create_dir(&source).expect("source dir");
     fs::write(source.join("inside.txt"), b"queued archive").expect("source");
 
     let service = OpsService::new(Duration::from_secs(5));
-    service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
+    service.set_volumes(vec![volume(&temp_dir.path().to_string_lossy())]);
 
     let compress_id = service.start_op(StartOpRequest {
         kind: OpKind::Compress,
@@ -508,11 +508,11 @@ fn archive_jobs_compress_and_extract_through_the_queue() {
 
 #[test]
 fn archive_round_trip_preserves_permissions_and_links() {
-    let dir = tempdir().expect("temp dir");
-    let archive_dir = dir.path().join("archives");
-    let extract_dir = dir.path().join("extracted");
+    let temp_dir = tempdir().expect("temp dir");
+    let archive_dir = temp_dir.path().join("archives");
+    let extract_dir = temp_dir.path().join("extracted");
     fs::create_dir(&archive_dir).expect("archive dir");
-    let source = dir.path().join("payload");
+    let source = temp_dir.path().join("payload");
     fs::create_dir(&source).expect("source dir");
     let locked = source.join("locked.txt");
     fs::write(&locked, b"locked").expect("locked");
@@ -530,7 +530,7 @@ fn archive_round_trip_preserves_permissions_and_links() {
     }
 
     let service = OpsService::new(Duration::from_secs(5));
-    service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
+    service.set_volumes(vec![volume(&temp_dir.path().to_string_lossy())]);
     let archive_path = archive_dir.join("payload.zip");
     run_to_completion(
         &service,
@@ -549,8 +549,8 @@ fn archive_round_trip_preserves_permissions_and_links() {
         },
     );
 
-    let out = extract_dir.join("payload");
-    let extracted_locked = out.join("locked.txt");
+    let extracted_root = extract_dir.join("payload");
+    let extracted_locked = extracted_root.join("locked.txt");
     assert!(
         fs::metadata(&extracted_locked)
             .unwrap()
@@ -561,10 +561,10 @@ fn archive_round_trip_preserves_permissions_and_links() {
     {
         use std::os::unix::fs::PermissionsExt;
         let mode = |path: &Path| fs::symlink_metadata(path).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode(&out.join("run.sh")), 0o750);
-        assert_eq!(mode(&out), mode(&source));
+        assert_eq!(mode(&extracted_root.join("run.sh")), 0o750);
+        assert_eq!(mode(&extracted_root), mode(&source));
         assert_eq!(
-            fs::read_link(out.join("link")).unwrap(),
+            fs::read_link(extracted_root.join("link")).unwrap(),
             Path::new("run.sh")
         );
     }
@@ -576,16 +576,16 @@ fn archive_round_trip_preserves_permissions_and_links() {
 
 #[test]
 fn archive_jobs_share_the_same_volume_lock_as_transfers() {
-    let dir = tempdir().expect("temp dir");
-    let archive_dir = dir.path().join("archives");
+    let temp_dir = tempdir().expect("temp dir");
+    let archive_dir = temp_dir.path().join("archives");
     fs::create_dir(&archive_dir).expect("archive dir");
-    let source = dir.path().join("payload.txt");
+    let source = temp_dir.path().join("payload.txt");
     fs::write(&source, b"queued archive").expect("source");
 
     let service = OpsService::new(Duration::from_secs(30));
-    service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
+    service.set_volumes(vec![volume(&temp_dir.path().to_string_lossy())]);
 
-    let blocker = parking_op(&service, &dir.path().join("blocker"));
+    let blocker = parking_op(&service, &temp_dir.path().join("blocker"));
     wait_for(&service, &blocker, |progress| {
         progress.status == OpStatus::Conflict
     });
@@ -616,11 +616,11 @@ fn archive_jobs_share_the_same_volume_lock_as_transfers() {
 
 /// Build an op whose single item conflicts with a pre-existing destination file,
 /// so the op deterministically parks in `Conflict` (and thus stays "in flight").
-fn parking_op(service: &OpsService, dir: &Path) -> String {
-    let dest = dir.join("dest");
+fn parking_op(service: &OpsService, root: &Path) -> String {
+    let dest = root.join("dest");
     fs::create_dir_all(&dest).expect("dest");
     let name = "park.txt";
-    let source = dir.join(name);
+    let source = root.join(name);
     fs::write(&source, b"incoming").expect("source");
     fs::write(dest.join(name), b"existing").expect("existing");
     start_copy(
@@ -665,13 +665,13 @@ fn jobs_on_disjoint_volumes_run_in_parallel() {
 
 #[test]
 fn jobs_sharing_a_volume_do_not_park_simultaneously() {
-    let dir = tempdir().expect("temp dir");
+    let temp_dir = tempdir().expect("temp dir");
 
     let service = OpsService::new(Duration::from_secs(30));
-    service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
+    service.set_volumes(vec![volume(&temp_dir.path().to_string_lossy())]);
 
-    let id_a = parking_op(&service, &dir.path().join("a"));
-    let id_b = parking_op(&service, &dir.path().join("b"));
+    let id_a = parking_op(&service, &temp_dir.path().join("a"));
+    let id_b = parking_op(&service, &temp_dir.path().join("b"));
 
     // Volumes are derived from the shared temp-dir root, so both ops share a
     // volume: the first parks in Conflict while the second stays Pending.
@@ -696,12 +696,12 @@ fn jobs_sharing_a_volume_do_not_park_simultaneously() {
 
 #[test]
 fn conflict_pauses_only_its_job() {
-    let dir = tempdir().expect("temp dir");
-    let dest = dir.path().join("dest");
+    let temp_dir = tempdir().expect("temp dir");
+    let dest = temp_dir.path().join("dest");
     fs::create_dir(&dest).expect("dest");
 
     // Pre-create a destination file to force a conflict on the conflicting op.
-    let source_conflict = dir.path().join("dup.txt");
+    let source_conflict = temp_dir.path().join("dup.txt");
     fs::write(&source_conflict, b"new-content").expect("source");
     fs::write(dest.join("dup.txt"), b"old-content").expect("existing dest");
 
@@ -713,7 +713,7 @@ fn conflict_pauses_only_its_job() {
 
     let service = OpsService::new(Duration::from_secs(30));
     service.set_volumes(vec![
-        volume(&dir.path().to_string_lossy()),
+        volume(&temp_dir.path().to_string_lossy()),
         volume(&dir_b.path().to_string_lossy()),
     ]);
 
@@ -743,15 +743,15 @@ fn conflict_pauses_only_its_job() {
 
 #[test]
 fn skip_resolution_leaves_existing_file() {
-    let dir = tempdir().expect("temp dir");
-    let dest = dir.path().join("dest");
+    let temp_dir = tempdir().expect("temp dir");
+    let dest = temp_dir.path().join("dest");
     fs::create_dir(&dest).expect("dest");
-    let source = dir.path().join("keep.txt");
+    let source = temp_dir.path().join("keep.txt");
     fs::write(&source, b"incoming").expect("source");
     fs::write(dest.join("keep.txt"), b"original").expect("existing");
 
     let service = OpsService::new(Duration::from_secs(30));
-    service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
+    service.set_volumes(vec![volume(&temp_dir.path().to_string_lossy())]);
 
     let id = start_copy(
         &service,
@@ -774,15 +774,15 @@ fn skip_resolution_leaves_existing_file() {
 
 #[test]
 fn rename_resolution_writes_a_new_name() {
-    let dir = tempdir().expect("temp dir");
-    let dest = dir.path().join("dest");
+    let temp_dir = tempdir().expect("temp dir");
+    let dest = temp_dir.path().join("dest");
     fs::create_dir(&dest).expect("dest");
-    let source = dir.path().join("photo.png");
+    let source = temp_dir.path().join("photo.png");
     fs::write(&source, b"fresh").expect("source");
     fs::write(dest.join("photo.png"), b"existing").expect("existing");
 
     let service = OpsService::new(Duration::from_secs(30));
-    service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
+    service.set_volumes(vec![volume(&temp_dir.path().to_string_lossy())]);
 
     let id = start_copy(
         &service,
@@ -806,18 +806,18 @@ fn rename_resolution_writes_a_new_name() {
 
 #[test]
 fn cancel_keeps_already_copied_files() {
-    let dir = tempdir().expect("temp dir");
-    let dest = dir.path().join("dest");
+    let temp_dir = tempdir().expect("temp dir");
+    let dest = temp_dir.path().join("dest");
     fs::create_dir(&dest).expect("dest");
 
     // First item conflicts so the op parks before copying anything; we cancel
     // while parked, then assert the op is cancelled and nothing was destroyed.
-    let already = dir.path().join("already.txt");
+    let already = temp_dir.path().join("already.txt");
     fs::write(&already, b"copied-content").expect("already");
     fs::write(dest.join("already.txt"), b"existing").expect("existing");
 
     let service = OpsService::new(Duration::from_secs(30));
-    service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
+    service.set_volumes(vec![volume(&temp_dir.path().to_string_lossy())]);
 
     let id = start_copy(
         &service,
@@ -845,11 +845,11 @@ fn cancel_keeps_already_copied_files() {
 
 #[test]
 fn skip_advances_one_paused_item_and_keeps_the_job_paused() {
-    let dir = tempdir().expect("temp dir");
-    let dest = dir.path().join("dest");
+    let temp_dir = tempdir().expect("temp dir");
+    let dest = temp_dir.path().join("dest");
     fs::create_dir(&dest).expect("dest");
-    let first = seed_file(&dir.path().join("first.txt"), 4);
-    let second = seed_file(&dir.path().join("second.txt"), 6);
+    let first = seed_file(&temp_dir.path().join("first.txt"), 4);
+    let second = seed_file(&temp_dir.path().join("second.txt"), 6);
 
     let service = Arc::new(OpsService::new(Duration::from_secs(30)));
     let state = pending_transfer_state(
@@ -908,13 +908,13 @@ fn cancelling_an_active_job_is_visible_immediately() {
 
 #[test]
 fn completed_jobs_auto_remove_after_retention() {
-    let dir = tempdir().expect("temp dir");
-    let dest = dir.path().join("dest");
+    let temp_dir = tempdir().expect("temp dir");
+    let dest = temp_dir.path().join("dest");
     fs::create_dir(&dest).expect("dest");
-    let item = seed_file(&dir.path().join("gone.txt"), 4);
+    let item = seed_file(&temp_dir.path().join("gone.txt"), 4);
 
     let service = OpsService::new(Duration::from_millis(60));
-    service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
+    service.set_volumes(vec![volume(&temp_dir.path().to_string_lossy())]);
 
     let removed_ids: Arc<std::sync::Mutex<Vec<String>>> =
         Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -934,9 +934,9 @@ fn completed_jobs_auto_remove_after_retention() {
 
 #[test]
 fn cancelled_jobs_auto_remove_after_retention() {
-    let dir = tempdir().expect("temp dir");
+    let temp_dir = tempdir().expect("temp dir");
     let service = OpsService::new(Duration::from_millis(60));
-    service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
+    service.set_volumes(vec![volume(&temp_dir.path().to_string_lossy())]);
 
     let removed_ids: Arc<std::sync::Mutex<Vec<String>>> =
         Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -948,12 +948,12 @@ fn cancelled_jobs_auto_remove_after_retention() {
             .push(operation_id);
     }));
 
-    let blocker = parking_op(&service, &dir.path().join("a"));
+    let blocker = parking_op(&service, &temp_dir.path().join("a"));
     wait_for(&service, &blocker, |progress| {
         progress.status == OpStatus::Conflict
     });
 
-    let pending = parking_op(&service, &dir.path().join("b"));
+    let pending = parking_op(&service, &temp_dir.path().join("b"));
     wait_for(&service, &pending, |progress| {
         progress.status == OpStatus::Pending
     });
@@ -971,14 +971,14 @@ fn cancelled_jobs_auto_remove_after_retention() {
 
 #[test]
 fn failed_jobs_persist_and_can_retry() {
-    let dir = tempdir().expect("temp dir");
-    let dest = dir.path().join("dest");
+    let temp_dir = tempdir().expect("temp dir");
+    let dest = temp_dir.path().join("dest");
     fs::create_dir(&dest).expect("dest");
 
     // Missing source path -> copy fails -> op stays Failed.
-    let missing = dir.path().join("missing.txt");
+    let missing = temp_dir.path().join("missing.txt");
     let service = OpsService::new(Duration::from_millis(40));
-    service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
+    service.set_volumes(vec![volume(&temp_dir.path().to_string_lossy())]);
 
     let id = start_copy(
         &service,
@@ -1006,7 +1006,7 @@ fn failed_jobs_persist_and_can_retry() {
     assert!(failure.contains(missing.to_string_lossy().as_ref()));
     assert!(failure.contains(dest.join("missing.txt").to_string_lossy().as_ref()));
 
-    let later_source = dir.path().join("later.txt");
+    let later_source = temp_dir.path().join("later.txt");
     let later = start_copy(&service, &dest, vec![seed_file(&later_source, 1)]);
     wait_until(
         WAIT_TIMEOUT,
@@ -1037,16 +1037,16 @@ fn failed_jobs_persist_and_can_retry() {
 
 #[test]
 fn pending_jobs_can_be_reordered() {
-    let dir = tempdir().expect("temp dir");
-    let dest = dir.path().join("dest");
+    let temp_dir = tempdir().expect("temp dir");
+    let dest = temp_dir.path().join("dest");
     fs::create_dir(&dest).expect("dest");
 
     // All three ops share one volume so two stay pending behind the running one.
     let service = OpsService::new(Duration::from_secs(30));
-    service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
+    service.set_volumes(vec![volume(&temp_dir.path().to_string_lossy())]);
 
     // A blocking op that parks on a conflict, keeping the volume busy.
-    let blocker_src = dir.path().join("blocker.txt");
+    let blocker_src = temp_dir.path().join("blocker.txt");
     fs::write(&blocker_src, b"x").expect("blocker");
     fs::write(dest.join("blocker.txt"), b"y").expect("existing");
     let blocker = start_copy(
@@ -1062,22 +1062,24 @@ fn pending_jobs_can_be_reordered() {
         progress.status == OpStatus::Conflict
     });
 
-    let item1 = seed_file(&dir.path().join("first.txt"), 4);
-    let item2 = seed_file(&dir.path().join("second.txt"), 4);
-    let id1 = start_copy(&service, &dest, vec![item1]);
-    let id2 = start_copy(&service, &dest, vec![item2]);
+    let first_item = seed_file(&temp_dir.path().join("first.txt"), 4);
+    let second_item = seed_file(&temp_dir.path().join("second.txt"), 4);
+    let first_op_id = start_copy(&service, &dest, vec![first_item]);
+    let second_op_id = start_copy(&service, &dest, vec![second_item]);
 
-    // Reorder pending so id2 comes before id1.
-    service.reorder_ops(&[id2.clone(), id1.clone()]);
+    service.reorder_ops(&[second_op_id.clone(), first_op_id.clone()]);
 
     let snapshot = service.snapshot();
     let order: Vec<String> = snapshot
         .iter()
         .map(|snapshot| snapshot.progress.operation_id.clone())
         .collect();
-    let pos1 = order.iter().position(|id| id == &id1).unwrap();
-    let pos2 = order.iter().position(|id| id == &id2).unwrap();
-    assert!(pos2 < pos1, "reorder should move id2 ahead of id1");
+    let first_position = order.iter().position(|id| id == &first_op_id).unwrap();
+    let second_position = order.iter().position(|id| id == &second_op_id).unwrap();
+    assert!(
+        second_position < first_position,
+        "reorder should move second op ahead of first op"
+    );
 
     // Clean up: resolve blocker so threads finish.
     service.resolve_conflict(&blocker, skip_decision());
@@ -1085,22 +1087,22 @@ fn pending_jobs_can_be_reordered() {
 
 #[test]
 fn has_unfinished_work_reflects_active_and_pending() {
-    let dir = tempdir().expect("temp dir");
-    let dest = dir.path().join("dest");
+    let temp_dir = tempdir().expect("temp dir");
+    let dest = temp_dir.path().join("dest");
     fs::create_dir(&dest).expect("dest");
-    let src = dir.path().join("u.txt");
-    fs::write(&src, b"z").expect("src");
+    let source_file = temp_dir.path().join("u.txt");
+    fs::write(&source_file, b"z").expect("source file");
     fs::write(dest.join("u.txt"), b"w").expect("existing");
 
     let service = OpsService::new(Duration::from_secs(30));
-    service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
+    service.set_volumes(vec![volume(&temp_dir.path().to_string_lossy())]);
     assert!(!service.has_unfinished_work());
 
     let id = start_copy(
         &service,
         &dest,
         vec![OpItem {
-            source_path: src.to_string_lossy().into_owned(),
+            source_path: source_file.to_string_lossy().into_owned(),
             name: "u.txt".to_string(),
             size_bytes: 1,
         }],
@@ -1116,18 +1118,21 @@ fn has_unfinished_work_reflects_active_and_pending() {
 
 #[test]
 fn pause_and_resume_transitions_status() {
-    let dir = tempdir().expect("temp dir");
-    let dest = dir.path().join("dest");
+    let temp_dir = tempdir().expect("temp dir");
+    let dest = temp_dir.path().join("dest");
     fs::create_dir(&dest).expect("dest");
     // Conflict keeps the op alive in a non-active state we can poke; but pause
     // applies to Active ops. Use a larger op and pause immediately.
     let mut items = Vec::new();
     for index in 0..6 {
-        items.push(seed_file(&dir.path().join(format!("p-{index}.txt")), 256));
+        items.push(seed_file(
+            &temp_dir.path().join(format!("p-{index}.txt")),
+            256,
+        ));
     }
 
     let service = OpsService::new(Duration::from_secs(30));
-    service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
+    service.set_volumes(vec![volume(&temp_dir.path().to_string_lossy())]);
     let id = start_copy(&service, &dest, items);
 
     // It may finish very fast; pausing a finished op is a no-op, which is fine.
@@ -1138,18 +1143,18 @@ fn pause_and_resume_transitions_status() {
 
 #[test]
 fn copies_a_directory_tree() {
-    let dir = tempdir().expect("temp dir");
-    let dest = dir.path().join("dest");
+    let temp_dir = tempdir().expect("temp dir");
+    let dest = temp_dir.path().join("dest");
     fs::create_dir(&dest).expect("dest");
 
-    let source = dir.path().join("tree");
+    let source = temp_dir.path().join("tree");
     fs::create_dir(&source).expect("tree");
     fs::create_dir(source.join("nested")).expect("nested");
     fs::write(source.join("top.txt"), b"top").expect("top");
     fs::write(source.join("nested").join("deep.txt"), b"deep").expect("deep");
 
     let service = OpsService::new(Duration::from_millis(50));
-    service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
+    service.set_volumes(vec![volume(&temp_dir.path().to_string_lossy())]);
     let id = start_copy(
         &service,
         &dest,
@@ -1170,11 +1175,11 @@ fn copies_a_directory_tree() {
 
 #[test]
 fn measures_directory_byte_total_when_size_is_unknown() {
-    let dir = tempdir().expect("temp dir");
-    let dest = dir.path().join("dest");
+    let temp_dir = tempdir().expect("temp dir");
+    let dest = temp_dir.path().join("dest");
     fs::create_dir(&dest).expect("dest");
 
-    let source = dir.path().join("tree");
+    let source = temp_dir.path().join("tree");
     fs::create_dir(&source).expect("tree");
     fs::create_dir(source.join("nested")).expect("nested");
     fs::write(source.join("a.bin"), vec![0_u8; 100]).expect("a");
@@ -1182,7 +1187,7 @@ fn measures_directory_byte_total_when_size_is_unknown() {
 
     // Keep the completed op in the queue long enough to inspect its final totals.
     let service = OpsService::new(Duration::from_secs(5));
-    service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
+    service.set_volumes(vec![volume(&temp_dir.path().to_string_lossy())]);
     let id = start_copy(
         &service,
         &dest,
@@ -1211,14 +1216,14 @@ fn measures_directory_byte_total_when_size_is_unknown() {
 
 #[test]
 fn rejects_copying_a_directory_into_its_own_descendant() {
-    let dir = tempdir().expect("temp dir");
-    let source = dir.path().join("tree");
+    let temp_dir = tempdir().expect("temp dir");
+    let source = temp_dir.path().join("tree");
     let nested_dest = source.join("nested");
     fs::create_dir_all(&nested_dest).expect("nested dest");
     fs::write(source.join("top.txt"), b"top").expect("top");
 
     let service = OpsService::new(Duration::from_millis(50));
-    service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
+    service.set_volumes(vec![volume(&temp_dir.path().to_string_lossy())]);
     let id = start_copy(
         &service,
         &nested_dest,
@@ -1249,18 +1254,18 @@ fn rejects_copying_a_directory_into_its_own_descendant() {
 
 #[test]
 fn cancelling_a_pending_op_marks_it_cancelled_immediately() {
-    let dir = tempdir().expect("temp dir");
+    let temp_dir = tempdir().expect("temp dir");
 
     let service = OpsService::new(Duration::from_secs(30));
-    service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
+    service.set_volumes(vec![volume(&temp_dir.path().to_string_lossy())]);
 
-    let blocker = parking_op(&service, &dir.path().join("a"));
+    let blocker = parking_op(&service, &temp_dir.path().join("a"));
     wait_for(&service, &blocker, |progress| {
         progress.status == OpStatus::Conflict
     });
 
     // A second op on the same volume stays Pending; cancelling it is immediate.
-    let pending = parking_op(&service, &dir.path().join("b"));
+    let pending = parking_op(&service, &temp_dir.path().join("b"));
     let snapshot = service
         .snapshot()
         .into_iter()
@@ -1280,11 +1285,11 @@ fn cancelling_a_pending_op_marks_it_cancelled_immediately() {
 
 #[test]
 fn emits_incremental_current_file_progress() {
-    let dir = tempdir().expect("temp dir");
-    let dest = dir.path().join("dest");
+    let temp_dir = tempdir().expect("temp dir");
+    let dest = temp_dir.path().join("dest");
     fs::create_dir(&dest).expect("dest");
 
-    let source = dir.path().join("large.bin");
+    let source = temp_dir.path().join("large.bin");
     let bytes = vec![3_u8; 3 * 1024 * 1024];
     fs::write(&source, bytes).expect("source");
 
@@ -1299,7 +1304,7 @@ fn emits_incremental_current_file_progress() {
     // deterministically force intermediate emissions open instead of racing
     // the throttle.
     service.set_instant_now_for_tests(ever_advancing_clock(Duration::from_millis(150)));
-    service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
+    service.set_volumes(vec![volume(&temp_dir.path().to_string_lossy())]);
     service.set_progress_emitter(Arc::new(move |progress| {
         events_clone.lock().expect("events lock").push(progress);
     }));
@@ -1330,17 +1335,20 @@ fn emits_incremental_current_file_progress() {
 
 #[test]
 fn snapshot_progress_reports_percent_and_rate() {
-    let dir = tempdir().expect("temp dir");
-    let dest = dir.path().join("dest");
+    let temp_dir = tempdir().expect("temp dir");
+    let dest = temp_dir.path().join("dest");
     fs::create_dir(&dest).expect("dest");
 
     let mut items = Vec::new();
     for index in 0..4 {
-        items.push(seed_file(&dir.path().join(format!("n-{index}.bin")), 4096));
+        items.push(seed_file(
+            &temp_dir.path().join(format!("n-{index}.bin")),
+            4096,
+        ));
     }
 
     let service = OpsService::new(Duration::from_secs(30));
-    service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
+    service.set_volumes(vec![volume(&temp_dir.path().to_string_lossy())]);
     let id = start_copy(&service, &dest, items);
 
     wait_for_completion(&service, &id);
@@ -1355,11 +1363,11 @@ fn snapshot_progress_reports_percent_and_rate() {
 }
 
 fn events_for_mid_copy_rate(rate_window: Duration) -> Vec<OpProgress> {
-    let dir = tempdir().expect("temp dir");
-    let dest = dir.path().join("dest");
+    let temp_dir = tempdir().expect("temp dir");
+    let dest = temp_dir.path().join("dest");
     fs::create_dir(&dest).expect("dest");
 
-    let source = dir.path().join("large.bin");
+    let source = temp_dir.path().join("large.bin");
     let bytes = vec![5_u8; 3 * 1024 * 1024];
     fs::write(&source, bytes).expect("source");
 
@@ -1371,7 +1379,7 @@ fn events_for_mid_copy_rate(rate_window: Duration) -> Vec<OpProgress> {
     // transfer throttle needs a deterministically-advancing clock to reliably
     // surface a mid-copy snapshot instead of racing a real clock.
     service.set_instant_now_for_tests(ever_advancing_clock(Duration::from_millis(150)));
-    service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
+    service.set_volumes(vec![volume(&temp_dir.path().to_string_lossy())]);
     service.set_progress_emitter(Arc::new(move |progress| {
         events_clone.lock().expect("events lock").push(progress);
     }));
@@ -1406,11 +1414,11 @@ fn mid_copy_active_snapshot_reports_positive_instantaneous_rate() {
 
 #[test]
 fn zero_rate_window_recomputes_each_chunk() {
-    let dir = tempdir().expect("temp dir");
-    let dest = dir.path().join("dest");
+    let temp_dir = tempdir().expect("temp dir");
+    let dest = temp_dir.path().join("dest");
     fs::create_dir(&dest).expect("dest");
 
-    let source = dir.path().join("large.bin");
+    let source = temp_dir.path().join("large.bin");
     let bytes = vec![9_u8; 3 * 1024 * 1024];
     fs::write(&source, bytes).expect("source");
 
@@ -1437,7 +1445,7 @@ fn zero_rate_window_recomputes_each_chunk() {
     service.set_instant_now_for_tests(Arc::new(deterministic_instants(&[
         0, 0, 0, 0, 10, 200, 220, 350, 400, 420, 430, 440, 450,
     ])));
-    service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
+    service.set_volumes(vec![volume(&temp_dir.path().to_string_lossy())]);
     service.set_progress_emitter(Arc::new(move |progress| {
         events_clone.lock().expect("events lock").push(progress);
     }));
@@ -1474,11 +1482,11 @@ fn zero_rate_window_recomputes_each_chunk() {
 
 #[test]
 fn large_rate_window_holds_prior_rate_between_chunks() {
-    let dir = tempdir().expect("temp dir");
-    let dest = dir.path().join("dest");
+    let temp_dir = tempdir().expect("temp dir");
+    let dest = temp_dir.path().join("dest");
     fs::create_dir(&dest).expect("dest");
 
-    let source = dir.path().join("large.bin");
+    let source = temp_dir.path().join("large.bin");
     let bytes = vec![7_u8; 3 * 1024 * 1024];
     fs::write(&source, bytes).expect("source");
 
@@ -1497,7 +1505,7 @@ fn large_rate_window_holds_prior_rate_between_chunks() {
     service.set_instant_now_for_tests(Arc::new(deterministic_instants(&[
         0, 0, 0, 0, 10, 200, 220, 350, 400, 420, 430, 440, 450,
     ])));
-    service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
+    service.set_volumes(vec![volume(&temp_dir.path().to_string_lossy())]);
     service.set_progress_emitter(Arc::new(move |progress| {
         events_clone.lock().expect("events lock").push(progress);
     }));
@@ -1534,15 +1542,15 @@ fn large_rate_window_holds_prior_rate_between_chunks() {
 
 #[test]
 fn reorder_ignores_unknown_and_non_pending_ids() {
-    let dir = tempdir().expect("temp dir");
+    let temp_dir = tempdir().expect("temp dir");
     let service = OpsService::new(Duration::from_secs(30));
-    service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
+    service.set_volumes(vec![volume(&temp_dir.path().to_string_lossy())]);
 
-    let blocker = parking_op(&service, &dir.path().join("a"));
+    let blocker = parking_op(&service, &temp_dir.path().join("a"));
     wait_for(&service, &blocker, |progress| {
         progress.status == OpStatus::Conflict
     });
-    let pending = parking_op(&service, &dir.path().join("b"));
+    let pending = parking_op(&service, &temp_dir.path().join("b"));
 
     // Unknown ids and the active blocker id are ignored; pending order is stable.
     service.reorder_ops(&["does-not-exist".to_string(), blocker.clone()]);
@@ -1564,15 +1572,15 @@ fn reorder_ignores_unknown_and_non_pending_ids() {
 
 #[test]
 fn rename_with_explicit_target_uses_given_name() {
-    let dir = tempdir().expect("temp dir");
-    let dest = dir.path().join("dest");
+    let temp_dir = tempdir().expect("temp dir");
+    let dest = temp_dir.path().join("dest");
     fs::create_dir(&dest).expect("dest");
-    let source = dir.path().join("doc");
+    let source = temp_dir.path().join("doc");
     fs::write(&source, b"body").expect("source");
     fs::write(dest.join("doc"), b"old").expect("existing");
 
     let service = OpsService::new(Duration::from_secs(30));
-    service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
+    service.set_volumes(vec![volume(&temp_dir.path().to_string_lossy())]);
     let id = start_copy(
         &service,
         &dest,
@@ -1600,21 +1608,21 @@ fn rename_with_explicit_target_uses_given_name() {
 
 #[test]
 fn pause_during_active_copy_halts_then_resumes() {
-    let dir = tempdir().expect("temp dir");
-    let dest = dir.path().join("dest");
+    let temp_dir = tempdir().expect("temp dir");
+    let dest = temp_dir.path().join("dest");
     fs::create_dir(&dest).expect("dest");
 
     // Many sizable items so the copy is in flight long enough to pause.
     let mut items = Vec::new();
     for index in 0..200 {
         items.push(seed_file(
-            &dir.path().join(format!("big-{index}.bin")),
+            &temp_dir.path().join(format!("big-{index}.bin")),
             65_536,
         ));
     }
 
     let service = OpsService::new(Duration::from_secs(30));
-    service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
+    service.set_volumes(vec![volume(&temp_dir.path().to_string_lossy())]);
     let id = start_copy(&service, &dest, items);
 
     let settled_status = wait_for_value(WAIT_TIMEOUT, "the copy to pause or finish", || {
@@ -1670,10 +1678,10 @@ fn cross_volume_move_copies_then_deletes_source() {
 #[test]
 fn operates_without_a_matching_volume_table() {
     // No volumes registered: the engine derives a root from the path itself.
-    let dir = tempdir().expect("temp dir");
-    let dest = dir.path().join("dest");
+    let temp_dir = tempdir().expect("temp dir");
+    let dest = temp_dir.path().join("dest");
     fs::create_dir(&dest).expect("dest");
-    let item = seed_file(&dir.path().join("orphan.txt"), 12);
+    let item = seed_file(&temp_dir.path().join("orphan.txt"), 12);
 
     let progress_seen = Arc::new(AtomicBool::new(false));
     let progress_clone = progress_seen.clone();
@@ -1693,15 +1701,15 @@ fn operates_without_a_matching_volume_table() {
 
 #[test]
 fn auto_rename_handles_extensionless_names() {
-    let dir = tempdir().expect("temp dir");
-    let dest = dir.path().join("dest");
+    let temp_dir = tempdir().expect("temp dir");
+    let dest = temp_dir.path().join("dest");
     fs::create_dir(&dest).expect("dest");
-    let source = dir.path().join("Makefile");
+    let source = temp_dir.path().join("Makefile");
     fs::write(&source, b"all:").expect("source");
     fs::write(dest.join("Makefile"), b"old").expect("existing");
 
     let service = OpsService::new(Duration::from_secs(30));
-    service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
+    service.set_volumes(vec![volume(&temp_dir.path().to_string_lossy())]);
     let id = start_copy(
         &service,
         &dest,
@@ -1736,14 +1744,14 @@ fn unknown_ids_are_no_ops() {
 
 #[test]
 fn apply_to_all_reuses_resolution_for_later_conflicts() {
-    let dir = tempdir().expect("temp dir");
-    let dest = dir.path().join("dest");
+    let temp_dir = tempdir().expect("temp dir");
+    let dest = temp_dir.path().join("dest");
     fs::create_dir(&dest).expect("dest");
 
     let mut items = Vec::new();
     for index in 0..2 {
         let name = format!("dup-{index}.txt");
-        let source = dir.path().join(&name);
+        let source = temp_dir.path().join(&name);
         fs::write(&source, b"new").expect("source");
         fs::write(dest.join(&name), b"old").expect("existing");
         items.push(OpItem {
@@ -1754,7 +1762,7 @@ fn apply_to_all_reuses_resolution_for_later_conflicts() {
     }
 
     let service = OpsService::new(Duration::from_secs(30));
-    service.set_volumes(vec![volume(&dir.path().to_string_lossy())]);
+    service.set_volumes(vec![volume(&temp_dir.path().to_string_lossy())]);
     let id = start_copy(&service, &dest, items);
 
     wait_for(&service, &id, |progress| {

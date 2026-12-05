@@ -7,7 +7,7 @@ function node(path: string, overrides: Partial<TreeNodeState> = {}): TreeNodeSta
   return {
     id: path,
     name: path.split('/').at(-1) || path,
-    path,
+    path: path,
     parentPath: null,
     children: [],
     expanded: false,
@@ -35,13 +35,13 @@ describe('tree dir patch', () => {
         { path: '/root/.hidden', entry: directoryEntry('/root/.hidden', { isHidden: true }) },
       ],
     }
-    const next = applyTreeDirPatch({ treeNodes, showHiddenFiles: false }, event)
+    const next = applyTreeDirPatch({ treeNodes: treeNodes, showHiddenFiles: false }, event)
     expect(next?.['/root'].children).toEqual(['/root/alpha', '/root/zeta'])
     expect(next?.['/root/old']).toBeUndefined()
     expect(next?.['/root/old/deep']).toBeUndefined()
 
     const fileOnly = { ...event, removed: [], changed: [event.changed[2]] }
-    expect(applyTreeDirPatch({ treeNodes, showHiddenFiles: false }, fileOnly)).toBeNull()
+    expect(applyTreeDirPatch({ treeNodes: treeNodes, showHiddenFiles: false }, fileOnly)).toBeNull()
     const unloaded = { '/root': node('/root') }
     expect(applyTreeDirPatch({ treeNodes: unloaded, showHiddenFiles: false }, event)).toBeNull()
     expect(applyTreeDirPatch({ treeNodes: {}, showHiddenFiles: false }, event)).toBeNull()
@@ -62,7 +62,7 @@ describe('tree dir patch', () => {
       entries: [directoryEntry('/root/kept'), directoryEntry('/root/new'), fileEntry('/root/f')],
       filter: '',
     }
-    const next = reconcileTreeWithListing({ treeNodes, showHiddenFiles: false }, listing)
+    const next = reconcileTreeWithListing({ treeNodes: treeNodes, showHiddenFiles: false }, listing)
     expect(next?.['/root'].children).toEqual(['/root/kept', '/root/new'])
     expect(next?.['/root/deleted']).toBeUndefined()
     expect(next?.['/root/deleted/x']).toBeUndefined()
@@ -75,7 +75,9 @@ describe('tree dir patch', () => {
       '/root/kept': node('/root/kept', { parentPath: '/root' }),
     }
     const listing = { path: '/root', entries: [directoryEntry('/root/kept')], filter: '' }
-    expect(reconcileTreeWithListing({ treeNodes, showHiddenFiles: false }, listing)).toBeNull()
+    expect(
+      reconcileTreeWithListing({ treeNodes: treeNodes, showHiddenFiles: false }, listing),
+    ).toBeNull()
     const unloaded = { '/root': node('/root') }
     expect(
       reconcileTreeWithListing({ treeNodes: unloaded, showHiddenFiles: false }, listing),
@@ -91,7 +93,7 @@ describe('tree dir patch', () => {
       }),
     }
     const listing = { path: '/root', entries: [directoryEntry('/root/profile-s1')], filter: 'S1' }
-    const next = reconcileTreeWithListing({ treeNodes, showHiddenFiles: false }, listing)
+    const next = reconcileTreeWithListing({ treeNodes: treeNodes, showHiddenFiles: false }, listing)
     expect(next?.['/root'].children).toEqual(['/root/maps', '/root/profile-s1'])
   })
 })

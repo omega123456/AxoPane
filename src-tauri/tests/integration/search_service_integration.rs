@@ -285,9 +285,9 @@ fn tree_with_files(root: &Path, files: &[&str]) -> Arc<Tree> {
 
 #[test]
 fn the_tree_backend_finds_files_once_file_names_exist() {
-    let dir = tempdir().expect("temp dir");
-    std::fs::write(dir.path().join("documents.txt"), b"x").expect("file");
-    let tree = tree_with_files(dir.path(), &["documents.txt", "notes.md"]);
+    let temp_dir = tempdir().expect("temp dir");
+    std::fs::write(temp_dir.path().join("documents.txt"), b"x").expect("file");
+    let tree = tree_with_files(temp_dir.path(), &["documents.txt", "notes.md"]);
     let service = SearchService::new(SearchBackend::Tree(tree), None);
     assert_eq!(
         service.capabilities(),
@@ -339,8 +339,8 @@ fn file_names_found(service: &SearchService, query: &SearchQueryRequest) -> Vec<
 
 #[test]
 fn the_tree_backend_skips_hidden_files_and_subtrees_unless_asked() {
-    let dir = tempdir().expect("temp dir");
-    let tree = tree_with_hidden_files(dir.path());
+    let temp_dir = tempdir().expect("temp dir");
+    let tree = tree_with_hidden_files(temp_dir.path());
     let service = SearchService::new(SearchBackend::Tree(tree), None);
     let files = SearchQueryRequest {
         scope: SearchScope::Files,
@@ -364,9 +364,9 @@ fn the_tree_backend_skips_hidden_files_and_subtrees_unless_asked() {
 
 #[test]
 fn tree_hits_are_stat_ed_when_their_page_is_served() {
-    let dir = tempdir().expect("temp dir");
-    std::fs::create_dir(dir.path().join("documents")).expect("folder");
-    let tree = tree_at(dir.path(), &["documents", "downloads-gone"]);
+    let temp_dir = tempdir().expect("temp dir");
+    std::fs::create_dir(temp_dir.path().join("documents")).expect("folder");
+    let tree = tree_at(temp_dir.path(), &["documents", "downloads-gone"]);
     let service = SearchService::new(SearchBackend::Tree(tree), None);
     assert_eq!(
         service.capabilities(),
@@ -385,8 +385,8 @@ fn tree_hits_are_stat_ed_when_their_page_is_served() {
 
 #[test]
 fn a_query_superseded_after_collection_is_stale() {
-    let dir = tempdir().expect("temp dir");
-    let tree = tree_at(dir.path(), &["documents"]);
+    let temp_dir = tempdir().expect("temp dir");
+    let tree = tree_at(temp_dir.path(), &["documents"]);
     let service = Arc::new(SearchService::new(SearchBackend::Tree(tree.clone()), None));
     let ticket = service.begin();
     // Scope `files` reads no file names from a folder-only tree and never

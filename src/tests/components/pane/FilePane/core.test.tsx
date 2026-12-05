@@ -61,7 +61,7 @@ function renderWithCommandBar() {
 }
 
 function doubleClick(target: Element, detail: number, timeStamp: number) {
-  const event = new MouseEvent('dblclick', { bubbles: true, detail })
+  const event = new MouseEvent('dblclick', { bubbles: true, detail: detail })
   Object.defineProperty(event, 'timeStamp', { value: timeStamp })
   fireEvent(target, event)
 }
@@ -234,8 +234,8 @@ describe('FilePane state rendering', () => {
       })
       // Clearing the typing filter re-lists the folder, so the listing has to
       // resolve back to the same grid the arrow assertions below expect.
-      ipc.override('list_dir', (payload) => ({ path: payload.path, entries }))
-      seedPane({ entries, focusedEntryId: 'Alpha' })
+      ipc.override('list_dir', (payload) => ({ path: payload.path, entries: entries }))
+      seedPane({ entries: entries, focusedEntryId: 'Alpha' })
 
       renderWithCommandBar()
       const grid = screen.getByRole('grid', { name: `${viewLabel} for C:\\root\\dir` })

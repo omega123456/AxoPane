@@ -206,8 +206,8 @@ export async function pressAndDragInWholePixelSteps(page: Page, source: Locator,
   await page.mouse.down()
   for (let step = 1; step <= DRAG_STEP_COUNT; step++) {
     const progress = step / DRAG_STEP_COUNT
-    const x = start.x + Math.round((end.x - start.x) * progress)
-    const y = start.y + Math.round((end.y - start.y) * progress)
-    await page.mouse.move(x, y)
+    const pointerX = start.x + Math.round((end.x - start.x) * progress)
+    const pointerY = start.y + Math.round((end.y - start.y) * progress)
+    await page.mouse.move(pointerX, pointerY)
   }
 }

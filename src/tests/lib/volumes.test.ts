@@ -57,12 +57,12 @@ describe('groupVolumesByCategory', () => {
 })
 
 describe('driveRootForPath', () => {
-  const c = volume({ mountRoot: 'C:\\', label: 'Windows' })
+  const windowsDrive = volume({ mountRoot: 'C:\\', label: 'Windows' })
   const macRoot = volume({ mountRoot: '/', label: 'Macintosh HD' })
   const external = volume({ mountRoot: '/Volumes/External', label: 'External' })
 
   it('returns the mount root of the drive holding the path', () => {
-    expect(driveRootForPath('C:\\Users\\me', [c])).toBe('C:\\')
+    expect(driveRootForPath('C:\\Users\\me', [windowsDrive])).toBe('C:\\')
     expect(driveRootForPath('/Users/me', [macRoot, external])).toBe('/')
     expect(driveRootForPath('/Volumes/External/photos', [macRoot, external])).toBe(
       '/Volumes/External',
@@ -78,25 +78,25 @@ describe('driveRootForPath', () => {
   })
 
   it('keeps the path when no drive holds it', () => {
-    expect(driveRootForPath('D:\\data', [c])).toBe('D:\\data')
+    expect(driveRootForPath('D:\\data', [windowsDrive])).toBe('D:\\data')
   })
 })
 
 describe('findVolumeForPath', () => {
-  const c = volume({ mountRoot: 'C:\\', label: 'Windows' })
+  const windowsDrive = volume({ mountRoot: 'C:\\', label: 'Windows' })
   const mount = volume({ mountRoot: 'C:\\Mounted\\', label: 'Nested' })
 
   it('returns the volume containing a path', () => {
-    expect(findVolumeForPath('C:\\Users\\me', [c])).toBe(c)
+    expect(findVolumeForPath('C:\\Users\\me', [windowsDrive])).toBe(windowsDrive)
   })
 
   it('prefers the deepest mount root when volumes are nested', () => {
-    expect(findVolumeForPath('C:\\Mounted\\data', [c, mount])).toBe(mount)
-    expect(findVolumeForPath('C:\\Users', [c, mount])).toBe(c)
+    expect(findVolumeForPath('C:\\Mounted\\data', [windowsDrive, mount])).toBe(mount)
+    expect(findVolumeForPath('C:\\Users', [windowsDrive, mount])).toBe(windowsDrive)
   })
 
   it('returns null when no volume matches', () => {
-    expect(findVolumeForPath('D:\\x', [c])).toBeNull()
+    expect(findVolumeForPath('D:\\x', [windowsDrive])).toBeNull()
   })
 })
 
@@ -122,10 +122,10 @@ describe('isNetworkPath', () => {
 
 describe('isVolumeRoot', () => {
   it('matches a drive root regardless of trailing separator or case', () => {
-    const c = volume({ mountRoot: 'C:\\' })
-    expect(isVolumeRoot('C:\\', c)).toBe(true)
-    expect(isVolumeRoot('c:', c)).toBe(true)
-    expect(isVolumeRoot('C:\\Users', c)).toBe(false)
+    const windowsDrive = volume({ mountRoot: 'C:\\' })
+    expect(isVolumeRoot('C:\\', windowsDrive)).toBe(true)
+    expect(isVolumeRoot('c:', windowsDrive)).toBe(true)
+    expect(isVolumeRoot('C:\\Users', windowsDrive)).toBe(false)
   })
 
   it('matches a posix and network root', () => {

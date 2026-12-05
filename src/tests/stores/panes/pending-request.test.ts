@@ -19,7 +19,7 @@ describe('runMarkingPending', () => {
     const failure = new Error('request failed')
 
     await expect(
-      runMarkingPending({ markPending, request: () => Promise.reject(failure) }),
+      runMarkingPending({ markPending: markPending, request: () => Promise.reject(failure) }),
     ).rejects.toBe(failure)
 
     expect(markPending.mock.calls).toEqual([[true], [false]])

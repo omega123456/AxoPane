@@ -8,7 +8,7 @@ describe('virtualRowsOrFallback', () => {
     const measuredRows = [{ key: 'measured', index: 4, start: 40 }]
     expect(
       virtualRowsOrFallback({
-        measuredRows,
+        measuredRows: measuredRows,
         rowCount: 10,
         fallbackRowLimit: FALLBACK_LIMIT,
         rowStart: (index) => index * ROW_HEIGHT,

@@ -4,7 +4,7 @@ import { middleClickOpenProps } from '@/components/tree/middle-click-open'
 import { MIDDLE_MOUSE_BUTTON, PRIMARY_MOUSE_BUTTON } from '@/lib/mouse-buttons'
 
 function mouseEvent(button: number) {
-  return { button, preventDefault: vi.fn() } as unknown as MouseEvent & {
+  return { button: button, preventDefault: vi.fn() } as unknown as MouseEvent & {
     preventDefault: ReturnType<typeof vi.fn>
   }
 }

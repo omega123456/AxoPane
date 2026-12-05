@@ -16,7 +16,7 @@ describe('computeBreadcrumbLayout', () => {
         { label: 'Omega', path: 'C:\\Users\\Omega' },
       ],
       availableWidth: 200,
-      measure,
+      measure: measure,
     })
 
     expect(layout).toEqual({
@@ -42,7 +42,7 @@ describe('computeBreadcrumbLayout', () => {
         { label: 'cccc', path: 'C:\\aaaa\\bbbb\\cccc' },
       ],
       availableWidth: 140,
-      measure,
+      measure: measure,
     })
 
     expect(layout.collapsed).toBe(true)
@@ -58,7 +58,7 @@ describe('computeBreadcrumbLayout', () => {
         { label: 'cccc', path: 'C:\\aaaa\\bbbb\\cccc' },
       ],
       availableWidth: 155,
-      measure,
+      measure: measure,
     })
 
     expect(layout.collapsed).toBe(true)
@@ -73,7 +73,7 @@ describe('computeBreadcrumbLayout', () => {
         { label: 'omega', path: '/home/omega' },
       ],
       availableWidth: 100,
-      measure,
+      measure: measure,
     })
 
     expect(layout.collapsed).toBe(true)
@@ -89,7 +89,7 @@ describe('computeBreadcrumbLayout', () => {
         { label: 'Charlie', path: 'C:\\Alpha\\Bravo\\Charlie' },
       ],
       availableWidth: 100,
-      measure,
+      measure: measure,
     })
 
     expect(layout.collapsed).toBe(true)
@@ -113,7 +113,7 @@ describe('computeBreadcrumbLayout', () => {
         { label: 'Charlie', path: 'C:\\Alpha\\Beta\\Bravo\\Charlie' },
       ],
       availableWidth: 158,
-      measure,
+      measure: measure,
     })
 
     expect(layout.collapsed).toBe(true)
@@ -128,7 +128,7 @@ describe('computeBreadcrumbLayout', () => {
         { label: 'Charlie', path: 'C:\\Alpha\\Charlie' },
       ],
       availableWidth: 109,
-      measure,
+      measure: measure,
     })
 
     expect(layout.collapsed).toBe(true)
@@ -147,7 +147,7 @@ describe('computeBreadcrumbLayout', () => {
         },
       ],
       availableWidth: 80,
-      measure,
+      measure: measure,
     })
 
     expect(layout.collapsed).toBe(true)
@@ -164,7 +164,7 @@ describe('computeBreadcrumbLayout', () => {
         { label: 'Users', path: 'C:\\Users' },
       ],
       availableWidth: 0,
-      measure,
+      measure: measure,
     })
 
     expect(layout.collapsed).toBe(false)

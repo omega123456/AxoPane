@@ -279,9 +279,9 @@ describe('PropertiesDialog default application row', () => {
     render(<PropertiesDialog />)
 
     await screen.findByText('Fixture Text Edit')
-    const dd = screen.getByText('Fixture Text Edit').closest('dd')
-    expect(dd?.querySelector('img')).not.toBeInTheDocument()
-    expect(dd?.querySelector('svg')).toBeInTheDocument()
+    const opensWithCell = screen.getByText('Fixture Text Edit').closest('dd')
+    expect(opensWithCell?.querySelector('img')).not.toBeInTheDocument()
+    expect(opensWithCell?.querySelector('svg')).toBeInTheDocument()
   })
 
   it('shows "Not set" when there is no registered default app', async () => {

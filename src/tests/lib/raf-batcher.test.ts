@@ -27,14 +27,14 @@ function installFakeAnimationFrame() {
     /** Number of animation-frame callbacks currently scheduled (0 or 1 for a well-behaved batcher). */
     pendingCount: () => callbacks.size,
     /** Runs every currently-scheduled callback, as if one animation frame had elapsed. */
-    step(time = 0) {
+    step: (time = 0) => {
       const queued = [...callbacks.values()]
       callbacks.clear()
       for (const callback of queued) {
         callback(time)
       }
     },
-    restore() {
+    restore: () => {
       callbacks.clear()
       requestSpy.mockRestore()
       cancelSpy.mockRestore()

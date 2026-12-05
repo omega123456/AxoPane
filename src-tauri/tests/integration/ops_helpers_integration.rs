@@ -85,27 +85,27 @@ fn filesystem_helpers_cover_measurement_cleanup_and_auto_names() {
     assert_eq!(unique_name(root, "report.txt"), "report (2).txt");
     assert_eq!(unique_name(root, "Makefile"), "Makefile (1)");
 
-    let temp_file = root.join("delete-me.txt");
-    fs::write(&temp_file, b"x").expect("temp file");
-    remove_target(&temp_file).expect("remove target file");
-    assert!(!temp_file.exists());
+    let doomed_file = root.join("delete-me.txt");
+    fs::write(&doomed_file, b"x").expect("doomed file");
+    remove_target(&doomed_file).expect("remove target file");
+    assert!(!doomed_file.exists());
 
-    let temp_target_dir = root.join("delete-target-dir");
-    fs::create_dir(&temp_target_dir).expect("temp target dir");
-    fs::write(temp_target_dir.join("child.txt"), b"x").expect("target child");
-    remove_target(&temp_target_dir).expect("remove target dir");
-    assert!(!temp_target_dir.exists());
+    let doomed_target_dir = root.join("delete-target-dir");
+    fs::create_dir(&doomed_target_dir).expect("doomed target dir");
+    fs::write(doomed_target_dir.join("child.txt"), b"x").expect("target child");
+    remove_target(&doomed_target_dir).expect("remove target dir");
+    assert!(!doomed_target_dir.exists());
 
-    let temp_source_file = root.join("delete-source-file.txt");
-    fs::write(&temp_source_file, b"x").expect("temp source file");
-    remove_source(&temp_source_file).expect("remove source file");
-    assert!(!temp_source_file.exists());
+    let doomed_source_file = root.join("delete-source-file.txt");
+    fs::write(&doomed_source_file, b"x").expect("doomed source file");
+    remove_source(&doomed_source_file).expect("remove source file");
+    assert!(!doomed_source_file.exists());
 
-    let temp_dir = root.join("delete-dir");
-    fs::create_dir(&temp_dir).expect("temp dir");
-    fs::write(temp_dir.join("child.txt"), b"x").expect("child");
-    remove_source(&temp_dir).expect("remove source dir");
-    assert!(!temp_dir.exists());
+    let doomed_source_dir = root.join("delete-dir");
+    fs::create_dir(&doomed_source_dir).expect("doomed source dir");
+    fs::write(doomed_source_dir.join("child.txt"), b"x").expect("child");
+    remove_source(&doomed_source_dir).expect("remove source dir");
+    assert!(!doomed_source_dir.exists());
 }
 
 #[test]

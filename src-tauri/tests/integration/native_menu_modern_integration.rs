@@ -137,8 +137,8 @@ fn selected_paths_prefers_selection_then_falls_back_to_target() {
 
 #[test]
 fn background_selection_uses_directory_background_token() {
-    let req = request(NativeMenuTargetKind::Background, Some("C:\\folder"), &[]);
-    let selection = selection_type_tokens(&req);
+    let menu_request = request(NativeMenuTargetKind::Background, Some("C:\\folder"), &[]);
+    let selection = selection_type_tokens(&menu_request);
     assert_eq!(selection.len(), 1);
     assert!(selection[0].contains("directory\\background"));
 }
@@ -148,12 +148,12 @@ fn selection_type_tokens_maps_each_selected_path() {
     let fixture = TempTree::new();
     let file = fixture.write("notes.md", b"x");
     let file_path = path_text(&file);
-    let req = request(
+    let menu_request = request(
         NativeMenuTargetKind::File,
         Some(&file_path),
         &[file_path.as_str()],
     );
-    let selection = selection_type_tokens(&req);
+    let selection = selection_type_tokens(&menu_request);
     assert_eq!(selection.len(), 1);
     assert!(selection[0].contains(".md"));
 }

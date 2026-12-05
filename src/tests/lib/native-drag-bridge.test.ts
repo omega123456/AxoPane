@@ -13,7 +13,7 @@ import {
  * the element standing at that spot.
  */
 function hitTest(points: Record<number, Element | null>) {
-  mockElementFromPoint((x: number) => points[x] ?? null)
+  mockElementFromPoint((pointerX: number) => points[pointerX] ?? null)
 }
 
 function target(id: string) {
@@ -29,8 +29,8 @@ function record(element: HTMLElement, events: string[]) {
   }
 }
 
-async function emitPosition(x: number, y: number, options: DragPositionOptions = {}) {
-  ipc.emit('drag://position', dragPositionPayload({ x: x, y: y }, options))
+async function emitPosition(pointerX: number, pointerY: number, options: DragPositionOptions = {}) {
+  ipc.emit('drag://position', dragPositionPayload({ x: pointerX, y: pointerY }, options))
   // The bridge subscribes asynchronously; let that settle before asserting.
   await Promise.resolve()
 }
@@ -70,9 +70,9 @@ describe('native drag bridge', () => {
     // Only viewport y=20 resolves to the row; a title bar left uncorrected would
     // shift every hit down by its height — one row, in practice.
     const hits: number[] = []
-    mockElementFromPoint((x: number, y: number) => {
-      hits.push(y)
-      const isTitleBarCorrectedHit = x === 10 && y === 20
+    mockElementFromPoint((pointerX: number, pointerY: number) => {
+      hits.push(pointerY)
+      const isTitleBarCorrectedHit = pointerX === 10 && pointerY === 20
       return isTitleBarCorrectedHit ? row : null
     })
 
@@ -242,7 +242,7 @@ describe('native drag bridge', () => {
     const row = target('row')
     let dropEffect: string | undefined
     row.addEventListener('dragover', (event) => {
-      const transfer = (event as DragEvent).dataTransfer
+      const transfer = event.dataTransfer
       if (transfer) {
         transfer.dropEffect = 'move'
         dropEffect = transfer.dropEffect

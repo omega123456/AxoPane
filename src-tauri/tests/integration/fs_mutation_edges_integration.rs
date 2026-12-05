@@ -8,10 +8,10 @@ fn create_operations_trim_user_supplied_names_before_writing() {
     let fixture = TempTree::new();
     let parent = fixture.root().to_string_lossy().into_owned();
 
-    let dir = create_directory(&parent, "  Trimmed Folder  ").expect("create dir");
+    let created_folder = create_directory(&parent, "  Trimmed Folder  ").expect("create dir");
     let file = create_file(&parent, "  trimmed.txt  ").expect("create file");
 
-    assert_eq!(dir.name, "Trimmed Folder");
+    assert_eq!(created_folder.name, "Trimmed Folder");
     assert_eq!(file.name, "trimmed.txt");
     assert!(fixture.root().join("Trimmed Folder").is_dir());
     assert!(fixture.root().join("trimmed.txt").is_file());

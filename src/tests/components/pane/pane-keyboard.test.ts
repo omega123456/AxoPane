@@ -21,7 +21,7 @@ describe('pane keyboard', () => {
       focusedRowIndex: 5,
       rowCount: 20,
       visibleRowCount: () => 4,
-      focusRow,
+      focusRow: focusRow,
     })
     for (const key of ['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End']) {
       table[key]?.()

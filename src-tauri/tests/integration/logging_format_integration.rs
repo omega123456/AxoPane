@@ -85,7 +85,7 @@ fn parse_log_file_date_rejects_non_daily_names() {
 
 #[test]
 fn prune_deletes_only_files_outside_retention_window() {
-    let dir = tempdir().expect("dir");
+    let temp_dir = tempdir().expect("temp dir");
     let today = date(2026, Month::June, 30);
     let keep_today = daily_log_file_name(today);
     let keep_edge = daily_log_file_name(today - time::Duration::days(RETENTION_DAYS - 1));
@@ -93,23 +93,23 @@ fn prune_deletes_only_files_outside_retention_window() {
     let drop_older = daily_log_file_name(today - time::Duration::days(30));
 
     for name in [&keep_today, &keep_edge, &drop_old, &drop_older] {
-        fs::write(dir.path().join(name), b"line").expect("write");
+        fs::write(temp_dir.path().join(name), b"line").expect("write");
     }
-    fs::write(dir.path().join("unrelated.txt"), b"x").expect("write junk");
+    fs::write(temp_dir.path().join("unrelated.txt"), b"x").expect("write junk");
 
-    prune_old_logs(dir.path(), today, RETENTION_DAYS);
+    prune_old_logs(temp_dir.path(), today, RETENTION_DAYS);
 
-    assert!(dir.path().join(&keep_today).exists());
-    assert!(dir.path().join(&keep_edge).exists());
-    assert!(!dir.path().join(&drop_old).exists());
-    assert!(!dir.path().join(&drop_older).exists());
-    assert!(dir.path().join("unrelated.txt").exists());
+    assert!(temp_dir.path().join(&keep_today).exists());
+    assert!(temp_dir.path().join(&keep_edge).exists());
+    assert!(!temp_dir.path().join(&drop_old).exists());
+    assert!(!temp_dir.path().join(&drop_older).exists());
+    assert!(temp_dir.path().join("unrelated.txt").exists());
 }
 
 #[test]
 fn prune_ignores_missing_directory() {
-    let dir = tempdir().expect("dir");
-    let missing = dir.path().join("nope");
+    let temp_dir = tempdir().expect("temp dir");
+    let missing = temp_dir.path().join("nope");
     prune_old_logs(&missing, date(2026, Month::June, 30), RETENTION_DAYS);
     assert!(!missing.exists());
 }
@@ -158,7 +158,7 @@ fn parse_line_rejects_malformed_input() {
 
 #[test]
 fn read_current_day_skips_malformed_lines_and_assigns_ids() {
-    let dir = tempdir().expect("dir");
+    let temp_dir = tempdir().expect("temp dir");
     let today = date(2026, Month::June, 30);
     let contents = format!(
         "{}\nthis is junk\n{}\n",
@@ -179,9 +179,9 @@ fn read_current_day_skips_malformed_lines_and_assigns_ids() {
             },
         ),
     );
-    fs::write(dir.path().join(daily_log_file_name(today)), contents).expect("write");
+    fs::write(temp_dir.path().join(daily_log_file_name(today)), contents).expect("write");
 
-    let entries = read_current_day_logs(dir.path(), today);
+    let entries = read_current_day_logs(temp_dir.path(), today);
     assert_eq!(entries.len(), 2);
     assert_eq!(entries[0].id, 0);
     assert_eq!(entries[0].message, "first");
@@ -191,8 +191,8 @@ fn read_current_day_skips_malformed_lines_and_assigns_ids() {
 
 #[test]
 fn read_current_day_returns_empty_when_no_file() {
-    let dir = tempdir().expect("dir");
-    assert!(read_current_day_logs(dir.path(), date(2026, Month::June, 30)).is_empty());
+    let temp_dir = tempdir().expect("temp dir");
+    assert!(read_current_day_logs(temp_dir.path(), date(2026, Month::June, 30)).is_empty());
 }
 
 #[test]

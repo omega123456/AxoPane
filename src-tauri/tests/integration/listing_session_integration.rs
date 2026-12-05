@@ -71,12 +71,12 @@ fn idempotent_forward_and_backward_page_reads_return_identical_content() {
     // A few pages' worth of entries proves the mechanism without needing a
     // literally huge fixture (repository timing rules require this suite to
     // stay well under 1s).
-    let dir = temp_dir_with_files(SESSION_PAGE_SIZE * 3 + 42);
+    let temp_dir = temp_dir_with_files(SESSION_PAGE_SIZE * 3 + 42);
 
     let service = DirectorySessionService::default();
-    let begin = begin_left_pane(&service, &dir.root_text());
+    let navigation = begin_left_pane(&service, &temp_dir.root_text());
 
-    let request_for = |page_index: u64| range_request(begin.baseline, page_index);
+    let request_for = |page_index: u64| range_request(navigation.baseline, page_index);
 
     let page3_first = service.get_range(&request_for(3)).expect("page 3");
     let page0 = service.get_range(&request_for(0)).expect("page 0");
@@ -97,7 +97,7 @@ fn idempotent_forward_and_backward_page_reads_return_identical_content() {
 
 #[test]
 fn mutation_during_snapshot_creation_is_present_in_the_established_baseline() {
-    let dir = temp_dir_with_files(3);
+    let temp_dir = temp_dir_with_files(3);
 
     // Simulate a mutation racing enumeration: rather than trying to inject a
     // fake watcher mid-enumeration (the real filesystem watcher already
@@ -107,16 +107,16 @@ fn mutation_during_snapshot_creation_is_present_in_the_established_baseline() {
     // "the mutation lands in the initial baseline" outcome, and the fallback
     // resnapshot path is exercised separately in
     // `capture_reconciliation_never_drops_a_racing_mutation`.
-    fs::write(dir.root().join("racer.txt"), b"x").expect("write racing file");
+    fs::write(temp_dir.root().join("racer.txt"), b"x").expect("write racing file");
 
     let service = DirectorySessionService::default();
-    let begin = begin_left_pane(&service, &dir.root_text());
+    let navigation = begin_left_pane(&service, &temp_dir.root_text());
 
     assert_eq!(
-        begin.total_rows, 4,
+        navigation.total_rows, 4,
         "the racing mutation must be present in the established baseline, never silently lost"
     );
-    let names: Vec<&str> = begin
+    let names: Vec<&str> = navigation
         .first_page
         .entries
         .iter()
@@ -127,12 +127,13 @@ fn mutation_during_snapshot_creation_is_present_in_the_established_baseline() {
 
 #[test]
 fn capture_reconciliation_never_drops_a_racing_mutation_via_direct_unit_check() {
-    let dir = temp_dir_with_files(2);
-    let stale_entries =
-        enumerate_snapshot_for_tests(dir.root(), &view_params()).expect("enumerate stale snapshot");
+    let temp_dir = temp_dir_with_files(2);
+    let stale_entries = enumerate_snapshot_for_tests(temp_dir.root(), &view_params())
+        .expect("enumerate stale snapshot");
 
-    let capture = axopane_lib::watch::capture_handle_for_tests(dir.root()).expect("begin capture");
-    fs::write(dir.root().join("new-during-capture.txt"), b"x").expect("write file");
+    let capture =
+        axopane_lib::watch::capture_handle_for_tests(temp_dir.root()).expect("begin capture");
+    fs::write(temp_dir.root().join("new-during-capture.txt"), b"x").expect("write file");
     wait_until(WAIT_TIMEOUT, "the capture to observe the new file", || {
         axopane_lib::watch::pending_capture_events_for_tests(&capture) > 0
     });
@@ -141,7 +142,7 @@ fn capture_reconciliation_never_drops_a_racing_mutation_via_direct_unit_check() 
 
     let view = view_params();
     let target = EnumerationTarget {
-        path: dir.root(),
+        path: temp_dir.root(),
         view: &view,
     };
     let Reconciled {
@@ -172,14 +173,16 @@ fn a_definite_racing_mutation_still_resnapshots_instead_of_trusting_stale_entrie
     // handing it `entries` that deliberately do *not* contain a file that
     // already exists on disk, alongside a non-empty drained mutation set —
     // it must resnapshot from disk rather than trust the stale `entries`.
-    let dir = temp_dir_with_files(2);
+    let temp_dir = temp_dir_with_files(2);
 
     // Snapshot before the racing file exists, mirroring what a real
     // `enumerate_snapshot` read could return if it happened to race a
     // concurrent mutation and miss it (readdir is not guaranteed atomic).
-    let stale_entries =
-        axopane_lib::directory_session::enumerate_snapshot_for_tests(dir.root(), &view_params())
-            .expect("enumerate stale snapshot");
+    let stale_entries = axopane_lib::directory_session::enumerate_snapshot_for_tests(
+        temp_dir.root(),
+        &view_params(),
+    )
+    .expect("enumerate stale snapshot");
     assert!(
         !stale_entries
             .iter()
@@ -187,15 +190,15 @@ fn a_definite_racing_mutation_still_resnapshots_instead_of_trusting_stale_entrie
         "the stale entries fixture must not already contain the racing file"
     );
 
-    fs::write(dir.root().join("missed-during-scan.txt"), b"x").expect("write racing file");
+    fs::write(temp_dir.root().join("missed-during-scan.txt"), b"x").expect("write racing file");
 
-    let drained = Some(std::collections::HashSet::from([dir
+    let drained = Some(std::collections::HashSet::from([temp_dir
         .root()
         .join("missed-during-scan.txt")]));
 
     let view = view_params();
     let target = EnumerationTarget {
-        path: dir.root(),
+        path: temp_dir.root(),
         view: &view,
     };
     let Reconciled {
@@ -220,13 +223,13 @@ fn a_definite_racing_mutation_still_resnapshots_instead_of_trusting_stale_entrie
 
 #[test]
 fn stale_range_revisions_are_rejected_not_served() {
-    let dir = temp_dir_with_files(5);
+    let temp_dir = temp_dir_with_files(5);
 
     let service = DirectorySessionService::default();
-    let begin = begin_left_pane(&service, &dir.root_text());
+    let navigation = begin_left_pane(&service, &temp_dir.root_text());
 
     // Superseded session id (as if begin_navigation had run again).
-    let mut stale_session = begin.baseline;
+    let mut stale_session = navigation.baseline;
     stale_session.session_id =
         axopane_lib::directory_session::SessionId(stale_session.session_id.0 + 999);
     let result = service.get_range(&range_request(stale_session, 0));
@@ -236,35 +239,35 @@ fn stale_range_revisions_are_rejected_not_served() {
     let result = service.get_range(&GetSessionRangeRequest {
         pane_id: RIGHT_PANE.to_string(),
         tab_id: LEFT_TAB.to_string(),
-        baseline: begin.baseline,
+        baseline: navigation.baseline,
         page_index: 0,
     });
     assert_eq!(result, Err(SessionRejection::NoActiveSession));
 
     // Out-of-range page index.
-    let result = service.get_range(&range_request(begin.baseline, 999));
+    let result = service.get_range(&range_request(navigation.baseline, 999));
     assert_eq!(result, Err(SessionRejection::PageOutOfRange));
 
     // A newer navigation on the same pane must make the previous baseline
     // stale too.
-    let second = begin_left_pane(&service, &dir.root_text());
-    assert_ne!(second.baseline.session_id, begin.baseline.session_id);
-    let result = service.get_range(&range_request(begin.baseline, 0));
+    let second = begin_left_pane(&service, &temp_dir.root_text());
+    assert_ne!(second.baseline.session_id, navigation.baseline.session_id);
+    let result = service.get_range(&range_request(navigation.baseline, 0));
     assert_eq!(result, Err(SessionRejection::StaleSession));
 }
 
 #[test]
 fn view_revision_changes_invalidate_prior_baseline_range_requests() {
-    let dir = temp_dir_with_files(5);
+    let temp_dir = temp_dir_with_files(5);
 
     let service = DirectorySessionService::default();
-    let begin = begin_left_pane(&service, &dir.root_text());
+    let navigation = begin_left_pane(&service, &temp_dir.root_text());
 
     let revised = service
         .revise_view(ReviseSessionViewRequest {
             pane_id: LEFT_PANE.to_string(),
             tab_id: LEFT_TAB.to_string(),
-            session_id: begin.baseline.session_id,
+            session_id: navigation.baseline.session_id,
             view: ViewParams {
                 sort_key: SortKey::Size,
                 ..view_params()
@@ -272,11 +275,14 @@ fn view_revision_changes_invalidate_prior_baseline_range_requests() {
         })
         .expect("revise view");
 
-    assert_ne!(revised.baseline.view_revision, begin.baseline.view_revision);
-    assert_eq!(revised.baseline.session_id, begin.baseline.session_id);
+    assert_ne!(
+        revised.baseline.view_revision,
+        navigation.baseline.view_revision
+    );
+    assert_eq!(revised.baseline.session_id, navigation.baseline.session_id);
 
     // The old (pre-revision) baseline must now be rejected.
-    let result = service.get_range(&range_request(begin.baseline, 0));
+    let result = service.get_range(&range_request(navigation.baseline, 0));
     assert_eq!(result, Err(SessionRejection::StaleView));
 
     // The new baseline serves fine.
@@ -286,12 +292,12 @@ fn view_revision_changes_invalidate_prior_baseline_range_requests() {
 
 #[test]
 fn release_session_is_idempotent_and_teardown_safe() {
-    let dir = temp_dir_with_files(3);
+    let temp_dir = temp_dir_with_files(3);
 
     let service = DirectorySessionService::default();
-    let begin = begin_left_pane(&service, &dir.root_text());
+    let navigation = begin_left_pane(&service, &temp_dir.root_text());
 
-    let release_request = release_request(begin.baseline);
+    let release_request = release_request(navigation.baseline);
 
     let first = service.release_session(&release_request);
     assert!(first.released);
@@ -306,8 +312,8 @@ fn release_session_is_idempotent_and_teardown_safe() {
     let never_existed = service.release_session(&ReleaseSessionRequest {
         pane_id: RIGHT_PANE.to_string(),
         tab_id: RIGHT_TAB.to_string(),
-        session_id: begin.baseline.session_id,
-        navigation_revision: begin.baseline.navigation_revision,
+        session_id: navigation.baseline.session_id,
+        navigation_revision: navigation.baseline.navigation_revision,
     });
     assert!(!never_existed.released);
 }
@@ -319,11 +325,11 @@ fn close_during_enumeration_range_fetch_and_watch_setup_lifecycle_points_are_saf
     // fully retire the first without leaving stale state, and both
     // operations (which each perform their own enumeration + watch-capture
     // internally) must complete without panicking.
-    let dir = temp_dir_with_files(4);
+    let temp_dir = temp_dir_with_files(4);
     let service = DirectorySessionService::default();
 
-    let first = begin_left_pane(&service, &dir.root_text());
-    let second = begin_left_pane(&service, &dir.root_text());
+    let first = begin_left_pane(&service, &temp_dir.root_text());
+    let second = begin_left_pane(&service, &temp_dir.root_text());
     assert_ne!(first.baseline.session_id, second.baseline.session_id);
     assert_eq!(
         service.active_session_count(),
@@ -347,10 +353,10 @@ fn close_during_enumeration_range_fetch_and_watch_setup_lifecycle_points_are_saf
     // that no leaked watch survives an immediate release.
     let third = service
         .begin_navigation(
-            nav_request(RIGHT_PANE, RIGHT_TAB, &dir.root_text()),
+            nav_request(RIGHT_PANE, RIGHT_TAB, &temp_dir.root_text()),
             EnumerationAdmission::ungated(),
         )
-        .expect("third begin navigation on a different pane");
+        .expect("third navigation navigation on a different pane");
     let release_third = service.release_session(&ReleaseSessionRequest {
         pane_id: RIGHT_PANE.to_string(),
         tab_id: RIGHT_TAB.to_string(),
@@ -363,7 +369,7 @@ fn close_during_enumeration_range_fetch_and_watch_setup_lifecycle_points_are_saf
 
 #[test]
 fn revise_view_rejects_missing_session_wrong_tab_and_stale_session_id() {
-    let dir = temp_dir_with_files(3);
+    let temp_dir = temp_dir_with_files(3);
     let service = DirectorySessionService::default();
 
     // No active session on this pane at all.
@@ -375,13 +381,13 @@ fn revise_view_rejects_missing_session_wrong_tab_and_stale_session_id() {
     });
     assert_eq!(result, Err(SessionRejection::NoActiveSession));
 
-    let begin = begin_left_pane(&service, &dir.root_text());
+    let navigation = begin_left_pane(&service, &temp_dir.root_text());
 
     // Wrong tab id for the pane's active session.
     let result = service.revise_view(ReviseSessionViewRequest {
         pane_id: LEFT_PANE.to_string(),
         tab_id: "left-2".to_string(),
-        session_id: begin.baseline.session_id,
+        session_id: navigation.baseline.session_id,
         view: view_params(),
     });
     assert_eq!(result, Err(SessionRejection::NoActiveSession));
@@ -390,7 +396,9 @@ fn revise_view_rejects_missing_session_wrong_tab_and_stale_session_id() {
     let result = service.revise_view(ReviseSessionViewRequest {
         pane_id: LEFT_PANE.to_string(),
         tab_id: LEFT_TAB.to_string(),
-        session_id: axopane_lib::directory_session::SessionId(begin.baseline.session_id.0 + 999),
+        session_id: axopane_lib::directory_session::SessionId(
+            navigation.baseline.session_id.0 + 999,
+        ),
         view: view_params(),
     });
     assert_eq!(result, Err(SessionRejection::StaleSession));
@@ -398,18 +406,18 @@ fn revise_view_rejects_missing_session_wrong_tab_and_stale_session_id() {
 
 #[test]
 fn current_baseline_reflects_active_and_absent_sessions() {
-    let dir = temp_dir_with_files(3);
+    let temp_dir = temp_dir_with_files(3);
     let service = DirectorySessionService::default();
 
     assert!(service.current_baseline(&LEFT_PANE.to_string()).is_none());
 
-    let begin = begin_left_pane(&service, &dir.root_text());
+    let navigation = begin_left_pane(&service, &temp_dir.root_text());
     assert_eq!(
         service.current_baseline(&LEFT_PANE.to_string()),
-        Some(begin.baseline)
+        Some(navigation.baseline)
     );
 
-    service.release_session(&release_request(begin.baseline));
+    service.release_session(&release_request(navigation.baseline));
     assert!(service.current_baseline(&LEFT_PANE.to_string()).is_none());
 }
 
@@ -432,31 +440,31 @@ fn session_rejection_display_covers_every_variant() {
 fn begin_navigation_uses_resource_coordinator_admission_when_a_resource_key_is_supplied() {
     use axopane_lib::resource_coordinator::ResourceCoordinator;
 
-    let dir = temp_dir_with_files(3);
+    let temp_dir = temp_dir_with_files(3);
     let service = DirectorySessionService::default();
     let coordinator = ResourceCoordinator::new();
 
-    let begin = service
+    let navigation = service
         .begin_navigation(
-            nav_request(LEFT_PANE, LEFT_TAB, &dir.root_text()),
+            nav_request(LEFT_PANE, LEFT_TAB, &temp_dir.root_text()),
             EnumerationAdmission {
                 coordinator: Some(&coordinator),
                 resource_key: Some("test-volume".to_string()),
             },
         )
-        .expect("begin navigation with coordinator admission");
-    assert_eq!(begin.total_rows, 3);
+        .expect("navigation navigation with coordinator admission");
+    assert_eq!(navigation.total_rows, 3);
 }
 
 #[test]
 fn at_most_two_active_sessions_total_one_per_pane() {
-    let dir = temp_dir_with_files(2);
+    let temp_dir = temp_dir_with_files(2);
     let service = DirectorySessionService::default();
 
-    begin_left_pane(&service, &dir.root_text());
+    begin_left_pane(&service, &temp_dir.root_text());
     service
         .begin_navigation(
-            nav_request(RIGHT_PANE, RIGHT_TAB, &dir.root_text()),
+            nav_request(RIGHT_PANE, RIGHT_TAB, &temp_dir.root_text()),
             EnumerationAdmission::ungated(),
         )
         .expect("right navigation");
@@ -464,21 +472,21 @@ fn at_most_two_active_sessions_total_one_per_pane() {
     assert_eq!(service.active_session_count(), 2);
 
     // Re-navigating the left pane must not grow beyond two sessions total.
-    begin_left_pane(&service, &dir.root_text());
+    begin_left_pane(&service, &temp_dir.root_text());
     assert_eq!(service.active_session_count(), 2);
 }
 
 #[test]
 fn apply_watch_mutation_produces_a_delta_patch_for_a_single_insert() {
-    let dir = temp_dir_with_files(2);
+    let temp_dir = temp_dir_with_files(2);
     let service = DirectorySessionService::default();
-    let path_string = dir.root().to_string_lossy().to_string();
+    let path_string = temp_dir.root().to_string_lossy().to_string();
 
-    let begin = begin_left_pane(&service, &path_string);
+    let navigation = begin_left_pane(&service, &path_string);
 
-    fs::write(dir.root().join("file-00002.txt"), b"x").expect("write new file");
+    fs::write(temp_dir.root().join("file-00002.txt"), b"x").expect("write new file");
     let snapshot =
-        enumerate_snapshot_for_tests(dir.root(), &view_params()).expect("fresh snapshot");
+        enumerate_snapshot_for_tests(temp_dir.root(), &view_params()).expect("fresh snapshot");
     let new_entry = snapshot
         .iter()
         .find(|entry| entry.name == "file-00002.txt")
@@ -487,7 +495,7 @@ fn apply_watch_mutation_produces_a_delta_patch_for_a_single_insert() {
 
     let patch = service
         .apply_watch_mutation(
-            left_pane(&begin.path),
+            left_pane(&navigation.path),
             WatchMutation {
                 changed_entries: vec![new_entry.clone()],
                 removed_paths: Vec::new(),
@@ -509,24 +517,26 @@ fn apply_watch_mutation_produces_a_delta_patch_for_a_single_insert() {
     let advanced = service
         .current_baseline(&LEFT_PANE.to_string())
         .expect("session still active");
-    assert_ne!(advanced.watch_revision, begin.baseline.watch_revision);
-    assert_ne!(advanced.view_revision, begin.baseline.view_revision);
+    assert_ne!(advanced.watch_revision, navigation.baseline.watch_revision);
+    assert_ne!(advanced.view_revision, navigation.baseline.view_revision);
 }
 
 #[test]
 fn apply_watch_mutation_produces_a_replace_view_patch_for_multiple_removals() {
-    let dir = temp_dir_with_files(4);
+    let temp_dir = temp_dir_with_files(4);
     let service = DirectorySessionService::default();
-    let path_string = dir.root().to_string_lossy().to_string();
+    let path_string = temp_dir.root().to_string_lossy().to_string();
 
-    let begin = begin_left_pane(&service, &path_string);
+    let navigation = begin_left_pane(&service, &path_string);
 
     let removed = [
-        dir.root()
+        temp_dir
+            .root()
             .join("file-00000.txt")
             .to_string_lossy()
             .to_string(),
-        dir.root()
+        temp_dir
+            .root()
             .join("file-00001.txt")
             .to_string_lossy()
             .to_string(),
@@ -535,7 +545,7 @@ fn apply_watch_mutation_produces_a_replace_view_patch_for_multiple_removals() {
     // they match exactly what the session stored (canonicalization on some
     // platforms may alter casing/separators).
     let snapshot_before =
-        enumerate_snapshot_for_tests(dir.root(), &view_params()).expect("snapshot before");
+        enumerate_snapshot_for_tests(temp_dir.root(), &view_params()).expect("snapshot before");
     let removed_display: Vec<String> = snapshot_before
         .iter()
         .filter(|entry| {
@@ -549,7 +559,7 @@ fn apply_watch_mutation_produces_a_replace_view_patch_for_multiple_removals() {
 
     let patch = service
         .apply_watch_mutation(
-            left_pane(&begin.path),
+            left_pane(&navigation.path),
             WatchMutation {
                 changed_entries: Vec::new(),
                 removed_paths: removed_display,
@@ -565,19 +575,19 @@ fn apply_watch_mutation_produces_a_replace_view_patch_for_multiple_removals() {
 
 #[test]
 fn apply_watch_mutation_is_a_no_op_when_view_is_unchanged() {
-    let dir = temp_dir_with_files(2);
+    let temp_dir = temp_dir_with_files(2);
     let service = DirectorySessionService::default();
-    let path_string = dir.root().to_string_lossy().to_string();
+    let path_string = temp_dir.root().to_string_lossy().to_string();
 
-    let begin = begin_left_pane(&service, &path_string);
+    let navigation = begin_left_pane(&service, &path_string);
 
     // Report the exact same entries already in the snapshot: the derived
     // view does not change, so no patch should be emitted and no revision
     // should advance.
-    let snapshot = enumerate_snapshot_for_tests(dir.root(), &view_params()).expect("snapshot");
+    let snapshot = enumerate_snapshot_for_tests(temp_dir.root(), &view_params()).expect("snapshot");
 
     let patch = service.apply_watch_mutation(
-        left_pane(&begin.path),
+        left_pane(&navigation.path),
         WatchMutation {
             changed_entries: snapshot,
             removed_paths: Vec::new(),
@@ -586,15 +596,15 @@ fn apply_watch_mutation_is_a_no_op_when_view_is_unchanged() {
     assert!(patch.is_none());
     assert_eq!(
         service.current_baseline(&LEFT_PANE.to_string()).unwrap(),
-        begin.baseline
+        navigation.baseline
     );
 }
 
 #[test]
 fn apply_watch_mutation_is_a_no_op_for_unknown_pane_or_mismatched_path() {
-    let dir = temp_dir_with_files(1);
+    let temp_dir = temp_dir_with_files(1);
     let service = DirectorySessionService::default();
-    let path_string = dir.root().to_string_lossy().to_string();
+    let path_string = temp_dir.root().to_string_lossy().to_string();
 
     // No active session at all for this pane.
     assert!(
@@ -627,9 +637,9 @@ fn apply_watch_mutation_is_a_no_op_for_unknown_pane_or_mismatched_path() {
 
 #[test]
 fn apply_metadata_only_builds_a_metadata_patch_and_rejects_bad_input() {
-    let dir = temp_dir_with_files(1);
+    let temp_dir = temp_dir_with_files(1);
     let service = DirectorySessionService::default();
-    let path_string = dir.root().to_string_lossy().to_string();
+    let path_string = temp_dir.root().to_string_lossy().to_string();
 
     // No active session yet.
     assert!(
@@ -638,16 +648,16 @@ fn apply_metadata_only_builds_a_metadata_patch_and_rejects_bad_input() {
             .is_none()
     );
 
-    let begin = begin_left_pane(&service, &path_string);
+    let navigation = begin_left_pane(&service, &path_string);
 
     // Empty updates is always a no-op regardless of session state.
     assert!(
         service
-            .apply_metadata_only(left_pane(&begin.path), Vec::new(),)
+            .apply_metadata_only(left_pane(&navigation.path), Vec::new(),)
             .is_none()
     );
 
-    let snapshot = enumerate_snapshot_for_tests(dir.root(), &view_params()).expect("snapshot");
+    let snapshot = enumerate_snapshot_for_tests(temp_dir.root(), &view_params()).expect("snapshot");
     let target = snapshot.first().expect("at least one entry").clone();
     let updates = vec![axopane_lib::watch::patch::MetadataDelta {
         path: target.path.clone(),
@@ -662,7 +672,7 @@ fn apply_metadata_only_builds_a_metadata_patch_and_rejects_bad_input() {
     );
 
     let patch = service
-        .apply_metadata_only(left_pane(&begin.path), updates)
+        .apply_metadata_only(left_pane(&navigation.path), updates)
         .expect("expected a metadata-only patch");
 
     match patch {
@@ -670,7 +680,7 @@ fn apply_metadata_only_builds_a_metadata_patch_and_rejects_bad_input() {
             baseline, updates, ..
         } => {
             // No revision advance for metadata-only patches.
-            assert_eq!(baseline, begin.baseline);
+            assert_eq!(baseline, navigation.baseline);
             assert_eq!(updates.len(), 1);
         }
         other => panic!("expected MetadataOnly, got {other:?}"),
@@ -685,15 +695,15 @@ fn resnapshot_returns_none_when_no_session_active() {
 
 #[test]
 fn resnapshot_rereads_the_directory_and_produces_a_replace_view_patch() {
-    let dir = temp_dir_with_files(2);
+    let temp_dir = temp_dir_with_files(2);
     let service = DirectorySessionService::default();
-    let path_string = dir.root().to_string_lossy().to_string();
+    let path_string = temp_dir.root().to_string_lossy().to_string();
 
-    let begin = begin_left_pane(&service, &path_string);
+    let navigation = begin_left_pane(&service, &path_string);
 
     // Mutate the directory out from under the session without going through
     // apply_watch_mutation, then force a resnapshot.
-    fs::write(dir.root().join("file-00002.txt"), b"x").expect("write extra file");
+    fs::write(temp_dir.root().join("file-00002.txt"), b"x").expect("write extra file");
 
     let patch = service
         .resnapshot(&LEFT_PANE.to_string())
@@ -706,7 +716,7 @@ fn resnapshot_rereads_the_directory_and_produces_a_replace_view_patch() {
             total_rows,
             ..
         } => {
-            assert_eq!(previous_baseline, begin.baseline);
+            assert_eq!(previous_baseline, navigation.baseline);
             assert_eq!(total_rows, 3);
             assert_ne!(
                 next_baseline.watch_revision,
@@ -722,6 +732,6 @@ fn resnapshot_rereads_the_directory_and_produces_a_replace_view_patch() {
         .expect("session still active");
     assert_eq!(
         advanced.watch_revision.0,
-        begin.baseline.watch_revision.0 + 1
+        navigation.baseline.watch_revision.0 + 1
     );
 }

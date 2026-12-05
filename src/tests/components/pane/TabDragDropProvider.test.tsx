@@ -19,7 +19,7 @@ type DragEventSpec = {
 }
 
 function operation(paneId: PaneId, id: string) {
-  return { data: { paneId }, group: paneId, id }
+  return { data: { paneId }, group: paneId, id: id }
 }
 
 function dragEvent(spec: DragEventSpec) {

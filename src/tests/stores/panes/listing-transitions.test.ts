@@ -78,7 +78,7 @@ describe('listing transitions', () => {
     const listing = {
       paneId: 'left' as const,
       path: '/root',
-      sortedEntries,
+      sortedEntries: sortedEntries,
       selection: NO_SELECTION,
     }
     const resolved = directoryListingResolved(state, {

@@ -21,9 +21,9 @@ let openTabFromPath: ReturnType<typeof vi.fn<PanesState['openTabFromPath']>>
 function hit(name: string, isDir = false, parent = 'C:\\Work'): SearchHit {
   return {
     path: `${parent}\\${name}`,
-    name,
+    name: name,
     parentPath: parent,
-    isDir,
+    isDir: isDir,
     modifiedAt: null,
     nameRanges: [[0, 3]],
     parentRanges: [],
@@ -38,9 +38,9 @@ function page(
   return {
     queryId: 1,
     offset: 0,
-    total,
+    total: total,
     truncated: false,
-    items,
+    items: items,
     capabilities: { backend: 'everything', foldersOnly: false },
     ...extra,
   }
@@ -128,7 +128,7 @@ describe('SearchPalette', () => {
     expect(
       within(listbox)
         .getAllByRole('option')
-        .map((o) => o.textContent),
+        .map((option) => option.textContent),
     ).toEqual(['My deskC:\\Users\\alex', '2026D:\\Photos', 'devC:\\'])
     await user.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}{ArrowUp}{PageDown}{PageUp}')
     expect(input()).toHaveAttribute('aria-activedescendant', 'search-option-0')
@@ -160,7 +160,7 @@ describe('SearchPalette', () => {
     await user.type(input(), 'in')
     expect(screen.getByText('Keep typing. Search starts at 3 characters')).toBeInTheDocument()
     await search(user, 'inv')
-    expect(options().map((o) => o.getAttribute('aria-setsize'))).toEqual(['2', '2'])
+    expect(options().map((option) => option.getAttribute('aria-setsize'))).toEqual(['2', '2'])
     expect(screen.getByText('Everything · 2 results')).toBeInTheDocument()
     expect(screen.getByText('2 results')).toHaveAttribute('role', 'status')
     expect(options()[0].querySelector('mark')?.textContent).toBe('Invoice')

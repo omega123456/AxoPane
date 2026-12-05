@@ -139,7 +139,7 @@ function pathTree(levels: number) {
       : []
     treeNodes[path] = treeNode(path, {
       parentPath: chain[index - 1] ?? null,
-      children,
+      children: children,
       expanded: next !== undefined,
     })
     for (const sibling of children.filter((child) => child !== next)) {
@@ -150,7 +150,7 @@ function pathTree(levels: number) {
 }
 
 function foldOf(chain: string[], overrides: Partial<TreeFoldState> = {}): TreeFoldState {
-  return { chain, revealedSiblings: new Set(), showHiddenLevels: false, ...overrides }
+  return { chain: chain, revealedSiblings: new Set(), showHiddenLevels: false, ...overrides }
 }
 
 describe('flattenVisibleTree folding', () => {

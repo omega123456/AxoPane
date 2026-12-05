@@ -95,7 +95,7 @@ describe('GraphicalView', () => {
     renderView({
       pane: pane(entries(200)),
       mode: 'thumbnails',
-      onThumbnailRangeChange,
+      onThumbnailRangeChange: onThumbnailRangeChange,
     })
     await waitFor(() => expect(onThumbnailRangeChange).toHaveBeenCalled())
     expect(onThumbnailRangeChange.mock.calls.at(-1)?.[0]).toEqual({
@@ -145,7 +145,7 @@ describe('GraphicalView', () => {
     const { onFocusEntry } = renderView({
       ref: handle,
       pane: pane(entries(10), 'entry-4'),
-      onKeyboardMove,
+      onKeyboardMove: onKeyboardMove,
     })
     const grid = screen.getByRole('grid')
     await waitFor(() => expect(grid).toHaveAttribute('aria-colcount', '3'))

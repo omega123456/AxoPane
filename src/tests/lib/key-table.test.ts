@@ -1,7 +1,7 @@
 import { caseInsensitiveLetterKeys, handleKeyByTable, hasPrimaryModifier } from '@/lib/key-table'
 
 function keyEvent(key: string) {
-  return { key, preventDefault: vi.fn() }
+  return { key: key, preventDefault: vi.fn() }
 }
 
 describe('handleKeyByTable', () => {

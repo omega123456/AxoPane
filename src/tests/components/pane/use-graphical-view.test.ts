@@ -12,7 +12,7 @@ describe('visibleGridRange', () => {
 
   it('spans every entry in the rendered rows, clamped to the last entry', () => {
     const rowsToRender = [{ index: 1 }, { index: 2 }]
-    expect(visibleGridRange({ rowsToRender, columns: 4, entryCount: 10 })).toEqual({
+    expect(visibleGridRange({ rowsToRender: rowsToRender, columns: 4, entryCount: 10 })).toEqual({
       startIndex: 4,
       endIndex: 9,
       viewportCount: 8,

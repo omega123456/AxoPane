@@ -34,7 +34,7 @@ function openDialog(apps: MacApp[] = fixtureApps) {
     useDefaultAppDialogStore.getState().open({
       filePath: '/Users/example/Report.pdf',
       fileName: 'Report.pdf',
-      apps,
+      apps: apps,
     })
   })
 }

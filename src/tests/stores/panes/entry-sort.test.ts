@@ -33,7 +33,9 @@ describe('entry sort', () => {
       '/big': { state: 'ready' as const, sizeBytes: 9, source: 'manual' as const },
     }
     expect(
-      paths(sortEntries(entries, { sortKey: 'size', sortDirection: 'desc', sizeStates })),
+      paths(
+        sortEntries(entries, { sortKey: 'size', sortDirection: 'desc', sizeStates: sizeStates }),
+      ),
     ).toEqual(['/big', '/small', '/unknown'])
   })
 

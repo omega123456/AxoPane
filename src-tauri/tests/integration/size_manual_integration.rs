@@ -439,10 +439,10 @@ fn queued_manual_jobs_are_skipped_once_cancelled() {
     let fixture = TempTree::new();
     let mut paths = Vec::new();
     for index in 0..200 {
-        let dir = fixture.root().join(format!("folder-{index}"));
-        fs::create_dir_all(&dir).expect("folder");
-        fs::write(dir.join("file.bin"), vec![1_u8; 16]).expect("seed file");
-        paths.push(dir.to_string_lossy().into_owned());
+        let folder = fixture.root().join(format!("folder-{index}"));
+        fs::create_dir_all(&folder).expect("folder");
+        fs::write(folder.join("file.bin"), vec![1_u8; 16]).expect("seed file");
+        paths.push(folder.to_string_lossy().into_owned());
     }
 
     let service = manual_only_service(Duration::from_secs(5));
@@ -965,10 +965,10 @@ fn dropping_the_service_joins_the_worker_pool_deterministically() {
     let fixture = TempTree::new();
     let mut paths = Vec::new();
     for index in 0..40 {
-        let dir = fixture.root().join(format!("folder-{index}"));
-        fs::create_dir_all(&dir).expect("folder");
-        fs::write(dir.join("file.bin"), vec![1_u8; 16]).expect("seed file");
-        paths.push(dir.to_string_lossy().into_owned());
+        let folder = fixture.root().join(format!("folder-{index}"));
+        fs::create_dir_all(&folder).expect("folder");
+        fs::write(folder.join("file.bin"), vec![1_u8; 16]).expect("seed file");
+        paths.push(folder.to_string_lossy().into_owned());
     }
 
     let service = manual_only_service(Duration::from_secs(5));

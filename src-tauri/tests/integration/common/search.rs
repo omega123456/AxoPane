@@ -258,7 +258,7 @@ pub fn library() -> Vec<Folder> {
 }
 
 pub struct Fixture {
-    pub dir: TempDir,
+    pub temp_dir: TempDir,
     pub source: Source,
 }
 
@@ -272,15 +272,15 @@ impl Fixture {
     }
 
     pub fn over_tree(tree: FolderSizeTree, folders: &[Folder], block_target: usize) -> Self {
-        let dir = tempdir().expect("temp dir");
-        let mut names = FileNameStore::new(dir.path().join(NAMES_FILE));
+        let temp_dir = tempdir().expect("temp dir");
+        let mut names = FileNameStore::new(temp_dir.path().join(NAMES_FILE));
         for folder in folders {
             names.set_names(slot(&tree, &folder.path), packed(&folder.files));
         }
         let unsaved = UnsavedIndex { tree, names };
         Self {
-            source: saved_in_a_segment(dir.path(), unsaved, block_target),
-            dir,
+            source: saved_in_a_segment(temp_dir.path(), unsaved, block_target),
+            temp_dir,
         }
     }
 
@@ -327,7 +327,7 @@ impl Fixture {
     fn graft_directory(&self, top: &str) -> PathBuf {
         let flattened = top.replace(PATH_SEPARATOR, "-");
         let directory = self
-            .dir
+            .temp_dir
             .path()
             .join(format!("{GRAFT_DIRECTORY_PREFIX}{flattened}"));
         std::fs::create_dir_all(&directory).expect("graft directory");

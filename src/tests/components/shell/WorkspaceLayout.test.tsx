@@ -8,18 +8,17 @@ import { spyOnCommand } from '@/tests/ipc-mock'
 import { resetAppStores } from '@/tests/utils/stores'
 
 function mockRect(element: Element, left: number, width: number) {
-  element.getBoundingClientRect = () =>
-    ({
-      left,
-      width,
-      top: 0,
-      right: left + width,
-      bottom: 0,
-      x: left,
-      y: 0,
-      height: 0,
-      toJSON() {},
-    }) as DOMRect
+  element.getBoundingClientRect = () => ({
+    left: left,
+    width: width,
+    top: 0,
+    right: left + width,
+    bottom: 0,
+    x: left,
+    y: 0,
+    height: 0,
+    toJSON: () => {},
+  })
 }
 
 function renderLayout(mode: PaneMode = 'dual') {

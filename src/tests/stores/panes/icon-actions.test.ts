@@ -7,7 +7,7 @@ const UNLISTED_PATH = '/unlisted/app.exe'
 const MISSED_ICON = { path: UNLISTED_PATH, iconDataUrl: null }
 
 function setPlatform(value: string) {
-  Object.defineProperty(navigator, 'platform', { value, configurable: true })
+  Object.defineProperty(navigator, 'platform', { value: value, configurable: true })
 }
 
 function cachedMissForUnlistedPath() {

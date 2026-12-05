@@ -15,7 +15,7 @@ const TARGET = { tabId: 'left-tab-1', path: '/root' }
 function deltaEvent(paneId: string): SessionPatchEvent {
   return {
     mode: 'delta',
-    paneId,
+    paneId: paneId,
     ...TARGET,
     previousBaseline: BASELINE,
     nextBaseline: BASELINE,

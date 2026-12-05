@@ -186,7 +186,7 @@ export const deepTreeChildrenByPath: Record<string, ListTreeChildrenResponse> = 
       {
         path: parent,
         children: names.map((name) => ({
-          name,
+          name: name,
           path: `${parentPrefix}\\${name}`,
           expandability: name === 'out' ? 'empty' : 'nonEmpty',
         })),

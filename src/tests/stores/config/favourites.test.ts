@@ -8,7 +8,7 @@ import {
 } from '@/stores/config/favourites'
 
 function favourites(paths: string[], favouriteNames: Record<string, string> = {}): FavouritesState {
-  return { favourites: paths, favouriteNames }
+  return { favourites: paths, favouriteNames: favouriteNames }
 }
 
 describe('favourites transitions', () => {

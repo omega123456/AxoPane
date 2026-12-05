@@ -75,7 +75,7 @@ describe('item counts', () => {
     const state = panesDataWithLeft(pane)
     const requested = withRequestedItemCounts(
       state,
-      { paneId: 'left', activeTabId: TAB_ID, context },
+      { paneId: 'left', activeTabId: TAB_ID, context: context },
       ['/root/a'],
     )
     expect(requested).not.toBeNull()
@@ -89,7 +89,11 @@ describe('item counts', () => {
       passiveItemCountRequests: {},
     })
     expect(
-      withRequestedItemCounts(state, { paneId: 'left', activeTabId: 'other', context }, []),
+      withRequestedItemCounts(
+        state,
+        { paneId: 'left', activeTabId: 'other', context: context },
+        [],
+      ),
     ).toBeNull()
   })
 
@@ -116,7 +120,7 @@ describe('item counts', () => {
   it('applies counts only to the matching listing and keeps unchanged panes', () => {
     const state = panesDataWithLeft(LISTED)
     const context = itemCountContext('left', state.panes.left, TAB_ID)
-    const events = [{ context, results: [{ path: '/root/a', itemCount: 3 }], done: true }]
+    const events = [{ context: context, results: [{ path: '/root/a', itemCount: 3 }], done: true }]
     const tabs = { left: TAB_ID, right: 'right-tab-1' }
     expect(appliedItemCounts(state, events, tabs)?.panes.left.entries[0].itemCount).toBe(3)
     expect(appliedItemCounts(state, events, { ...tabs, left: 'other' })).toBeNull()
@@ -131,7 +135,7 @@ describe('item counts', () => {
       tabId: TAB_ID,
       path: '/root',
       reason: 'watch' as const,
-      changed: [{ path: '/root/a', entry }],
+      changed: [{ path: '/root/a', entry: entry }],
       removed: [],
     })
     expect(

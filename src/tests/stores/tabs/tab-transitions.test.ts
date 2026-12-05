@@ -16,7 +16,7 @@ import {
 
 function tab(id: string, overrides: Partial<TabState> = {}): TabState {
   return {
-    id,
+    id: id,
     path: `/${id}`,
     sortKey: 'name',
     sortDirection: 'asc',
@@ -29,7 +29,11 @@ function tab(id: string, overrides: Partial<TabState> = {}): TabState {
 
 function panes(leftIds: string[], activeTabIndex = 0, rightIds = ['r1']): TabPanes {
   return {
-    left: { activeTabIndex, tabs: leftIds.map((id) => tab(id)), previouslyActiveTabIds: [] },
+    left: {
+      activeTabIndex: activeTabIndex,
+      tabs: leftIds.map((id) => tab(id)),
+      previouslyActiveTabIds: [],
+    },
     right: { activeTabIndex: 0, tabs: rightIds.map((id) => tab(id)), previouslyActiveTabIds: [] },
   }
 }

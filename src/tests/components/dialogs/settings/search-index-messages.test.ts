@@ -7,23 +7,23 @@ import {
   removalMessages,
 } from '@/components/dialogs/settings/search-index-messages'
 
-const A = '/Users/alex/a'
-const B = '/Users/alex/b'
-const C = '/Users/alex/c'
+const FIRST_PATH = '/Users/alex/a'
+const SECOND_PATH = '/Users/alex/b'
+const THIRD_PATH = '/Users/alex/c'
 
 describe('search-index-messages', () => {
   it('counts every adding outcome and focuses the last one', () => {
     const outcomes = [
-      { path: A, outcome: 'added' as const },
-      { path: B, outcome: 'notFound' as const },
-      { path: C, outcome: 'mergedChildren' as const, mergedCount: 1 },
+      { path: FIRST_PATH, outcome: 'added' as const },
+      { path: SECOND_PATH, outcome: 'notFound' as const },
+      { path: THIRD_PATH, outcome: 'mergedChildren' as const, mergedCount: 1 },
     ]
 
-    expect(addedPaths(outcomes)).toEqual([A, C])
-    expect(focusAfterAdd(outcomes)).toBe(C)
+    expect(addedPaths(outcomes)).toEqual([FIRST_PATH, THIRD_PATH])
+    expect(focusAfterAdd(outcomes)).toBe(THIRD_PATH)
     expect(messagesForOutcomes(outcomes)).toEqual([
       { tone: 'info', text: 'Added 2 folders.' },
-      { tone: 'danger', text: `${B} doesn't exist.` },
+      { tone: 'danger', text: `${SECOND_PATH} doesn't exist.` },
       {
         tone: 'info',
         text: 'c already contained an excluded folder, so the list now shows only c.',
@@ -33,23 +33,27 @@ describe('search-index-messages', () => {
 
   it('shows repeated messages once', () => {
     const outcomes = [
-      { path: B, outcome: 'notFound' as const },
-      { path: B, outcome: 'notFound' as const },
+      { path: SECOND_PATH, outcome: 'notFound' as const },
+      { path: SECOND_PATH, outcome: 'notFound' as const },
     ]
 
-    expect(messagesForOutcomes(outcomes)).toEqual([{ tone: 'danger', text: `${B} doesn't exist.` }])
+    expect(messagesForOutcomes(outcomes)).toEqual([
+      { tone: 'danger', text: `${SECOND_PATH} doesn't exist.` },
+    ])
   })
 
   it('focuses a duplicate row, or nothing when nothing was added', () => {
-    expect(focusAfterAdd([{ path: A, outcome: 'duplicate', detail: B }])).toBe(B)
-    expect(focusAfterAdd([{ path: A, outcome: 'duplicate' }])).toBe(A)
-    expect(focusAfterAdd([{ path: A, outcome: 'rootRejected' }])).toBeNull()
+    expect(focusAfterAdd([{ path: FIRST_PATH, outcome: 'duplicate', detail: SECOND_PATH }])).toBe(
+      SECOND_PATH,
+    )
+    expect(focusAfterAdd([{ path: FIRST_PATH, outcome: 'duplicate' }])).toBe(FIRST_PATH)
+    expect(focusAfterAdd([{ path: FIRST_PATH, outcome: 'rootRejected' }])).toBeNull()
     expect(focusAfterAdd([])).toBeNull()
     expect(messagesForOutcomes([])).toEqual([])
   })
 
   it('names the covering folder, falling back to the path itself', () => {
-    expect(messagesForOutcomes([{ path: A, outcome: 'insideExisting' }])).toEqual([
+    expect(messagesForOutcomes([{ path: FIRST_PATH, outcome: 'insideExisting' }])).toEqual([
       {
         tone: 'info',
         text: 'Already inside a, which is excluded. Remove that exclusion to index this folder.',
@@ -58,11 +62,11 @@ describe('search-index-messages', () => {
   })
 
   it('focuses the next row after a removal, then the previous, then the path field', () => {
-    expect(focusAfterRemove([A, B, C], A)).toBe(B)
-    expect(focusAfterRemove([A, B, C], C)).toBe(B)
-    expect(focusAfterRemove([A], A)).toBeNull()
-    expect(focusAfterRemove([A], B)).toBeNull()
-    expect(removalMessages(B)).toEqual([
+    expect(focusAfterRemove([FIRST_PATH, SECOND_PATH, THIRD_PATH], FIRST_PATH)).toBe(SECOND_PATH)
+    expect(focusAfterRemove([FIRST_PATH, SECOND_PATH, THIRD_PATH], THIRD_PATH)).toBe(SECOND_PATH)
+    expect(focusAfterRemove([FIRST_PATH], FIRST_PATH)).toBeNull()
+    expect(focusAfterRemove([FIRST_PATH], SECOND_PATH)).toBeNull()
+    expect(removalMessages(SECOND_PATH)).toEqual([
       { tone: 'info', text: 'Removed b. Updating the index in the background.' },
     ])
   })

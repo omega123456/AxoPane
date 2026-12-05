@@ -15,7 +15,7 @@ vi.mock('@dnd-kit/react', async () => {
   const React = await import('react')
   return {
     DragDropProvider: ({ children, ...handlers }: { children: ReactNode }) => {
-      dndKitHandlers.current = handlers as DragHandlers
+      dndKitHandlers.current = handlers
       return React.createElement(React.Fragment, null, children)
     },
     PointerSensor: { configure: () => ({}) },
