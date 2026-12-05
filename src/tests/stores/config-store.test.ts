@@ -1,6 +1,58 @@
 import { beforeEach, vi } from 'vitest'
-import { ipc } from '@/tests/ipc-mock'
-import { configFieldPatch, useConfigStore } from '@/stores/config-store'
+import { echoSavedConfig, ipc } from '@/tests/ipc-mock'
+import { configFieldPatch, useConfigStore, type ConfigSnapshot } from '@/stores/config-store'
+import { appConfig, configSnapshot } from '@/tests/utils/config-fixtures'
+
+type PersistedSetting = {
+  label: string
+  persist: () => Promise<void>
+  patch: Partial<ConfigSnapshot>
+}
+
+const RENAMED_FAVOURITES = { 'C:\\A': 'Work', '/Users/b': 'Bee' }
+
+const PERSISTED_SETTINGS: PersistedSetting[] = [
+  {
+    label: 'favourites collapsed state',
+    persist: () => useConfigStore.getState().setFavouritesCollapsed(true),
+    patch: { favouritesCollapsed: true },
+  },
+  {
+    label: 'update check interval',
+    persist: () => useConfigStore.getState().setUpdateCheckInterval('5h'),
+    patch: { updateCheckInterval: '5h' },
+  },
+  {
+    label: 'date format',
+    persist: () => useConfigStore.getState().setDateFormat('dme'),
+    patch: { dateFormat: 'dme' },
+  },
+  {
+    label: 'show-time toggle',
+    persist: () => useConfigStore.getState().setShowTime(true),
+    patch: { showTime: true },
+  },
+  {
+    label: 'show-seconds toggle',
+    persist: () => useConfigStore.getState().setShowSeconds(true),
+    patch: { showSeconds: true },
+  },
+  {
+    label: 'relative-dates toggle',
+    persist: () => useConfigStore.getState().setRelativeDates(true),
+    patch: { relativeDates: true },
+  },
+  {
+    label: 'auto-folder-size toggle',
+    persist: () => useConfigStore.getState().setAutoFolderSize(false),
+    patch: { autoFolderSize: false },
+  },
+  {
+    label: 'auto-expand-active-queue-toasts toggle',
+    persist: () => useConfigStore.getState().setAutoExpandActiveQueueToasts(true),
+    patch: { autoExpandActiveQueueToasts: true },
+  },
+]
 
 beforeEach(() => {
   ipc.install()
@@ -9,8 +61,7 @@ beforeEach(() => {
 
 describe('config-store', () => {
   it('adds, deduplicates, reorders, removes, and persists favourites across path forms', async () => {
-    const saveConfig = vi.fn((payload) => payload.config)
-    ipc.override('save_config', saveConfig)
+    const saveConfig = echoSavedConfig()
     const store = useConfigStore.getState()
 
     await store.addFavourite('C:\\Users\\Omega')
@@ -30,21 +81,20 @@ describe('config-store', () => {
   })
 
   it('renames favourites, restores the folder name when blank, and drops names on removal', async () => {
-    const saveConfig = vi.fn((payload) => payload.config)
-    ipc.override('save_config', saveConfig)
+    const saveConfig = echoSavedConfig()
     useConfigStore.setState({ favourites: ['C:\\A', '/Users/b'], renamingFavourite: 'C:\\A' })
     const store = useConfigStore.getState()
 
     await store.renameFavourite('C:\\A', '  Work  ')
     await store.renameFavourite('/Users/b', 'Bee')
     expect(useConfigStore.getState()).toMatchObject({
-      favouriteNames: { 'C:\\A': 'Work', '/Users/b': 'Bee' },
+      favouriteNames: RENAMED_FAVOURITES,
       renamingFavourite: null,
     })
     expect(saveConfig).toHaveBeenLastCalledWith(
       expect.objectContaining({
         config: expect.objectContaining({
-          favouriteNames: { 'C:\\A': 'Work', '/Users/b': 'Bee' },
+          favouriteNames: RENAMED_FAVOURITES,
         }),
       }),
     )
@@ -61,32 +111,26 @@ describe('config-store', () => {
   })
 
   it('inserts a forward-dragged favourite before the targeted row', async () => {
-    ipc.override('save_config', (payload) => payload.config)
+    echoSavedConfig()
     useConfigStore.setState({ favourites: ['C:\\A', 'C:\\B', 'C:\\C'] })
     await useConfigStore.getState().reorderFavourite('C:\\A', 2)
     expect(useConfigStore.getState().favourites).toEqual(['C:\\B', 'C:\\A', 'C:\\C'])
   })
 
   it('hydrates from an AppConfig', () => {
-    useConfigStore.getState().hydrate({
-      theme: 'light',
-      showHiddenFiles: true,
-      dismissedEverythingBanner: true,
-      updateCheckInterval: '1d',
-      logLevel: 'info',
-      dateFormat: 'dmy',
-      showTime: false,
-      showSeconds: false,
-      relativeDates: true,
-      autoFolderSize: false,
-      autoExpandActiveQueueToasts: true,
-      favourites: ['C:\\Users\\Omega'],
-      favouriteNames: {},
-      favouritesCollapsed: true,
-      indexExclusions: [],
-      indexFolders: false,
-      indexFiles: false,
-    })
+    useConfigStore.getState().hydrate(
+      configSnapshot({
+        theme: 'light',
+        showHiddenFiles: true,
+        dismissedEverythingBanner: true,
+        dateFormat: 'dmy',
+        relativeDates: true,
+        autoFolderSize: false,
+        autoExpandActiveQueueToasts: true,
+        favourites: ['C:\\Users\\Omega'],
+        favouritesCollapsed: true,
+      }),
+    )
 
     const state = useConfigStore.getState()
     expect(state.theme).toBe('light')
@@ -100,138 +144,19 @@ describe('config-store', () => {
     expect(state.favouritesCollapsed).toBe(true)
   })
 
-  it('persists the favourites collapsed state through save_config', async () => {
-    const saveConfig = vi.fn((payload) => payload.config)
-    ipc.override('save_config', saveConfig)
+  it.each(PERSISTED_SETTINGS)('persists the $label through save_config', async (setting) => {
+    const saveConfig = echoSavedConfig()
 
-    await useConfigStore.getState().setFavouritesCollapsed(true)
+    await setting.persist()
 
-    expect(useConfigStore.getState().favouritesCollapsed).toBe(true)
+    expect(useConfigStore.getState()).toMatchObject(setting.patch)
     expect(saveConfig).toHaveBeenCalledWith(
-      expect.objectContaining({
-        config: expect.objectContaining({ favouritesCollapsed: true }),
-      }),
-    )
-  })
-
-  it('persists the update check interval through save_config', async () => {
-    const saveConfig = vi.fn((payload) => payload.config)
-    ipc.override('save_config', saveConfig)
-
-    await useConfigStore.getState().setUpdateCheckInterval('5h')
-
-    expect(useConfigStore.getState().updateCheckInterval).toBe('5h')
-    expect(saveConfig).toHaveBeenCalledWith(
-      expect.objectContaining({
-        config: expect.objectContaining({ updateCheckInterval: '5h' }),
-      }),
-    )
-  })
-
-  it('persists the date format through save_config', async () => {
-    const saveConfig = vi.fn((payload) => payload.config)
-    ipc.override('save_config', saveConfig)
-
-    await useConfigStore.getState().setDateFormat('dme')
-
-    expect(useConfigStore.getState().dateFormat).toBe('dme')
-    expect(saveConfig).toHaveBeenCalledWith(
-      expect.objectContaining({
-        config: expect.objectContaining({ dateFormat: 'dme' }),
-      }),
-    )
-  })
-
-  it('persists the show-time toggle through save_config', async () => {
-    const saveConfig = vi.fn((payload) => payload.config)
-    ipc.override('save_config', saveConfig)
-
-    await useConfigStore.getState().setShowTime(true)
-
-    expect(useConfigStore.getState().showTime).toBe(true)
-    expect(saveConfig).toHaveBeenCalledWith(
-      expect.objectContaining({
-        config: expect.objectContaining({ showTime: true }),
-      }),
-    )
-  })
-
-  it('persists the show-seconds toggle through save_config', async () => {
-    const saveConfig = vi.fn((payload) => payload.config)
-    ipc.override('save_config', saveConfig)
-
-    await useConfigStore.getState().setShowSeconds(true)
-
-    expect(useConfigStore.getState().showSeconds).toBe(true)
-    expect(saveConfig).toHaveBeenCalledWith(
-      expect.objectContaining({
-        config: expect.objectContaining({ showSeconds: true }),
-      }),
-    )
-  })
-
-  it('persists the relative-dates toggle through save_config', async () => {
-    const saveConfig = vi.fn((payload) => payload.config)
-    ipc.override('save_config', saveConfig)
-
-    await useConfigStore.getState().setRelativeDates(true)
-
-    expect(useConfigStore.getState().relativeDates).toBe(true)
-    expect(saveConfig).toHaveBeenCalledWith(
-      expect.objectContaining({
-        config: expect.objectContaining({ relativeDates: true }),
-      }),
-    )
-  })
-
-  it('persists the auto-folder-size toggle through save_config', async () => {
-    const saveConfig = vi.fn((payload) => payload.config)
-    ipc.override('save_config', saveConfig)
-
-    await useConfigStore.getState().setAutoFolderSize(false)
-
-    expect(useConfigStore.getState().autoFolderSize).toBe(false)
-    expect(saveConfig).toHaveBeenCalledWith(
-      expect.objectContaining({
-        config: expect.objectContaining({ autoFolderSize: false }),
-      }),
-    )
-  })
-
-  it('persists the auto-expand-active-queue-toasts toggle through save_config', async () => {
-    const saveConfig = vi.fn((payload) => payload.config)
-    ipc.override('save_config', saveConfig)
-
-    await useConfigStore.getState().setAutoExpandActiveQueueToasts(true)
-
-    expect(useConfigStore.getState().autoExpandActiveQueueToasts).toBe(true)
-    expect(saveConfig).toHaveBeenCalledWith(
-      expect.objectContaining({
-        config: expect.objectContaining({ autoExpandActiveQueueToasts: true }),
-      }),
+      expect.objectContaining({ config: expect.objectContaining(setting.patch) }),
     )
   })
 
   it('hydrates the log level and applies + persists a new level', async () => {
-    useConfigStore.getState().hydrate({
-      theme: 'light',
-      showHiddenFiles: false,
-      dismissedEverythingBanner: false,
-      updateCheckInterval: '1d',
-      logLevel: 'warn',
-      dateFormat: 'ymd',
-      showTime: false,
-      showSeconds: false,
-      relativeDates: false,
-      autoFolderSize: true,
-      autoExpandActiveQueueToasts: false,
-      favourites: [],
-      favouriteNames: {},
-      favouritesCollapsed: false,
-      indexExclusions: [],
-      indexFolders: false,
-      indexFiles: false,
-    })
+    useConfigStore.getState().hydrate(configSnapshot({ theme: 'light', logLevel: 'warn' }))
     expect(useConfigStore.getState().logLevel).toBe('warn')
 
     const setLogLevel = vi.fn(() => undefined)
@@ -244,46 +169,7 @@ describe('config-store', () => {
   })
 
   it('persists the dismissed banner flag through save_config', () => {
-    const saveConfig = vi.fn(() => ({
-      theme: 'system' as const,
-      showHiddenFiles: false,
-      dismissedEverythingBanner: true,
-      updateCheckInterval: '1d' as const,
-      logLevel: 'info' as const,
-      dateFormat: 'ymd' as const,
-      showTime: false,
-      showSeconds: false,
-      relativeDates: false,
-      autoFolderSize: true,
-      autoExpandActiveQueueToasts: false,
-      favourites: [],
-      favouriteNames: {},
-      favouritesCollapsed: false,
-      indexExclusions: [],
-      indexFolders: false,
-      indexFiles: false,
-      keybindings: {},
-      columns: [],
-      layout: {
-        detailsVisible: false,
-        treeWidthPx: 212,
-        favouritesHeightPx: 112,
-        paneSplit: 0.5,
-        columnWidths: {
-          name: 320,
-          size: 96,
-          items: 72,
-          type: 136,
-          modified: 128,
-          created: 128,
-        },
-        defaultPaneMode: 'dual' as const,
-        defaultViewMode: 'details' as const,
-        restoreSession: true,
-        zoom: '100' as const,
-      },
-    }))
-    ipc.override('save_config', saveConfig)
+    const saveConfig = echoSavedConfig()
 
     useConfigStore.getState().dismissEverythingBanner()
 
@@ -294,24 +180,7 @@ describe('config-store', () => {
           theme: 'system',
           showHiddenFiles: false,
           dismissedEverythingBanner: true,
-          layout: expect.objectContaining({
-            detailsVisible: false,
-            treeWidthPx: 212,
-            favouritesHeightPx: 112,
-            paneSplit: 0.5,
-            columnWidths: {
-              name: 320,
-              size: 96,
-              items: 72,
-              type: 136,
-              modified: 128,
-              created: 128,
-            },
-            defaultPaneMode: 'dual',
-            defaultViewMode: 'details',
-            restoreSession: true,
-            zoom: '100',
-          }),
+          layout: expect.objectContaining(appConfig().layout),
         }),
       }),
     )

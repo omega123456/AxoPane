@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ipc } from '@/tests/ipc-mock'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { ipc, spyOnCommand } from '@/tests/ipc-mock'
 import type { ConflictInfo, OpProgress, OpSnapshot, ThroughputSample } from '@/lib/types/ipc'
 import {
   activeConflict,
@@ -30,6 +30,20 @@ function progress(overrides: Partial<OpProgress>): OpProgress {
     errorMessage: null,
     ...overrides,
   }
+}
+
+function deleteProgress(overrides: Partial<OpProgress>): OpProgress {
+  return progress({
+    operationId: 'delete-1',
+    kind: 'delete',
+    itemNames: ['folder'],
+    totalItems: 1,
+    totalBytes: 100,
+    currentFileName: null,
+    currentFileCopiedBytes: 0,
+    currentFileTotalBytes: 0,
+    ...overrides,
+  })
 }
 
 function conflict(id: string): ConflictInfo {
@@ -178,51 +192,27 @@ describe('queue store', () => {
 
   it('keeps delete throughput history when progress is monotonic', () => {
     useQueueStore.getState().applyProgress(
-      progress({
-        operationId: 'delete-1',
-        kind: 'delete',
-        itemNames: ['folder'],
-        totalItems: 1,
+      deleteProgress({
         completedItems: 0,
-        totalBytes: 100,
         copiedBytes: 0,
         progressPercent: 0,
         bytesPerSecond: 0,
-        currentFileName: null,
-        currentFileCopiedBytes: 0,
-        currentFileTotalBytes: 0,
       }),
     )
     useQueueStore.getState().applyProgress(
-      progress({
-        operationId: 'delete-1',
-        kind: 'delete',
-        itemNames: ['folder'],
-        totalItems: 1,
+      deleteProgress({
         completedItems: 0,
-        totalBytes: 100,
         copiedBytes: 40,
         progressPercent: 40,
         bytesPerSecond: 400,
-        currentFileName: null,
-        currentFileCopiedBytes: 0,
-        currentFileTotalBytes: 0,
       }),
     )
     useQueueStore.getState().applyProgress(
-      progress({
-        operationId: 'delete-1',
-        kind: 'delete',
-        itemNames: ['folder'],
-        totalItems: 1,
+      deleteProgress({
         completedItems: 1,
-        totalBytes: 100,
         copiedBytes: 100,
         progressPercent: 100,
         bytesPerSecond: 100,
-        currentFileName: null,
-        currentFileCopiedBytes: 0,
-        currentFileTotalBytes: 0,
       }),
     )
 
@@ -326,16 +316,8 @@ describe('queue store', () => {
   })
 
   it('pause/resume proxy to IPC and optimistically update status', () => {
-    const pauseSpy = vi.fn()
-    const resumeSpy = vi.fn()
-    ipc.override('pause_op', () => {
-      pauseSpy()
-      return undefined
-    })
-    ipc.override('resume_op', () => {
-      resumeSpy()
-      return undefined
-    })
+    const pauseSpy = spyOnCommand('pause_op')
+    const resumeSpy = spyOnCommand('resume_op')
 
     useQueueStore.getState().applyProgress(progress({ operationId: 'op-1', status: 'active' }))
     useQueueStore.getState().pause('op-1')
@@ -348,22 +330,14 @@ describe('queue store', () => {
   })
 
   it('cancel proxies to IPC', () => {
-    const cancelSpy = vi.fn()
-    ipc.override('cancel_op', () => {
-      cancelSpy()
-      return undefined
-    })
+    const cancelSpy = spyOnCommand('cancel_op')
     useQueueStore.getState().applyProgress(progress({ operationId: 'op-1' }))
     useQueueStore.getState().cancel('op-1')
     expect(cancelSpy).toHaveBeenCalled()
   })
 
   it('skip proxies to IPC', () => {
-    const skipSpy = vi.fn()
-    ipc.override('skip_op', () => {
-      skipSpy()
-      return undefined
-    })
+    const skipSpy = spyOnCommand('skip_op')
     useQueueStore.getState().skip('op-1')
     expect(skipSpy).toHaveBeenCalled()
   })

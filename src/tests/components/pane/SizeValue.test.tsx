@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react'
 import { beforeEach } from 'vitest'
 import { SizeValue } from '@/components/pane/SizeValue'
 import { usePanesStore } from '@/stores/panes-store'
-import { directoryEntry, fileEntry } from '@/tests/stores/panes/pane-fixtures'
+import { directoryEntry, fileEntry } from '@/tests/utils/entry-fixtures'
 
 beforeEach(() => {
   usePanesStore.getState().reset()

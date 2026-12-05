@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import type { DirPatchEvent } from '@/lib/types/ipc'
 import { dirPatchOutcome, paneIdFromTabId, patchEntries } from '@/stores/panes/dir-patch'
 import type { TreeNodeState } from '@/stores/panes/pane-state'
-import { directoryEntry, fileEntry, panesDataWithLeft, paneWith } from './pane-fixtures'
+import { directoryEntry, fileEntry } from '@/tests/utils/entry-fixtures'
+import { panesDataWithLeft, paneWith } from './pane-fixtures'
 
 const TAB_ID = 'left-tab-1'
 

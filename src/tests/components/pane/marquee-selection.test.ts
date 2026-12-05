@@ -5,7 +5,7 @@ import {
   marqueeRectBetween,
   marqueeSelection,
 } from '@/components/pane/marquee-selection'
-import { fileEntry } from '@/tests/stores/panes/pane-fixtures'
+import { fileEntry } from '@/tests/utils/entry-fixtures'
 
 const GEOMETRY = { listInsetPx: 0, rowHeightPx: 10, rowCount: 4, parentOffset: 1 }
 const ENTRIES = [fileEntry('/a'), fileEntry('/b'), fileEntry('/c')]

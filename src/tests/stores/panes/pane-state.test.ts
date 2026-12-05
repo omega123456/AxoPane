@@ -6,7 +6,8 @@ import {
   isListingSettled,
   PANE_TITLES,
 } from '@/stores/panes/pane-state'
-import { fileEntry, paneWith } from './pane-fixtures'
+import { fileEntry } from '@/tests/utils/entry-fixtures'
+import { paneWith } from './pane-fixtures'
 
 describe('isListingSettled', () => {
   it('is true once a complete listing has finished loading', () => {

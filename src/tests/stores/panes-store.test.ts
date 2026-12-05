@@ -1,88 +1,161 @@
 import { beforeEach, vi } from 'vitest'
-import { ipc } from '@/tests/ipc-mock'
+import { echoSavedConfig, echoSavedSession, ipc, spyOnCommand } from '@/tests/ipc-mock'
 import { getParentPath, schedulePersistSession, usePanesStore } from '@/stores/panes-store'
 import { useRecentFoldersStore } from '@/stores/recent-folders-store'
 import { useSelectionStore } from '@/stores/selection-store'
 import { activeTab, useTabsStore } from '@/stores/tabs-store'
 import { useConfigStore } from '@/stores/config-store'
+import type { TreeNodeState } from '@/stores/panes/pane-state'
 import { TRASH_PATH } from '@/lib/trash'
-import type {
-  DirectoryEntry,
-  ListDirRequest,
-  ListDirResponse,
-  ListTreeChildrenRequest,
-  ListTreeChildrenResponse,
-  SaveConfigRequest,
-  SessionState,
+import {
+  SESSION_PAGE_SIZE,
+  type ActiveItemsSortResponse,
+  type BeginNavigationRequest,
+  type BeginNavigationResponse,
+  type DirectoryEntry,
+  type DirPatchEvent,
+  type ListDirRequest,
+  type ListDirResponse,
+  type ListTreeChildrenRequest,
+  type ListTreeChildrenResponse,
+  type SessionRangeResponse,
+  type VolumeInfo,
 } from '@/lib/types/ipc'
+import { directoryEntry, entryNameOf, fileEntry } from '@/tests/utils/entry-fixtures'
+import { TEST_ROOT, windowsChildPath } from '@/tests/utils/fixture-constants'
+import {
+  EVERYTHING_INDEX_READY,
+  EVERYTHING_INDEX_UNAVAILABLE,
+  macIndexStatus,
+} from '@/tests/utils/index-status-fixtures'
+import { volumeInfo } from '@/tests/utils/volume-fixtures'
+import { tabInput } from '@/tests/utils/tab-fixtures'
+import { listingsByPath, type ListingsByPath } from '@/tests/utils/listings'
+import { resetAppStores, selectEntries, setPaneState } from '@/tests/utils/stores'
+import { withFakeTimers } from '@/tests/utils/timers'
+import { createDeferred } from '@/tests/utils/deferred'
+import { beginSessionResponse, sessionBaseline } from '@/tests/utils/session-fixtures'
 
-function dir(name: string, isDir = true): DirectoryEntry {
-  return {
-    id: name,
-    name,
-    path: `C:\\root\\${name}`,
-    isDir,
-    sizeBytes: isDir ? null : 100,
-    itemCount: isDir ? 1 : null,
-    typeLabel: isDir ? 'Folder' : 'File',
-    modifiedAt: null,
-    createdAt: null,
-    attributes: [],
-    isHidden: false,
-    isSystem: false,
-  }
+type SessionResponderSpec = {
+  entries: DirectoryEntry[]
+  sessionId: number
 }
 
-function dirAt(path: string, isDir = true): DirectoryEntry {
-  const name = path.split('\\').filter(Boolean).at(-1) ?? path
+const ICON_DATA_URL = 'data:image/png;base64,abc'
+const FAILING_PATH = 'C:\\fail'
+const ACCESS_DENIED = 'Access is denied'
+
+function folderAt(path: string): DirectoryEntry {
+  return directoryEntry(path, { itemCount: 1 })
+}
+
+function fileAt(path: string): DirectoryEntry {
+  return fileEntry(path, { sizeBytes: 100 })
+}
+
+function rootFolder(name: string): DirectoryEntry {
+  return { ...folderAt(windowsChildPath(TEST_ROOT, name)), id: name }
+}
+
+function rootFile(name: string): DirectoryEntry {
+  return { ...fileAt(windowsChildPath(TEST_ROOT, name)), id: name }
+}
+
+function treeNode(path: string, overrides: Partial<TreeNodeState> = {}): TreeNodeState {
   return {
-    ...dir(name, isDir),
     id: path,
-    name,
-    path,
+    name: entryNameOf(path),
+    path: path,
+    parentPath: getParentPath(path),
+    children: [],
+    expanded: false,
+    loaded: false,
+    ...overrides,
   }
 }
 
-function responder(payload: ListDirRequest): ListDirResponse {
-  if (payload.path === 'C:\\fail') {
-    throw new Error('Access is denied')
+function responder(request: ListDirRequest): ListDirResponse {
+  if (request.path === FAILING_PATH) {
+    throw new Error(ACCESS_DENIED)
   }
-  return { path: payload.path, entries: [dir('Alpha'), dir('Beta', false)] }
+  return { path: request.path, entries: [rootFolder('Alpha'), rootFile('Beta')] }
 }
 
-function treeResponder(payload: ListTreeChildrenRequest): ListTreeChildrenResponse {
-  if (payload.path === 'C:\\fail') {
-    throw new Error('Access is denied')
+function treeResponder(request: ListTreeChildrenRequest): ListTreeChildrenResponse {
+  if (request.path === FAILING_PATH) {
+    throw new Error(ACCESS_DENIED)
   }
   return {
-    path: payload.path,
-    children: [
-      {
-        name: 'Alpha',
-        path: 'C:\\root\\Alpha',
-        expandability: 'empty',
-      },
-    ],
+    path: request.path,
+    children: [{ name: 'Alpha', path: 'C:\\root\\Alpha', expandability: 'empty' }],
   }
+}
+
+function serveRootListings(entriesByPath: ListingsByPath) {
+  ipc.override('list_dir', listingsByPath(entriesByPath, responder))
+}
+
+function overrideTreeChildren(childPathByParent: Record<string, string>) {
+  ipc.override('list_tree_children', (request) => {
+    const childPath = childPathByParent[request.path]
+    if (childPath === undefined) {
+      return { path: request.path, children: [] }
+    }
+    const expandability = childPath in childPathByParent ? 'nonEmpty' : 'empty'
+    return {
+      path: request.path,
+      children: [{ name: childPath, path: childPath, expandability: expandability }],
+    }
+  })
+}
+
+function initializeBothPanesAt(path: string, volumes: VolumeInfo[]) {
+  usePanesStore.getState().initialize({
+    session: { activePane: 'left', leftPath: path, rightPath: path },
+    showHiddenFiles: false,
+    folderSizeIndexStatus: EVERYTHING_INDEX_UNAVAILABLE,
+    volumes: volumes,
+  })
+}
+
+function leftTabId() {
+  return useTabsStore.getState().panes.left.tabs[0].id
+}
+
+function applyLeftWatchPatch(path: string, change: Pick<DirPatchEvent, 'changed' | 'removed'>) {
+  usePanesStore
+    .getState()
+    .applyDirPatch({ tabId: leftTabId(), path: path, reason: 'watch', ...change })
+}
+
+function sessionResponder(spec: SessionResponderSpec) {
+  return (request: BeginNavigationRequest) =>
+    beginSessionResponse({
+      paneId: request.paneId,
+      tabId: request.tabId,
+      path: request.path,
+      entries: spec.entries,
+      baseline: sessionBaseline({ sessionId: spec.sessionId, navigationRevision: spec.sessionId }),
+    })
+}
+
+function visibleRows(startIndex: number, endIndex: number) {
+  return { startIndex: startIndex, endIndex: endIndex, viewportCount: 0 }
 }
 
 beforeEach(() => {
   ipc.install()
-  usePanesStore.getState().reset()
-  useSelectionStore.getState().reset()
-  useTabsStore.getState().reset()
-  useConfigStore.getState().reset()
+  resetAppStores()
   useConfigStore.setState({ autoFolderSize: true })
   ipc.override('list_dir', responder)
   ipc.override('list_tree_children', treeResponder)
-  ipc.override('set_tab_watch', () => undefined)
-  ipc.override('save_session', (payload) => payload.session)
+  echoSavedSession()
 })
 
 describe('panes-store navigation', () => {
   it('navigates, sorts, and records an error', async () => {
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
-    expect(usePanesStore.getState().panes.left.entries.map((e) => e.name)).toEqual([
+    expect(usePanesStore.getState().panes.left.entries.map((entry) => entry.name)).toEqual([
       'Alpha',
       'Beta',
     ])
@@ -104,35 +177,21 @@ describe('panes-store navigation', () => {
   })
 
   it('restores the previously selected folder as the keyboard focus when returning to its parent', async () => {
-    ipc.override('list_dir', (payload) => {
-      if (payload.path === 'C:\\root') {
-        return {
-          path: payload.path,
-          entries: [
-            dirAt('C:\\root\\Alpha'),
-            dirAt('C:\\root\\Beta'),
-            dirAt('C:\\root\\Gamma'),
-            dirAt('C:\\root\\Delta'),
-          ],
-        }
-      }
-
-      if (payload.path === 'C:\\root\\Gamma') {
-        return {
-          path: payload.path,
-          entries: [dirAt('C:\\root\\Gamma\\Nested A'), dirAt('C:\\root\\Gamma\\Nested B')],
-        }
-      }
-
-      return responder(payload)
+    serveRootListings({
+      'C:\\root': [
+        folderAt('C:\\root\\Alpha'),
+        folderAt('C:\\root\\Beta'),
+        folderAt('C:\\root\\Gamma'),
+        folderAt('C:\\root\\Delta'),
+      ],
+      'C:\\root\\Gamma': [
+        folderAt('C:\\root\\Gamma\\Nested A'),
+        folderAt('C:\\root\\Gamma\\Nested B'),
+      ],
     })
 
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
-    useSelectionStore.getState().setSelection('left', {
-      selectedIds: ['C:\\root\\Gamma'],
-      anchorId: 'C:\\root\\Gamma',
-      focusedId: 'C:\\root\\Gamma',
-    })
+    selectEntries('left', ['C:\\root\\Gamma'])
     usePanesStore.getState().setFocusedEntry('left', 'C:\\root\\Gamma')
 
     await usePanesStore.getState().navigatePane('left', 'C:\\root\\Gamma')
@@ -143,27 +202,15 @@ describe('panes-store navigation', () => {
   })
 
   it('selects, focuses, and requests a reveal for the folder left behind when going up', async () => {
-    ipc.override('list_dir', (payload) => {
-      if (payload.path === 'C:\\root') {
-        return {
-          path: payload.path,
-          entries: [dirAt('C:\\root\\Alpha'), dirAt('C:\\root\\Gamma')],
-        }
-      }
-      if (payload.path === 'C:\\root\\Gamma') {
-        return { path: payload.path, entries: [dirAt('C:\\root\\Gamma\\Nested')] }
-      }
-      return responder(payload)
+    serveRootListings({
+      'C:\\root': [folderAt('C:\\root\\Alpha'), folderAt('C:\\root\\Gamma')],
+      'C:\\root\\Gamma': [folderAt('C:\\root\\Gamma\\Nested')],
     })
 
     await usePanesStore.getState().navigatePane('left', 'C:\\root\\Gamma')
     // Selecting something inside the child must not defeat the reveal: the
     // parent listing still highlights the folder we came back from.
-    useSelectionStore.getState().setSelection('left', {
-      selectedIds: ['C:\\root\\Gamma\\Nested'],
-      anchorId: 'C:\\root\\Gamma\\Nested',
-      focusedId: 'C:\\root\\Gamma\\Nested',
-    })
+    selectEntries('left', ['C:\\root\\Gamma\\Nested'])
 
     await usePanesStore.getState().goUp('left')
 
@@ -178,26 +225,14 @@ describe('panes-store navigation', () => {
   })
 
   it('highlights the folder returned from when going back lands on its parent', async () => {
-    ipc.override('list_dir', (payload) => {
-      if (payload.path === 'C:\\root') {
-        return {
-          path: payload.path,
-          entries: [dirAt('C:\\root\\Alpha'), dirAt('C:\\root\\Gamma')],
-        }
-      }
-      if (payload.path === 'C:\\root\\Gamma') {
-        return { path: payload.path, entries: [dirAt('C:\\root\\Gamma\\Nested')] }
-      }
-      return responder(payload)
+    serveRootListings({
+      'C:\\root': [folderAt('C:\\root\\Alpha'), folderAt('C:\\root\\Gamma')],
+      'C:\\root\\Gamma': [folderAt('C:\\root\\Gamma\\Nested')],
     })
 
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
     await usePanesStore.getState().navigatePane('left', 'C:\\root\\Gamma')
-    useSelectionStore.getState().setSelection('left', {
-      selectedIds: ['C:\\root\\Gamma\\Nested'],
-      anchorId: 'C:\\root\\Gamma\\Nested',
-      focusedId: 'C:\\root\\Gamma\\Nested',
-    })
+    selectEntries('left', ['C:\\root\\Gamma\\Nested'])
 
     await usePanesStore.getState().goBack('left')
 
@@ -209,7 +244,7 @@ describe('panes-store navigation', () => {
   it('does not reveal anything when a history step lands on a non-parent path', async () => {
     ipc.override('list_dir', (payload) => ({
       path: payload.path,
-      entries: [dirAt(`${payload.path}\\Alpha`), dirAt(`${payload.path}\\Beta`)],
+      entries: [folderAt(`${payload.path}\\Alpha`), folderAt(`${payload.path}\\Beta`)],
     }))
 
     await usePanesStore.getState().navigatePane('left', 'C:\\root\\one')
@@ -223,8 +258,7 @@ describe('panes-store navigation', () => {
   })
 
   it('debounces filter draft then applies it', async () => {
-    vi.useFakeTimers()
-    try {
+    await withFakeTimers(async () => {
       await usePanesStore.getState().navigatePane('left', 'C:\\root')
       usePanesStore.getState().setFilterDraft('left', 'Al')
       expect(usePanesStore.getState().panes.left.typing).toBe(true)
@@ -235,26 +269,18 @@ describe('panes-store navigation', () => {
       usePanesStore.getState().setFilterDraft('left', 'X')
       usePanesStore.getState().clearFilter('left')
       expect(usePanesStore.getState().panes.left.filterApplied).toBe('')
-    } finally {
-      vi.useRealTimers()
-    }
+    })
   })
 
   it('clears the active filter when entering a fresh folder', async () => {
     const listDir = vi.fn(responder)
     ipc.override('list_dir', listDir)
-    usePanesStore.setState((state) => ({
-      panes: {
-        ...state.panes,
-        left: {
-          ...state.panes.left,
-          path: 'C:\\root',
-          filterDraft: 'report',
-          filterApplied: 'report',
-          typing: true,
-        },
-      },
-    }))
+    setPaneState('left', {
+      path: 'C:\\root',
+      filterDraft: 'report',
+      filterApplied: 'report',
+      typing: true,
+    })
 
     await usePanesStore.getState().navigatePane('left', 'C:\\root\\child')
 
@@ -316,21 +342,14 @@ describe('panes-store navigation', () => {
   it('sorts locally without reloading the pane or re-requesting sizes', async () => {
     const listDir = vi.fn(() => ({
       path: 'C:\\root',
-      entries: [dirAt('C:\\root\\Alpha'), dirAt('C:\\root\\Beta')],
+      entries: [folderAt('C:\\root\\Alpha'), folderAt('C:\\root\\Beta')],
     }))
     const setTabWatch = vi.fn(() => undefined)
     const requestFolderSizes = vi.fn(() => undefined)
     ipc.override('list_dir', listDir)
     ipc.override('set_tab_watch', setTabWatch)
     ipc.override('request_folder_sizes', requestFolderSizes)
-    usePanesStore.setState({
-      folderSizeIndexStatus: {
-        backend: 'everything',
-        isAvailable: true,
-        state: 'upToDate',
-        fileNamesAvailable: false,
-      },
-    })
+    usePanesStore.setState({ folderSizeIndexStatus: EVERYTHING_INDEX_READY })
 
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
     listDir.mockClear()
@@ -353,7 +372,7 @@ describe('panes-store navigation', () => {
   it('requests normal listings and watches without synchronous item counts', async () => {
     const listDir = vi.fn(() => ({
       path: 'C:\\root',
-      entries: [dirAt('C:\\root\\Alpha'), dirAt('C:\\root\\Beta', false)],
+      entries: [folderAt('C:\\root\\Alpha'), fileAt('C:\\root\\Beta')],
     }))
     const setTabWatch = vi.fn(() => undefined)
     ipc.override('list_dir', listDir)
@@ -378,9 +397,9 @@ describe('panes-store navigation', () => {
     ipc.override('list_dir', () => ({
       path: 'C:\\root',
       entries: [
-        { ...dirAt('C:\\root\\notes.txt', false), typeLabel: 'TXT file' },
-        { ...dirAt('C:\\root\\archive.zip', false), typeLabel: 'ZIP file' },
-        { ...dirAt('C:\\root\\app.exe', false), typeLabel: 'EXE file' },
+        { ...fileAt('C:\\root\\notes.txt'), typeLabel: 'TXT file' },
+        { ...fileAt('C:\\root\\archive.zip'), typeLabel: 'ZIP file' },
+        { ...fileAt('C:\\root\\app.exe'), typeLabel: 'EXE file' },
       ],
     }))
 
@@ -405,10 +424,10 @@ describe('panes-store navigation', () => {
     ipc.override('list_dir', () => ({
       path: 'C:\\root',
       entries: [
-        dirAt('C:\\root\\Zulu'),
-        dirAt('C:\\root\\Gamma'),
-        dirAt('C:\\root\\Beta'),
-        dirAt('C:\\root\\Alpha'),
+        folderAt('C:\\root\\Zulu'),
+        folderAt('C:\\root\\Gamma'),
+        folderAt('C:\\root\\Beta'),
+        folderAt('C:\\root\\Alpha'),
       ],
     }))
 
@@ -489,14 +508,7 @@ describe('panes-store navigation', () => {
     expect(request).not.toHaveBeenCalled()
 
     // With automatic sizing every folder is refreshed, known or not.
-    usePanesStore.setState({
-      folderSizeIndexStatus: {
-        backend: 'macIndex',
-        isAvailable: true,
-        state: 'upToDate',
-        fileNamesAvailable: true,
-      },
-    })
+    usePanesStore.setState({ folderSizeIndexStatus: macIndexStatus() })
     request.mockClear()
     await usePanesStore.getState().refreshSizes('left')
     expect(request).toHaveBeenLastCalledWith({ paths: ['C:\\root\\Alpha'], mode: 'refresh' })
@@ -509,14 +521,7 @@ describe('panes-store navigation', () => {
   })
 
   it('clears pending refresh requests when the refresh request fails', async () => {
-    usePanesStore.setState({
-      folderSizeIndexStatus: {
-        backend: 'everything',
-        isAvailable: true,
-        state: 'upToDate',
-        fileNamesAvailable: false,
-      },
-    })
+    usePanesStore.setState({ folderSizeIndexStatus: EVERYTHING_INDEX_READY })
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
     ipc.override('request_folder_sizes', () => {
       throw new Error('refresh failed')
@@ -529,12 +534,12 @@ describe('panes-store navigation', () => {
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
     const path = 'C:\\root\\Alpha'
     const apply = usePanesStore.getState().applySizeStates
-    apply([{ path, state: 'calculating', source: 'index', sizeBytes: null }])
+    apply([{ path: path, state: 'calculating', source: 'index', sizeBytes: null }])
     expect(usePanesStore.getState().sizeStates[path]?.state).toBe('calculating')
 
     apply([
       {
-        path,
+        path: path,
         state: 'ready',
         source: 'index',
         sizeBytes: 9,
@@ -543,7 +548,7 @@ describe('panes-store navigation', () => {
         skippedMore: 2,
       },
     ])
-    apply([{ path, state: 'calculating', source: 'index', sizeBytes: null }])
+    apply([{ path: path, state: 'calculating', source: 'index', sizeBytes: null }])
     expect(usePanesStore.getState().sizeStates[path]).toEqual({
       state: 'ready',
       source: 'index',
@@ -555,7 +560,7 @@ describe('panes-store navigation', () => {
       refreshing: true,
     })
 
-    apply([{ path, state: 'na', source: 'index', sizeBytes: null, naReason: 'denied' }])
+    apply([{ path: path, state: 'na', source: 'index', sizeBytes: null, naReason: 'denied' }])
     expect(usePanesStore.getState().sizeStates[path]).toMatchObject({
       state: 'na',
       naReason: 'denied',
@@ -564,14 +569,7 @@ describe('panes-store navigation', () => {
   })
 
   it('reports the pane subscription set before auto requests, and clears it for Trash', async () => {
-    usePanesStore.setState({
-      folderSizeIndexStatus: {
-        backend: 'everything',
-        isAvailable: true,
-        state: 'upToDate',
-        fileNamesAvailable: false,
-      },
-    })
+    usePanesStore.setState({ folderSizeIndexStatus: EVERYTHING_INDEX_READY })
     const calls: string[] = []
     const subscribe = vi.fn((payload: { currentPath: string | null; folderPaths: string[] }) => {
       calls.push(`subscribe:${payload.folderPaths.length}`)
@@ -610,14 +608,7 @@ describe('panes-store navigation', () => {
   })
 
   it('a failed subscription report only logs and still requests sizes', async () => {
-    usePanesStore.setState({
-      folderSizeIndexStatus: {
-        backend: 'everything',
-        isAvailable: true,
-        state: 'upToDate',
-        fileNamesAvailable: false,
-      },
-    })
+    usePanesStore.setState({ folderSizeIndexStatus: EVERYTHING_INDEX_READY })
     const request = vi.fn(() => undefined)
     ipc.override('request_folder_sizes', request)
     ipc.override('set_size_subscriptions', () => {
@@ -656,11 +647,9 @@ describe('panes-store navigation', () => {
   })
 
   it('opens, switches (single enumeration), and closes tabs', async () => {
-    const listDir = vi.fn((payload: { path: string }) => ({
-      path: payload.path,
-      entries:
-        payload.path === 'C:\\root' ? [dirAt('C:\\root\\Alpha'), dirAt('C:\\root\\Beta')] : [],
-    }))
+    const listDir = vi.fn(
+      listingsByPath({ 'C:\\root': [folderAt('C:\\root\\Alpha'), folderAt('C:\\root\\Beta')] }),
+    )
     ipc.override('list_dir', listDir)
 
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
@@ -668,7 +657,7 @@ describe('panes-store navigation', () => {
     expect(useTabsStore.getState().panes.left.tabs).toHaveLength(2)
     expect(usePanesStore.getState().panes.left.path).toBe('C:\\root\\Alpha')
 
-    const firstTabId = useTabsStore.getState().panes.left.tabs[0].id
+    const firstTabId = leftTabId()
     listDir.mockClear()
     await usePanesStore.getState().switchTab('left', firstTabId)
     expect(useTabsStore.getState().panes.left.activeTabIndex).toBe(0)
@@ -688,12 +677,7 @@ describe('panes-store navigation', () => {
     ipc.override('list_dir', listDir)
     const tabs = useTabsStore.getState()
     const first = tabs.panes.left.tabs[0].id
-    const inactive = tabs.addTab('left', {
-      path: 'C:\\inactive',
-      sortKey: 'name',
-      sortDirection: 'asc',
-      filter: '',
-    })
+    const inactive = tabs.addTab('left', tabInput('C:\\inactive'))
     tabs.setActiveTab('left', first)
 
     await usePanesStore.getState().moveTab({
@@ -725,10 +709,9 @@ describe('panes-store navigation', () => {
     ipc.override('list_dir', listDir)
     const tabs = useTabsStore.getState()
     const first = tabs.panes.left.tabs[0].id
-    const tab = { sortKey: 'name', sortDirection: 'asc', filter: '' } as const
-    const locked = tabs.addTab('left', { ...tab, path: 'C:\\locked' })
-    const kept = tabs.addTab('left', { ...tab, path: 'C:\\kept' })
-    tabs.addTab('left', { ...tab, path: 'C:\\right' })
+    const locked = tabs.addTab('left', tabInput('C:\\locked'))
+    const kept = tabs.addTab('left', tabInput('C:\\kept'))
+    tabs.addTab('left', tabInput('C:\\right'))
     tabs.setTabLocked('left', locked, true)
 
     await usePanesStore.getState().closeTabsBeside('left', 'missing', 'left')
@@ -749,7 +732,7 @@ describe('panes-store navigation', () => {
 
   it('keeps locked paths fixed and forks different-path navigation into an unlocked tab', async () => {
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
-    const lockedId = useTabsStore.getState().panes.left.tabs[0].id
+    const lockedId = leftTabId()
     usePanesStore.getState().setTabLocked('left', lockedId, true)
 
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
@@ -768,7 +751,7 @@ describe('panes-store navigation', () => {
   it('forks locked back navigation before mutating the locked tab history', async () => {
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
     await usePanesStore.getState().navigatePane('left', 'C:\\root\\Alpha')
-    const lockedId = useTabsStore.getState().panes.left.tabs[0].id
+    const lockedId = leftTabId()
     usePanesStore.getState().setTabLocked('left', lockedId, true)
 
     await usePanesStore.getState().goBack('left')
@@ -794,11 +777,8 @@ describe('panes-store navigation', () => {
   it('ignores a dir patch for a non-current path', async () => {
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
     const before = usePanesStore.getState().panes.left.entries
-    usePanesStore.getState().applyDirPatch({
-      tabId: useTabsStore.getState().panes.left.tabs[0].id,
-      path: 'C:\\elsewhere',
-      reason: 'watch',
-      changed: [{ path: 'C:\\elsewhere\\x', entry: dir('x') }],
+    applyLeftWatchPatch('C:\\elsewhere', {
+      changed: [{ path: 'C:\\elsewhere\\x', entry: rootFolder('x') }],
       removed: [],
     })
     expect(usePanesStore.getState().panes.left.entries).toBe(before)
@@ -807,17 +787,19 @@ describe('panes-store navigation', () => {
   it('binary-inserts a new folder into its sorted slot without re-mapping untouched rows', async () => {
     ipc.override('list_dir', () => ({
       path: 'C:\\root',
-      entries: [dir('Alpha'), dir('Charlie'), dir('mango.txt', false), dir('zebra.txt', false)],
+      entries: [
+        rootFolder('Alpha'),
+        rootFolder('Charlie'),
+        rootFile('mango.txt'),
+        rootFile('zebra.txt'),
+      ],
     }))
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
     const before = usePanesStore.getState().panes.left.entries
     const alphaRef = before[0]
 
-    usePanesStore.getState().applyDirPatch({
-      tabId: useTabsStore.getState().panes.left.tabs[0].id,
-      path: 'C:\\root',
-      reason: 'watch',
-      changed: [{ path: 'C:\\root\\Bravo', entry: dir('Bravo') }],
+    applyLeftWatchPatch('C:\\root', {
+      changed: [{ path: 'C:\\root\\Bravo', entry: rootFolder('Bravo') }],
       removed: [],
     })
 
@@ -836,52 +818,25 @@ describe('panes-store navigation', () => {
   it('patches loaded tree children from accepted directory patches without refetching', () => {
     const listTreeChildren = vi.fn(treeResponder)
     ipc.override('list_tree_children', listTreeChildren)
-    usePanesStore.setState((state) => ({
-      panes: {
-        ...state.panes,
-        left: {
-          ...state.panes.left,
-          path: 'C:\\root',
-          entries: [dir('Alpha'), dir('Zulu')],
-          focusedEntryId: 'Alpha',
-        },
-      },
+    setPaneState('left', {
+      path: 'C:\\root',
+      entries: [rootFolder('Alpha'), rootFolder('Zulu')],
+      focusedEntryId: 'Alpha',
+    })
+    usePanesStore.setState({
       treeNodes: {
-        'C:\\root': {
-          id: 'C:\\root',
-          name: 'root',
-          path: 'C:\\root',
-          parentPath: 'C:\\',
+        'C:\\root': treeNode('C:\\root', {
           children: ['C:\\root\\Alpha', 'C:\\root\\Zulu'],
           expanded: true,
           loaded: true,
-        },
-        'C:\\root\\Alpha': {
-          id: 'C:\\root\\Alpha',
-          name: 'Alpha',
-          path: 'C:\\root\\Alpha',
-          parentPath: 'C:\\root',
-          children: [],
-          expanded: false,
-          loaded: false,
-        },
-        'C:\\root\\Zulu': {
-          id: 'C:\\root\\Zulu',
-          name: 'Zulu',
-          path: 'C:\\root\\Zulu',
-          parentPath: 'C:\\root',
-          children: [],
-          expanded: false,
-          loaded: false,
-        },
+        }),
+        'C:\\root\\Alpha': treeNode('C:\\root\\Alpha'),
+        'C:\\root\\Zulu': treeNode('C:\\root\\Zulu'),
       },
-    }))
+    })
 
-    usePanesStore.getState().applyDirPatch({
-      tabId: useTabsStore.getState().panes.left.tabs[0].id,
-      path: 'C:\\root',
-      reason: 'watch',
-      changed: [{ path: 'C:\\root\\Bravo', entry: dir('Bravo') }],
+    applyLeftWatchPatch('C:\\root', {
+      changed: [{ path: 'C:\\root\\Bravo', entry: rootFolder('Bravo') }],
       removed: [],
     })
 
@@ -899,51 +854,28 @@ describe('panes-store navigation', () => {
   })
 
   it('removes deleted tree children and their cached descendants from directory patches', () => {
-    usePanesStore.setState((state) => ({
-      panes: {
-        ...state.panes,
-        left: {
-          ...state.panes.left,
-          path: 'C:\\root',
-          entries: [dir('Alpha')],
-          focusedEntryId: 'Alpha',
-        },
-      },
+    setPaneState('left', {
+      path: 'C:\\root',
+      entries: [rootFolder('Alpha')],
+      focusedEntryId: 'Alpha',
+    })
+    usePanesStore.setState({
       treeNodes: {
-        'C:\\root': {
-          id: 'C:\\root',
-          name: 'root',
-          path: 'C:\\root',
-          parentPath: 'C:\\',
+        'C:\\root': treeNode('C:\\root', {
           children: ['C:\\root\\Alpha'],
           expanded: true,
           loaded: true,
-        },
-        'C:\\root\\Alpha': {
-          id: 'C:\\root\\Alpha',
-          name: 'Alpha',
-          path: 'C:\\root\\Alpha',
-          parentPath: 'C:\\root',
+        }),
+        'C:\\root\\Alpha': treeNode('C:\\root\\Alpha', {
           children: ['C:\\root\\Alpha\\Nested'],
           expanded: true,
           loaded: true,
-        },
-        'C:\\root\\Alpha\\Nested': {
-          id: 'C:\\root\\Alpha\\Nested',
-          name: 'Nested',
-          path: 'C:\\root\\Alpha\\Nested',
-          parentPath: 'C:\\root\\Alpha',
-          children: [],
-          expanded: false,
-          loaded: false,
-        },
+        }),
+        'C:\\root\\Alpha\\Nested': treeNode('C:\\root\\Alpha\\Nested'),
       },
-    }))
+    })
 
-    usePanesStore.getState().applyDirPatch({
-      tabId: useTabsStore.getState().panes.left.tabs[0].id,
-      path: 'C:\\root',
-      reason: 'watch',
+    applyLeftWatchPatch('C:\\root', {
       changed: [],
       removed: ['C:\\root\\Alpha'],
     })
@@ -954,34 +886,14 @@ describe('panes-store navigation', () => {
   })
 
   it('keeps the tree cache untouched for file-only directory patches', () => {
-    usePanesStore.setState((state) => ({
-      panes: {
-        ...state.panes,
-        left: {
-          ...state.panes.left,
-          path: 'C:\\root',
-          entries: [],
-        },
-      },
-      treeNodes: {
-        'C:\\root': {
-          id: 'C:\\root',
-          name: 'root',
-          path: 'C:\\root',
-          parentPath: 'C:\\',
-          children: [],
-          expanded: true,
-          loaded: true,
-        },
-      },
-    }))
+    setPaneState('left', { path: 'C:\\root', entries: [] })
+    usePanesStore.setState({
+      treeNodes: { 'C:\\root': treeNode('C:\\root', { expanded: true, loaded: true }) },
+    })
     const before = usePanesStore.getState().treeNodes
 
-    usePanesStore.getState().applyDirPatch({
-      tabId: useTabsStore.getState().panes.left.tabs[0].id,
-      path: 'C:\\root',
-      reason: 'watch',
-      changed: [{ path: 'C:\\root\\note.txt', entry: dir('note.txt', false) }],
+    applyLeftWatchPatch('C:\\root', {
+      changed: [{ path: 'C:\\root\\note.txt', entry: rootFile('note.txt') }],
       removed: [],
     })
 
@@ -991,15 +903,12 @@ describe('panes-store navigation', () => {
   it('inserts a new file after the folders and among the files', async () => {
     ipc.override('list_dir', () => ({
       path: 'C:\\root',
-      entries: [dir('Alpha'), dir('mango.txt', false), dir('zebra.txt', false)],
+      entries: [rootFolder('Alpha'), rootFile('mango.txt'), rootFile('zebra.txt')],
     }))
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
 
-    usePanesStore.getState().applyDirPatch({
-      tabId: useTabsStore.getState().panes.left.tabs[0].id,
-      path: 'C:\\root',
-      reason: 'watch',
-      changed: [{ path: 'C:\\root\\nova.txt', entry: dir('nova.txt', false) }],
+    applyLeftWatchPatch('C:\\root', {
+      changed: [{ path: 'C:\\root\\nova.txt', entry: rootFile('nova.txt') }],
       removed: [],
     })
 
@@ -1014,15 +923,12 @@ describe('panes-store navigation', () => {
   it('applies a rename (remove old + insert new) at the renamed sorted position', async () => {
     ipc.override('list_dir', () => ({
       path: 'C:\\root',
-      entries: [dir('Alpha'), dir('Charlie'), dir('mango.txt', false)],
+      entries: [rootFolder('Alpha'), rootFolder('Charlie'), rootFile('mango.txt')],
     }))
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
 
-    usePanesStore.getState().applyDirPatch({
-      tabId: useTabsStore.getState().panes.left.tabs[0].id,
-      path: 'C:\\root',
-      reason: 'watch',
-      changed: [{ path: 'C:\\root\\Delta', entry: dir('Delta') }],
+    applyLeftWatchPatch('C:\\root', {
+      changed: [{ path: 'C:\\root\\Delta', entry: rootFolder('Delta') }],
       removed: ['C:\\root\\Charlie'],
     })
 
@@ -1036,15 +942,12 @@ describe('panes-store navigation', () => {
   it('drops a changed entry that no longer matches the pane (now hidden)', async () => {
     ipc.override('list_dir', () => ({
       path: 'C:\\root',
-      entries: [dir('Alpha'), dir('Bravo'), dir('Charlie')],
+      entries: [rootFolder('Alpha'), rootFolder('Bravo'), rootFolder('Charlie')],
     }))
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
 
-    usePanesStore.getState().applyDirPatch({
-      tabId: useTabsStore.getState().panes.left.tabs[0].id,
-      path: 'C:\\root',
-      reason: 'watch',
-      changed: [{ path: 'C:\\root\\Bravo', entry: { ...dir('Bravo'), isHidden: true } }],
+    applyLeftWatchPatch('C:\\root', {
+      changed: [{ path: 'C:\\root\\Bravo', entry: { ...rootFolder('Bravo'), isHidden: true } }],
       removed: [],
     })
 
@@ -1058,9 +961,9 @@ describe('panes-store navigation', () => {
     ipc.override('list_dir', () => ({
       path: 'C:\\root',
       entries: [
-        { ...dir('a.txt', false), modifiedAt: '2024-01-03T00:00:00Z' },
-        { ...dir('b.txt', false), modifiedAt: '2024-01-02T00:00:00Z' },
-        { ...dir('c.txt', false), modifiedAt: '2024-01-01T00:00:00Z' },
+        { ...rootFile('a.txt'), modifiedAt: '2024-01-03T00:00:00Z' },
+        { ...rootFile('b.txt'), modifiedAt: '2024-01-02T00:00:00Z' },
+        { ...rootFile('c.txt'), modifiedAt: '2024-01-01T00:00:00Z' },
       ],
     }))
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
@@ -1073,14 +976,11 @@ describe('panes-store navigation', () => {
     ])
 
     // c.txt becomes the newest -> it must move to the front.
-    usePanesStore.getState().applyDirPatch({
-      tabId: useTabsStore.getState().panes.left.tabs[0].id,
-      path: 'C:\\root',
-      reason: 'watch',
+    applyLeftWatchPatch('C:\\root', {
       changed: [
         {
           path: 'C:\\root\\c.txt',
-          entry: { ...dir('c.txt', false), modifiedAt: '2024-01-09T00:00:00Z' },
+          entry: { ...rootFile('c.txt'), modifiedAt: '2024-01-09T00:00:00Z' },
         },
       ],
       removed: [],
@@ -1182,15 +1082,10 @@ describe('panes-store navigation', () => {
     usePanesStore.setState((state) => ({
       treeNodes: {
         ...state.treeNodes,
-        'C:\\Users\\Omega\\Downloads': {
-          id: 'C:\\Users\\Omega\\Downloads',
+        'C:\\Users\\Omega\\Downloads': treeNode('C:\\Users\\Omega\\Downloads', {
           name: 'C:\\Users\\Omega\\Downloads',
-          path: 'C:\\Users\\Omega\\Downloads',
           parentPath: null,
-          children: [],
-          expanded: false,
-          loaded: false,
-        },
+        }),
       },
     }))
 
@@ -1217,49 +1112,12 @@ describe('panes-store navigation', () => {
   })
 
   it('reveals the active path by expanding its ancestor chain down to the leaf', async () => {
-    usePanesStore.getState().initialize({
-      session: { activePane: 'left', leftPath: 'C:\\', rightPath: 'C:\\' },
-      showHiddenFiles: false,
-      folderSizeIndexStatus: {
-        backend: 'everything',
-        isAvailable: false,
-        state: 'unavailable',
-        fileNamesAvailable: false,
-      },
-      volumes: [
-        {
-          mountRoot: 'C:\\',
-          label: 'Windows',
-          totalBytes: 1,
-          freeBytes: 1,
-          isNetwork: false,
-          isRemovable: false,
-        },
-      ],
-    })
+    initializeBothPanesAt('C:\\', [volumeInfo()])
 
-    const children: Record<string, string> = {
+    overrideTreeChildren({
       'C:\\': 'C:\\Users',
       'C:\\Users': 'C:\\Users\\Omega',
-    }
-    ipc.override(
-      'list_tree_children',
-      (payload: ListTreeChildrenRequest): ListTreeChildrenResponse => {
-        const child = children[payload.path]
-        return {
-          path: payload.path,
-          children: child
-            ? [
-                {
-                  name: child,
-                  path: child,
-                  expandability: children[child] ? 'nonEmpty' : 'empty',
-                },
-              ]
-            : [],
-        }
-      },
-    )
+    })
 
     await usePanesStore.getState().revealPath('C:\\Users\\Omega')
 
@@ -1271,34 +1129,10 @@ describe('panes-store navigation', () => {
   })
 
   it('reveals macOS network mount paths from the deepest mounted volume root', async () => {
-    usePanesStore.getState().initialize({
-      session: { activePane: 'left', leftPath: '/', rightPath: '/' },
-      showHiddenFiles: false,
-      folderSizeIndexStatus: {
-        backend: 'everything',
-        isAvailable: false,
-        state: 'unavailable',
-        fileNamesAvailable: false,
-      },
-      volumes: [
-        {
-          mountRoot: '/',
-          label: 'Macintosh HD',
-          totalBytes: 1,
-          freeBytes: 1,
-          isNetwork: false,
-          isRemovable: false,
-        },
-        {
-          mountRoot: '/Volumes/team',
-          label: 'Team Share',
-          totalBytes: 1,
-          freeBytes: 1,
-          isNetwork: true,
-          isRemovable: false,
-        },
-      ],
-    })
+    initializeBothPanesAt('/', [
+      volumeInfo({ mountRoot: '/', label: 'Macintosh HD' }),
+      volumeInfo({ mountRoot: '/Volumes/team', label: 'Team Share', isNetwork: true }),
+    ])
 
     const listedPaths: string[] = []
     ipc.override(
@@ -1330,34 +1164,10 @@ describe('panes-store navigation', () => {
   })
 
   it('keeps mounted volume roots detached when listing their /Volumes parent', async () => {
-    usePanesStore.getState().initialize({
-      session: { activePane: 'left', leftPath: '/', rightPath: '/' },
-      showHiddenFiles: false,
-      folderSizeIndexStatus: {
-        backend: 'everything',
-        isAvailable: false,
-        state: 'unavailable',
-        fileNamesAvailable: false,
-      },
-      volumes: [
-        {
-          mountRoot: '/',
-          label: 'Macintosh HD',
-          totalBytes: 1,
-          freeBytes: 1,
-          isNetwork: false,
-          isRemovable: false,
-        },
-        {
-          mountRoot: '/Volumes/team',
-          label: 'Team Share',
-          totalBytes: 1,
-          freeBytes: 1,
-          isNetwork: true,
-          isRemovable: false,
-        },
-      ],
-    })
+    initializeBothPanesAt('/', [
+      volumeInfo({ mountRoot: '/', label: 'Macintosh HD' }),
+      volumeInfo({ mountRoot: '/Volumes/team', label: 'Team Share', isNetwork: true }),
+    ])
 
     ipc.override(
       'list_tree_children',
@@ -1388,65 +1198,20 @@ describe('panes-store navigation', () => {
   })
 
   it('collapses unrelated branches when revealing a different path', async () => {
-    usePanesStore.getState().initialize({
-      session: { activePane: 'left', leftPath: 'C:\\', rightPath: 'C:\\' },
-      showHiddenFiles: false,
-      folderSizeIndexStatus: {
-        backend: 'everything',
-        isAvailable: false,
-        state: 'unavailable',
-        fileNamesAvailable: false,
-      },
-      volumes: [
-        {
-          mountRoot: 'C:\\',
-          label: 'Windows',
-          totalBytes: 1,
-          freeBytes: 1,
-          isNetwork: false,
-          isRemovable: false,
-        },
-      ],
-    })
+    initializeBothPanesAt('C:\\', [volumeInfo()])
 
     // Seed an expanded, unrelated branch that should collapse on reveal.
     usePanesStore.setState((state) => ({
       treeNodes: {
         ...state.treeNodes,
-        'C:\\Other': {
-          id: 'C:\\Other',
-          name: 'Other',
-          path: 'C:\\Other',
-          parentPath: 'C:\\',
-          children: [],
-          expanded: true,
-          loaded: true,
-        },
+        'C:\\Other': treeNode('C:\\Other', { expanded: true, loaded: true }),
       },
     }))
 
-    const children: Record<string, string> = {
+    overrideTreeChildren({
       'C:\\': 'C:\\Users',
       'C:\\Users': 'C:\\Users\\Omega',
-    }
-    ipc.override(
-      'list_tree_children',
-      (payload: ListTreeChildrenRequest): ListTreeChildrenResponse => {
-        const child = children[payload.path]
-        return {
-          path: payload.path,
-          children: child
-            ? [
-                {
-                  name: child,
-                  path: child,
-                  expandability: children[child] ? 'nonEmpty' : 'empty',
-                },
-              ]
-            : [],
-        }
-      },
-    )
+    })
 
     await usePanesStore.getState().revealPath('C:\\Users\\Omega')
 
@@ -1456,33 +1221,8 @@ describe('panes-store navigation', () => {
   })
 
   it('keeps tree fold reveals for the revealed path and resets them on navigation', async () => {
-    usePanesStore.getState().initialize({
-      session: { activePane: 'left', leftPath: 'C:\\', rightPath: 'C:\\' },
-      showHiddenFiles: false,
-      folderSizeIndexStatus: {
-        backend: 'everything',
-        isAvailable: false,
-        state: 'unavailable',
-        fileNamesAvailable: false,
-      },
-      volumes: [
-        {
-          mountRoot: 'C:\\',
-          label: 'Windows',
-          totalBytes: 1,
-          freeBytes: 1,
-          isNetwork: false,
-          isRemovable: false,
-        },
-      ],
-    })
-    ipc.override(
-      'list_tree_children',
-      (payload: ListTreeChildrenRequest): ListTreeChildrenResponse => ({
-        path: payload.path,
-        children: [],
-      }),
-    )
+    initializeBothPanesAt('C:\\', [volumeInfo()])
+    overrideTreeChildren({})
 
     await usePanesStore.getState().revealPath('C:\\Users')
     const store = usePanesStore.getState()
@@ -1505,26 +1245,7 @@ describe('panes-store navigation', () => {
   })
 
   it('ignores reveal for empty or out-of-volume paths', async () => {
-    usePanesStore.getState().initialize({
-      session: { activePane: 'left', leftPath: 'C:\\', rightPath: 'C:\\' },
-      showHiddenFiles: false,
-      folderSizeIndexStatus: {
-        backend: 'everything',
-        isAvailable: false,
-        state: 'unavailable',
-        fileNamesAvailable: false,
-      },
-      volumes: [
-        {
-          mountRoot: 'C:\\',
-          label: 'Windows',
-          totalBytes: 1,
-          freeBytes: 1,
-          isNetwork: false,
-          isRemovable: false,
-        },
-      ],
-    })
+    initializeBothPanesAt('C:\\', [volumeInfo()])
 
     await usePanesStore.getState().revealPath(null)
     await usePanesStore.getState().revealPath('D:\\outside')
@@ -1539,45 +1260,12 @@ describe('panes-store navigation', () => {
         rightPath: 'D:\\work',
       },
       showHiddenFiles: false,
-      folderSizeIndexStatus: {
-        backend: 'everything',
-        isAvailable: false,
-        state: 'unavailable',
-        fileNamesAvailable: false,
-      },
+      folderSizeIndexStatus: EVERYTHING_INDEX_UNAVAILABLE,
       volumes: [
-        {
-          mountRoot: '\\\\nas\\media',
-          label: 'Media Share',
-          totalBytes: 1,
-          freeBytes: 1,
-          isNetwork: true,
-          isRemovable: false,
-        },
-        {
-          mountRoot: 'Z:\\',
-          label: 'Share',
-          totalBytes: 1,
-          freeBytes: 1,
-          isNetwork: true,
-          isRemovable: false,
-        },
-        {
-          mountRoot: 'C:\\',
-          label: 'Windows',
-          totalBytes: 1,
-          freeBytes: 1,
-          isNetwork: false,
-          isRemovable: false,
-        },
-        {
-          mountRoot: 'D:\\',
-          label: '',
-          totalBytes: 1,
-          freeBytes: 1,
-          isNetwork: false,
-          isRemovable: false,
-        },
+        volumeInfo({ mountRoot: '\\\\nas\\media', label: 'Media Share', isNetwork: true }),
+        volumeInfo({ mountRoot: 'Z:\\', label: 'Share', isNetwork: true }),
+        volumeInfo(),
+        volumeInfo({ mountRoot: 'D:\\', label: '' }),
       ],
     })
 
@@ -1596,36 +1284,16 @@ describe('panes-store navigation', () => {
           loaded: true,
           children: ['C:\\root'],
         },
-        'C:\\root': {
-          id: 'C:\\root',
-          name: 'root',
-          path: 'C:\\root',
-          parentPath: 'C:\\',
-          children: [],
-          expanded: false,
-          loaded: false,
-        },
+        'C:\\root': treeNode('C:\\root'),
       },
     }))
 
-    usePanesStore.getState().setVolumes([
-      {
-        mountRoot: 'Y:\\',
-        label: 'Archive',
-        totalBytes: 1,
-        freeBytes: 1,
-        isNetwork: true,
-        isRemovable: false,
-      },
-      {
-        mountRoot: 'C:\\',
-        label: 'Windows',
-        totalBytes: 1,
-        freeBytes: 1,
-        isNetwork: false,
-        isRemovable: false,
-      },
-    ])
+    usePanesStore
+      .getState()
+      .setVolumes([
+        volumeInfo({ mountRoot: 'Y:\\', label: 'Archive', isNetwork: true }),
+        volumeInfo(),
+      ])
 
     expect(usePanesStore.getState().treeRoots).toEqual(['C:\\', 'Y:\\'])
     expect(usePanesStore.getState().treeNodes['C:\\'].expanded).toBe(true)
@@ -1642,20 +1310,13 @@ describe('panes-store navigation', () => {
       // Rust is the sort authority for list_dir, so the fixture returns
       // entries already in the order the backend would produce.
       entries: [
-        dirAt('C:\\root\\Alpha'),
-        dirAt('C:\\root\\Bravo'),
-        dirAt('C:\\root\\Charlie'),
-        dirAt('C:\\root\\notes.txt', false),
+        folderAt('C:\\root\\Alpha'),
+        folderAt('C:\\root\\Bravo'),
+        folderAt('C:\\root\\Charlie'),
+        fileAt('C:\\root\\notes.txt'),
       ],
     }))
-    usePanesStore.setState({
-      folderSizeIndexStatus: {
-        backend: 'everything',
-        isAvailable: true,
-        state: 'upToDate',
-        fileNamesAvailable: false,
-      },
-    })
+    usePanesStore.setState({ folderSizeIndexStatus: EVERYTHING_INDEX_READY })
 
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
 
@@ -1668,14 +1329,7 @@ describe('panes-store navigation', () => {
   it('does not eager-request sizes on open when Everything is unavailable', async () => {
     const request = vi.fn(() => undefined)
     ipc.override('request_folder_sizes', request)
-    usePanesStore.setState({
-      folderSizeIndexStatus: {
-        backend: 'everything',
-        isAvailable: false,
-        state: 'unavailable',
-        fileNamesAvailable: false,
-      },
-    })
+    usePanesStore.setState({ folderSizeIndexStatus: EVERYTHING_INDEX_UNAVAILABLE })
 
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
 
@@ -1687,16 +1341,9 @@ describe('panes-store navigation', () => {
     ipc.override('request_folder_sizes', request)
     ipc.override('list_dir', () => ({
       path: 'C:\\root',
-      entries: [dirAt('C:\\root\\Alpha'), dirAt('C:\\root\\Beta')],
+      entries: [folderAt('C:\\root\\Alpha'), folderAt('C:\\root\\Beta')],
     }))
-    usePanesStore.setState({
-      folderSizeIndexStatus: {
-        backend: 'everything',
-        isAvailable: true,
-        state: 'upToDate',
-        fileNamesAvailable: false,
-      },
-    })
+    usePanesStore.setState({ folderSizeIndexStatus: EVERYTHING_INDEX_READY })
     useConfigStore.getState().hydrate({ ...useConfigStore.getState(), autoFolderSize: false })
 
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
@@ -1709,16 +1356,9 @@ describe('panes-store navigation', () => {
     ipc.override('request_folder_sizes', request)
     ipc.override('list_dir', () => ({
       path: 'C:\\root',
-      entries: [dirAt('C:\\root\\Alpha'), dirAt('C:\\root\\Beta')],
+      entries: [folderAt('C:\\root\\Alpha'), folderAt('C:\\root\\Beta')],
     }))
-    usePanesStore.setState({
-      folderSizeIndexStatus: {
-        backend: 'everything',
-        isAvailable: true,
-        state: 'upToDate',
-        fileNamesAvailable: false,
-      },
-    })
+    usePanesStore.setState({ folderSizeIndexStatus: EVERYTHING_INDEX_READY })
 
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
     expect(request).toHaveBeenCalledWith({
@@ -1755,16 +1395,9 @@ describe('panes-store navigation', () => {
     ipc.override('request_folder_sizes', request)
     ipc.override('list_dir', () => ({
       path: 'C:\\root',
-      entries: [dirAt('C:\\root\\Alpha')],
+      entries: [folderAt('C:\\root\\Alpha')],
     }))
-    usePanesStore.setState({
-      folderSizeIndexStatus: {
-        backend: 'everything',
-        isAvailable: true,
-        state: 'upToDate',
-        fileNamesAvailable: false,
-      },
-    })
+    usePanesStore.setState({ folderSizeIndexStatus: EVERYTHING_INDEX_READY })
 
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
     expect(request).toHaveBeenCalledWith({ paths: ['C:\\root\\Alpha'], mode: 'auto' })
@@ -1789,17 +1422,10 @@ describe('panes-store navigation', () => {
     ipc.override('list_dir', (payload) => ({
       path: payload.path,
       entries: Array.from({ length: payload.path === 'C:\\many' ? 501 : 500 }, (_, index) =>
-        dirAt(`${payload.path}\\dir-${index}`),
+        folderAt(`${payload.path}\\dir-${index}`),
       ),
     }))
-    usePanesStore.setState({
-      folderSizeIndexStatus: {
-        backend: 'everything',
-        isAvailable: true,
-        state: 'upToDate',
-        fileNamesAvailable: false,
-      },
-    })
+    usePanesStore.setState({ folderSizeIndexStatus: EVERYTHING_INDEX_READY })
 
     // Exactly 500 folders is still eagerly sized.
     await usePanesStore.getState().navigatePane('left', 'C:\\few')
@@ -1819,19 +1445,11 @@ describe('panes-store navigation', () => {
     const cancel = vi.fn((payload: { paths: string[] }) => ({ cancelled: payload.paths.length }))
     ipc.override('cancel_sizes', cancel)
     ipc.override('request_folder_sizes', () => undefined)
-    ipc.override('list_dir', (payload) =>
-      payload.path === 'C:\\root'
-        ? { path: 'C:\\root', entries: [dirAt('C:\\root\\Alpha'), dirAt('C:\\root\\Beta')] }
-        : { path: payload.path, entries: [] },
+    ipc.override(
+      'list_dir',
+      listingsByPath({ 'C:\\root': [folderAt('C:\\root\\Alpha'), folderAt('C:\\root\\Beta')] }),
     )
-    usePanesStore.setState({
-      folderSizeIndexStatus: {
-        backend: 'everything',
-        isAvailable: true,
-        state: 'upToDate',
-        fileNamesAvailable: false,
-      },
-    })
+    usePanesStore.setState({ folderSizeIndexStatus: EVERYTHING_INDEX_READY })
 
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
     expect(usePanesStore.getState().pendingSizeRequests['C:\\root\\Alpha']).toBe(true)
@@ -1855,19 +1473,8 @@ describe('panes-store navigation', () => {
     const cancel = vi.fn((payload: { paths: string[] }) => ({ cancelled: payload.paths.length }))
     ipc.override('cancel_sizes', cancel)
     ipc.override('request_folder_sizes', () => undefined)
-    ipc.override('list_dir', (payload) =>
-      payload.path === 'C:\\root'
-        ? { path: 'C:\\root', entries: [dirAt('C:\\root\\Alpha')] }
-        : { path: payload.path, entries: [] },
-    )
-    usePanesStore.setState({
-      folderSizeIndexStatus: {
-        backend: 'everything',
-        isAvailable: true,
-        state: 'upToDate',
-        fileNamesAvailable: false,
-      },
-    })
+    ipc.override('list_dir', listingsByPath({ 'C:\\root': [folderAt('C:\\root\\Alpha')] }))
+    usePanesStore.setState({ folderSizeIndexStatus: EVERYTHING_INDEX_READY })
 
     // Both panes land on C:\root, so Alpha is shared.
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
@@ -1880,8 +1487,7 @@ describe('panes-store navigation', () => {
   })
 
   it('toggles hidden files, syncing config and reloading both panes', async () => {
-    const saveConfig = vi.fn((payload: SaveConfigRequest) => payload.config)
-    ipc.override('save_config', saveConfig)
+    const saveConfig = echoSavedConfig()
     const listDir = vi.fn(responder)
     ipc.override('list_dir', listDir)
 
@@ -1917,16 +1523,12 @@ describe('panes-store navigation', () => {
   })
 
   it('persists the session on a delay', async () => {
-    vi.useFakeTimers()
-    try {
-      const save = vi.fn((payload) => payload.session)
-      ipc.override('save_session', save)
+    await withFakeTimers(async () => {
+      const save = echoSavedSession()
       schedulePersistSession('left')
       await vi.advanceTimersByTimeAsync(250)
       expect(save).toHaveBeenCalledOnce()
-    } finally {
-      vi.useRealTimers()
-    }
+    })
   })
 })
 
@@ -1934,7 +1536,7 @@ describe('panes-store icons', () => {
   it('patches an entry with the resolved icon and clears the pending request', async () => {
     ipc.override('list_dir', () => ({
       path: 'C:\\root',
-      entries: [dirAt('C:\\root\\installer.exe', false)],
+      entries: [fileAt('C:\\root\\installer.exe')],
     }))
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
 
@@ -1945,14 +1547,14 @@ describe('panes-store icons', () => {
     usePanesStore.getState().applyIconStates([
       {
         path: 'C:\\root\\installer.exe',
-        iconDataUrl: 'data:image/png;base64,abc',
+        iconDataUrl: ICON_DATA_URL,
       },
     ])
 
     const entry = usePanesStore
       .getState()
       .panes.left.entries.find((item) => item.path === 'C:\\root\\installer.exe')
-    expect(entry?.iconDataUrl).toBe('data:image/png;base64,abc')
+    expect(entry?.iconDataUrl).toBe(ICON_DATA_URL)
     expect(usePanesStore.getState().pendingIconRequests['C:\\root\\installer.exe']).toBeUndefined()
   })
 
@@ -1961,14 +1563,14 @@ describe('panes-store icons', () => {
     ipc.override('request_icons', request)
     ipc.override('list_dir', (payload) => ({
       path: payload.path,
-      entries: [dirAt(`${payload.path}\\installer.exe`, false)],
+      entries: [fileAt(`${payload.path}\\installer.exe`)],
     }))
 
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
     usePanesStore.getState().applyIconStates([
       {
         path: 'C:\\root\\installer.exe',
-        iconDataUrl: 'data:image/png;base64,abc',
+        iconDataUrl: ICON_DATA_URL,
       },
     ])
 
@@ -1977,7 +1579,7 @@ describe('panes-store icons', () => {
     const rightEntry = usePanesStore
       .getState()
       .panes.right.entries.find((item) => item.path === 'C:\\root\\installer.exe')
-    expect(rightEntry?.iconDataUrl).toBe('data:image/png;base64,abc')
+    expect(rightEntry?.iconDataUrl).toBe(ICON_DATA_URL)
 
     await usePanesStore.getState().requestVisibleIcons('right', ['C:\\root\\installer.exe'])
     expect(request).not.toHaveBeenCalled()
@@ -1989,9 +1591,9 @@ describe('panes-store icons', () => {
     ipc.override('list_dir', () => ({
       path: 'C:\\root',
       entries: [
-        dirAt('C:\\root\\Alpha'),
-        dirAt('C:\\root\\installer.exe', false),
-        dirAt('C:\\root\\readme.txt', false),
+        folderAt('C:\\root\\Alpha'),
+        fileAt('C:\\root\\installer.exe'),
+        fileAt('C:\\root\\readme.txt'),
       ],
     }))
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
@@ -2020,14 +1622,14 @@ describe('panes-store icons', () => {
     ipc.override('request_icons', request)
     ipc.override('list_dir', () => ({
       path: 'C:\\root',
-      entries: [dirAt('C:\\root\\installer.exe', false)],
+      entries: [fileAt('C:\\root\\installer.exe')],
     }))
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
 
     usePanesStore.getState().applyIconStates([
       {
         path: 'C:\\root\\installer.exe',
-        iconDataUrl: 'data:image/png;base64,abc',
+        iconDataUrl: ICON_DATA_URL,
       },
     ])
 
@@ -2044,7 +1646,7 @@ describe('panes-store icons', () => {
     ipc.override('request_icons', request)
     ipc.override('list_dir', () => ({
       path: 'C:\\root',
-      entries: [dirAt('C:\\root\\readme.txt', false)],
+      entries: [fileAt('C:\\root\\readme.txt')],
     }))
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
 
@@ -2065,7 +1667,7 @@ describe('panes-store icons', () => {
 
     // Simulate the effect re-firing (e.g. because the entries array reference
     // changed) any number of times: the path must stay resolved.
-    for (let i = 0; i < 5; i += 1) {
+    for (let attempt = 0; attempt < 5; attempt += 1) {
       await usePanesStore.getState().requestVisibleIcons('left', ['C:\\root\\readme.txt'])
     }
     expect(request).toHaveBeenCalledTimes(1)
@@ -2074,7 +1676,7 @@ describe('panes-store icons', () => {
   it('applyIconStates is a no-op for an empty batch', async () => {
     ipc.override('list_dir', () => ({
       path: 'C:\\root',
-      entries: [dirAt('C:\\root\\a.exe', false)],
+      entries: [fileAt('C:\\root\\a.exe')],
     }))
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
 
@@ -2089,7 +1691,7 @@ describe('panes-store icons', () => {
   it('applyIconStates batches an entire buffered burst into one panes update, patching every matched entry', async () => {
     ipc.override('list_dir', () => ({
       path: 'C:\\root',
-      entries: [dirAt('C:\\root\\a.exe', false), dirAt('C:\\root\\b.exe', false)],
+      entries: [fileAt('C:\\root\\a.exe'), fileAt('C:\\root\\b.exe')],
     }))
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
 
@@ -2110,7 +1712,7 @@ describe('panes-store icons', () => {
   it('applyIconStates skips a matched entry whose icon is already identical, still updating an unrelated matched entry', async () => {
     ipc.override('list_dir', () => ({
       path: 'C:\\root',
-      entries: [dirAt('C:\\root\\a.exe', false), dirAt('C:\\root\\b.exe', false)],
+      entries: [fileAt('C:\\root\\a.exe'), fileAt('C:\\root\\b.exe')],
     }))
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
 
@@ -2139,7 +1741,7 @@ describe('panes-store icons', () => {
   it('applyIconStates leaves the panes reference untouched when no buffered path matches any entry (FR7)', async () => {
     ipc.override('list_dir', () => ({
       path: 'C:\\root',
-      entries: [dirAt('C:\\root\\a.exe', false)],
+      entries: [fileAt('C:\\root\\a.exe')],
     }))
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
 
@@ -2160,38 +1762,13 @@ describe('panes-store icons', () => {
 })
 
 describe('panes-store v2 directory sessions', () => {
-  // Live navigation now drives `begin_directory_session` /
-  // `get_directory_session_range` (`ListingSession`/`PaneEntryCollection`)
-  // instead of `start_list_dir` + `dir://list-chunk`. These tests replace the
-  // old "panes-store streamed listings" block; `applyListChunk` itself (the
-  // v1 streamed-chunk-application API) is still exercised directly by the
-  // dedicated tests at the end of this block, since it remains a public store
-  // action even though live navigation no longer reaches it.
-  function beginResponse(overrides: {
-    entries: DirectoryEntry[]
-    sessionId: number
-    path?: string
-  }) {
-    return (payload: { paneId: string; tabId: string; path: string }) => ({
-      paneId: payload.paneId,
-      tabId: payload.tabId,
-      path: overrides.path ?? payload.path,
-      baseline: {
-        sessionId: overrides.sessionId,
-        navigationRevision: overrides.sessionId,
-        watchRevision: 0,
-        viewRevision: 0,
-      },
-      totalRows: overrides.entries.length,
-      pageSize: 500,
-      firstPage: { pageIndex: 0, entries: overrides.entries },
-    })
-  }
-
   it('shows entries once the session begins', async () => {
     ipc.override(
       'begin_directory_session',
-      beginResponse({ entries: [dir('Alpha'), dir('Bravo'), dir('Charlie')], sessionId: 7 }),
+      sessionResponder({
+        entries: [rootFolder('Alpha'), rootFolder('Bravo'), rootFolder('Charlie')],
+        sessionId: 7,
+      }),
     )
 
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
@@ -2204,27 +1781,31 @@ describe('panes-store v2 directory sessions', () => {
   })
 
   it('stitches multiple v2 range pages into the pane in page order', async () => {
-    const pageOneEntries = Array.from({ length: 500 }, (_, index) => dir(`Page0-${index}`))
-    const pageTwoEntries = [dir('Page1-Alpha'), dir('Page1-Bravo')]
-    ipc.override('begin_directory_session', (payload) => ({
-      paneId: payload.paneId,
-      tabId: payload.tabId,
-      path: payload.path,
-      baseline: { sessionId: 41, navigationRevision: 41, watchRevision: 0, viewRevision: 0 },
-      totalRows: pageOneEntries.length + pageTwoEntries.length,
-      pageSize: 500,
-      firstPage: { pageIndex: 0, entries: pageOneEntries },
-    }))
-    ipc.override('get_directory_session_range', (payload) => ({
-      baseline: payload.baseline,
-      totalRows: pageOneEntries.length + pageTwoEntries.length,
-      page: { pageIndex: payload.pageIndex, entries: pageTwoEntries },
+    const pageOneEntries = Array.from({ length: SESSION_PAGE_SIZE }, (_, index) =>
+      rootFolder(`Page0-${index}`),
+    )
+    const pageTwoEntries = [rootFolder('Page1-Alpha'), rootFolder('Page1-Bravo')]
+    const totalRows = pageOneEntries.length + pageTwoEntries.length
+    ipc.override('begin_directory_session', (request) =>
+      beginSessionResponse({
+        paneId: request.paneId,
+        tabId: request.tabId,
+        path: request.path,
+        totalRows: totalRows,
+        baseline: sessionBaseline({ sessionId: 41, navigationRevision: 41 }),
+        entries: pageOneEntries,
+      }),
+    )
+    ipc.override('get_directory_session_range', (request) => ({
+      baseline: request.baseline,
+      totalRows: totalRows,
+      page: { pageIndex: request.pageIndex, entries: pageTwoEntries },
     }))
 
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
 
     const entries = usePanesStore.getState().panes.left.entries
-    expect(entries).toHaveLength(502)
+    expect(entries).toHaveLength(totalRows)
     expect(entries.slice(0, 3).map((entry) => entry.name)).toEqual([
       'Page0-0',
       'Page0-1',
@@ -2234,49 +1815,30 @@ describe('panes-store v2 directory sessions', () => {
   })
 
   it('keeps the current rows visible while a watcher replacement view loads', async () => {
-    const initial = [dir('Alpha')]
-    const next = [dir('Alpha'), dir('Bravo')]
-    const previousBaseline = {
-      sessionId: 51,
-      navigationRevision: 51,
-      watchRevision: 0,
-      viewRevision: 0,
-    }
+    const initial = [rootFolder('Alpha')]
+    const next = [rootFolder('Alpha'), rootFolder('Bravo')]
+    const previousBaseline = sessionBaseline({ sessionId: 51, navigationRevision: 51 })
     const nextBaseline = { ...previousBaseline, watchRevision: 1, viewRevision: 1 }
-    let resolveRange:
-      | ((value: {
-          baseline: typeof nextBaseline
-          totalRows: number
-          page: { pageIndex: number; entries: DirectoryEntry[] }
-        }) => void)
-      | undefined
-
-    ipc.override('begin_directory_session', (payload) => ({
-      paneId: payload.paneId,
-      tabId: payload.tabId,
-      path: payload.path,
-      baseline: previousBaseline,
-      totalRows: initial.length,
-      pageSize: 500,
-      firstPage: { pageIndex: 0, entries: initial },
-    }))
-    ipc.override(
-      'get_directory_session_range',
-      () =>
-        new Promise((resolve) => {
-          resolveRange = resolve
-        }),
+    const replacementRange = createDeferred<SessionRangeResponse>()
+    ipc.override('begin_directory_session', (request) =>
+      beginSessionResponse({
+        paneId: request.paneId,
+        tabId: request.tabId,
+        path: request.path,
+        baseline: previousBaseline,
+        entries: initial,
+      }),
     )
+    ipc.override('get_directory_session_range', () => replacementRange.promise)
 
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
-    const tabId = useTabsStore.getState().panes.left.tabs[0].id
     usePanesStore.getState().applySessionPatch({
       mode: 'replaceView',
       paneId: 'left',
-      tabId,
+      tabId: leftTabId(),
       path: 'C:\\root',
-      previousBaseline,
-      nextBaseline,
+      previousBaseline: previousBaseline,
+      nextBaseline: nextBaseline,
       totalRows: next.length,
     })
 
@@ -2285,7 +1847,7 @@ describe('panes-store v2 directory sessions', () => {
       'Alpha',
     ])
 
-    resolveRange?.({
+    replacementRange.resolve({
       baseline: nextBaseline,
       totalRows: next.length,
       page: { pageIndex: 0, entries: next },
@@ -2300,7 +1862,8 @@ describe('panes-store v2 directory sessions', () => {
   })
 
   it('ignores sort actions while a session begin is still pending', async () => {
-    ipc.override('begin_directory_session', () => new Promise(() => {}) as never)
+    const pendingBegin = createDeferred<BeginNavigationResponse>()
+    ipc.override('begin_directory_session', () => pendingBegin.promise)
     void usePanesStore.getState().navigatePane('left', 'C:\\root')
     await vi.waitFor(() => expect(usePanesStore.getState().panes.left.loading).toBe(true))
 
@@ -2312,51 +1875,28 @@ describe('panes-store v2 directory sessions', () => {
   })
 
   it('runs the backend Items sort only after the session finishes loading', async () => {
-    let resolveSort:
-      | ((value: {
-          kind: 'ready'
-          context: { paneId: string; tabId: string; requestId: number; path: string }
-          path: string
-          entries: DirectoryEntry[]
-        }) => void)
-      | undefined
-    const sortActiveItems = vi.fn(
-      () =>
-        new Promise((resolve) => {
-          resolveSort = resolve as typeof resolveSort
-        }),
-    )
-    ipc.override('sort_active_items', sortActiveItems as never)
+    const pendingSort = createDeferred<ActiveItemsSortResponse>()
+    const sortActiveItems = vi.fn(() => pendingSort.promise)
+    ipc.override('sort_active_items', sortActiveItems)
     ipc.override(
       'begin_directory_session',
-      beginResponse({ entries: [dir('Alpha'), dir('Zulu')], sessionId: 9 }),
+      sessionResponder({ entries: [rootFolder('Alpha'), rootFolder('Zulu')], sessionId: 9 }),
     )
-    usePanesStore.setState((state) => ({
-      panes: {
-        ...state.panes,
-        left: { ...state.panes.left, sortKey: 'items', sortDirection: 'desc' },
-      },
-    }))
+    setPaneState('left', { sortKey: 'items', sortDirection: 'desc' })
 
-    // `reloadPane` awaits the Items sort inline as part of its own returned
-    // promise (the sort only starts once the whole session has finished
-    // loading), so this navigation is intentionally not awaited here — the
-    // mocked `sort_active_items` above never resolves until `resolveSort` is
-    // called below.
     void usePanesStore.getState().navigatePane('left', 'C:\\root')
     await vi.waitFor(() => expect(sortActiveItems).toHaveBeenCalledOnce())
 
-    const tabId = useTabsStore.getState().panes.left.tabs[0].id
     const requestId = await vi.waitFor(() => {
       const currentRequestId = usePanesStore.getState().panes.left.listRequestId
       expect(currentRequestId).toBeGreaterThan(0)
       return currentRequestId
     })
-    resolveSort?.({
+    pendingSort.resolve({
       kind: 'ready',
-      context: { paneId: 'left', tabId, requestId, path: 'C:\\root' },
+      context: { paneId: 'left', tabId: leftTabId(), requestId: requestId, path: 'C:\\root' },
       path: 'C:\\root',
-      entries: [dir('Zulu'), dir('Alpha')],
+      entries: [rootFolder('Zulu'), rootFolder('Alpha')],
     })
     await vi.waitFor(() =>
       expect(usePanesStore.getState().panes.left.entries.map((entry) => entry.name)).toEqual([
@@ -2367,32 +1907,23 @@ describe('panes-store v2 directory sessions', () => {
   })
 
   it('arms the watcher and eager-sizes directories once the session finishes loading', async () => {
-    const setTabWatch = vi.fn(() => undefined)
-    const requestFolderSizes = vi.fn(() => undefined)
-    ipc.override('set_tab_watch', setTabWatch)
-    ipc.override('request_folder_sizes', requestFolderSizes)
+    const setTabWatch = spyOnCommand('set_tab_watch')
+    const requestFolderSizes = spyOnCommand('request_folder_sizes')
     ipc.override(
       'begin_directory_session',
-      beginResponse({ entries: [dir('Alpha'), dir('Bravo')], sessionId: 3 }),
+      sessionResponder({ entries: [rootFolder('Alpha'), rootFolder('Bravo')], sessionId: 3 }),
     )
-    usePanesStore.setState({
-      folderSizeIndexStatus: {
-        backend: 'everything',
-        isAvailable: true,
-        state: 'upToDate',
-        fileNamesAvailable: false,
-      },
-    })
+    usePanesStore.setState({ folderSizeIndexStatus: EVERYTHING_INDEX_READY })
 
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
-    const tabId = useTabsStore.getState().panes.left.tabs[0].id
+    const tabId = leftTabId()
     const requestId = usePanesStore.getState().panes.left.listRequestId
 
     await vi.waitFor(() => {
       expect(setTabWatch).toHaveBeenCalledWith(
         expect.objectContaining({
           target: expect.objectContaining({ path: 'C:\\root' }),
-          seedReference: { tabId, requestId, path: 'C:\\root' },
+          seedReference: { tabId: tabId, requestId: requestId, path: 'C:\\root' },
         }),
       )
       expect(requestFolderSizes).toHaveBeenCalledWith({
@@ -2405,21 +1936,16 @@ describe('panes-store v2 directory sessions', () => {
   it('re-sorts the loaded listing by size once the session finishes loading under size sort', async () => {
     ipc.override(
       'begin_directory_session',
-      beginResponse({
+      sessionResponder({
         entries: [
-          { ...dir('big.bin', false), sizeBytes: 900 },
-          { ...dir('huge.bin', false), sizeBytes: 5000 },
-          { ...dir('small.bin', false), sizeBytes: 10 },
+          { ...rootFile('big.bin'), sizeBytes: 900 },
+          { ...rootFile('huge.bin'), sizeBytes: 5000 },
+          { ...rootFile('small.bin'), sizeBytes: 10 },
         ],
         sessionId: 5,
       }),
     )
-    usePanesStore.setState((state) => ({
-      panes: {
-        ...state.panes,
-        left: { ...state.panes.left, sortKey: 'size', sortDirection: 'desc' },
-      },
-    }))
+    setPaneState('left', { sortKey: 'size', sortDirection: 'desc' })
 
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
 
@@ -2431,28 +1957,25 @@ describe('panes-store v2 directory sessions', () => {
   })
 
   it('ignores a stale resolved session begin after the pane navigates again', async () => {
-    let resolveFirst: ((value: ReturnType<ReturnType<typeof beginResponse>>) => void) | undefined
+    const staleBegin = createDeferred<BeginNavigationResponse>()
     ipc.override(
       'begin_directory_session',
       vi
-        .fn()
-        .mockImplementationOnce(
-          () =>
-            new Promise((resolve) => {
-              resolveFirst = resolve
-            }),
-        )
-        .mockImplementationOnce(beginResponse({ entries: [dir('Fresh')], sessionId: 2 })),
+        .fn<(request: BeginNavigationRequest) => Promise<BeginNavigationResponse>>()
+        .mockImplementationOnce(() => staleBegin.promise)
+        .mockImplementationOnce(async (request) =>
+          sessionResponder({ entries: [rootFolder('Fresh')], sessionId: 2 })(request),
+        ),
     )
 
     const firstNavigation = usePanesStore.getState().navigatePane('left', 'C:\\root')
     await Promise.resolve()
     await usePanesStore.getState().navigatePane('left', 'C:\\other')
-    resolveFirst?.(
-      beginResponse({ entries: [dir('Stale')], sessionId: 1, path: 'C:\\root' })({
-        paneId: 'left',
-        tabId: useTabsStore.getState().panes.left.tabs[0].id,
+    staleBegin.resolve(
+      beginSessionResponse({
+        tabId: leftTabId(),
         path: 'C:\\root',
+        entries: [rootFolder('Stale')],
       }),
     )
     await firstNavigation
@@ -2464,24 +1987,21 @@ describe('panes-store v2 directory sessions', () => {
   })
 
   it('ignores a stale listing error after the pane navigates again', async () => {
-    let rejectFirst: ((reason?: unknown) => void) | undefined
+    const staleBegin = createDeferred<BeginNavigationResponse>()
     ipc.override(
       'begin_directory_session',
       vi
-        .fn()
-        .mockImplementationOnce(
-          () =>
-            new Promise((_, reject) => {
-              rejectFirst = reject
-            }),
-        )
-        .mockImplementationOnce(beginResponse({ entries: [dir('Fresh')], sessionId: 2 })),
+        .fn<(request: BeginNavigationRequest) => Promise<BeginNavigationResponse>>()
+        .mockImplementationOnce(() => staleBegin.promise)
+        .mockImplementationOnce(async (request) =>
+          sessionResponder({ entries: [rootFolder('Fresh')], sessionId: 2 })(request),
+        ),
     )
 
     const firstNavigation = usePanesStore.getState().navigatePane('left', 'C:\\root')
     await Promise.resolve()
     await usePanesStore.getState().navigatePane('left', 'C:\\other')
-    rejectFirst?.(new Error('Stale failure'))
+    staleBegin.reject(new Error('Stale failure'))
     await firstNavigation
 
     expect(usePanesStore.getState().panes.left.path).toBe('C:\\other')
@@ -2495,29 +2015,16 @@ describe('panes-store v2 directory sessions', () => {
 
 describe('panes-store passive item counts', () => {
   it('requests only visible unknown-count directories within the bounded cap', async () => {
-    const requestVisibleItemCounts = vi.fn((payload: unknown) => {
-      void payload
-      return undefined
-    })
-    ipc.override('request_visible_item_counts', requestVisibleItemCounts)
+    const requestVisibleItemCounts = spyOnCommand('request_visible_item_counts')
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
 
-    usePanesStore.setState((state) => ({
-      panes: {
-        ...state.panes,
-        left: {
-          ...state.panes.left,
-          entries: [
-            ...Array.from({ length: 205 }, (_, index) => ({
-              ...dirAt(`C:\\root\\Dir${index}`),
-              itemCount: null,
-            })),
-            { ...dirAt('C:\\root\\readme.txt', false), itemCount: null },
-            { ...dirAt('C:\\root\\Known'), itemCount: 4 },
-          ],
-        },
-      },
-    }))
+    setPaneState('left', {
+      entries: [
+        ...Array.from({ length: 205 }, (_, index) => directoryEntry(`C:\\root\\Dir${index}`)),
+        fileAt('C:\\root\\readme.txt'),
+        directoryEntry('C:\\root\\Known', { itemCount: 4 }),
+      ],
+    })
 
     await usePanesStore
       .getState()
@@ -2527,13 +2034,6 @@ describe('panes-store passive item counts', () => {
       .requestVisibleItemCounts('left', { startIndex: 0, endIndex: 204, viewportCount: 204 })
 
     expect(requestVisibleItemCounts).toHaveBeenCalledOnce()
-    const payload = requestVisibleItemCounts.mock.calls[0]?.[0] as
-      | { context: unknown; paths: string[] }
-      | undefined
-    if (!payload) {
-      throw new Error('missing request payload')
-    }
-    expect(payload.paths).toHaveLength(200)
     expect(requestVisibleItemCounts).toHaveBeenCalledWith({
       context: expect.objectContaining({
         paneId: 'left',
@@ -2547,27 +2047,21 @@ describe('panes-store passive item counts', () => {
 
   it('applies current item-count events without reordering rows or changing focus', async () => {
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
-    usePanesStore.setState((state) => ({
-      panes: {
-        ...state.panes,
-        left: {
-          ...state.panes.left,
-          entries: [
-            { ...dirAt('C:\\root\\Zulu'), itemCount: null },
-            { ...dirAt('C:\\root\\Alpha'), itemCount: null },
-            dirAt('C:\\root\\file.txt', false),
-          ],
-          focusedEntryId: 'C:\\root\\Alpha',
-        },
-      },
-    }))
+    setPaneState('left', {
+      entries: [
+        directoryEntry('C:\\root\\Zulu'),
+        directoryEntry('C:\\root\\Alpha'),
+        fileAt('C:\\root\\file.txt'),
+      ],
+      focusedEntryId: 'C:\\root\\Alpha',
+    })
 
     const beforeOrder = usePanesStore.getState().panes.left.entries.map((entry) => entry.name)
     const { listRequestId, path } = usePanesStore.getState().panes.left
-    const tabId = useTabsStore.getState().panes.left.tabs[0].id
+    const tabId = leftTabId()
     usePanesStore.getState().applyItemCountEvents([
       {
-        context: { paneId: 'left', tabId, requestId: listRequestId, path },
+        context: { paneId: 'left', tabId: tabId, requestId: listRequestId, path: path },
         results: [
           { path: 'C:\\root\\Alpha', itemCount: 2 },
           { path: 'C:\\root\\Zulu', itemCount: 7 },
@@ -2584,105 +2078,64 @@ describe('panes-store passive item counts', () => {
   })
 
   it('re-arms passive counts after a watcher patch invalidates a known directory count', async () => {
-    const requestVisibleItemCounts = vi.fn(() => undefined)
-    ipc.override('request_visible_item_counts', requestVisibleItemCounts)
+    const requestVisibleItemCounts = spyOnCommand('request_visible_item_counts')
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
-    usePanesStore.setState((state) => ({
-      panes: {
-        ...state.panes,
-        left: {
-          ...state.panes.left,
-          entries: [{ ...dirAt('C:\\root\\Alpha'), itemCount: null }],
-        },
-      },
-    }))
+    setPaneState('left', {
+      entries: [directoryEntry('C:\\root\\Alpha')],
+    })
 
-    await usePanesStore
-      .getState()
-      .requestVisibleItemCounts('left', { startIndex: 0, endIndex: 0, viewportCount: 0 })
+    await usePanesStore.getState().requestVisibleItemCounts('left', visibleRows(0, 0))
     const pane = usePanesStore.getState().panes.left
-    const tabId = useTabsStore.getState().panes.left.tabs[0].id
+    const tabId = leftTabId()
     usePanesStore.getState().applyItemCountEvents([
       {
-        context: { paneId: 'left', tabId, requestId: pane.listRequestId, path: pane.path },
+        context: { paneId: 'left', tabId: tabId, requestId: pane.listRequestId, path: pane.path },
         results: [{ path: 'C:\\root\\Alpha', itemCount: 2 }],
         done: true,
       },
     ])
     usePanesStore.getState().applyDirPatch({
-      tabId,
+      tabId: tabId,
       path: 'C:\\root',
       reason: 'watch',
-      changed: [
-        { path: 'C:\\root\\Alpha', entry: { ...dirAt('C:\\root\\Alpha'), itemCount: null } },
-      ],
+      changed: [{ path: 'C:\\root\\Alpha', entry: directoryEntry('C:\\root\\Alpha') }],
       removed: [],
     })
 
-    await usePanesStore
-      .getState()
-      .requestVisibleItemCounts('left', { startIndex: 0, endIndex: 0, viewportCount: 0 })
+    await usePanesStore.getState().requestVisibleItemCounts('left', visibleRows(0, 0))
     expect(requestVisibleItemCounts).toHaveBeenCalledTimes(2)
   })
 
   it('retries a cancelled passive path after fast viewport supersession', async () => {
-    const requestVisibleItemCounts = vi.fn(() => undefined)
-    ipc.override('request_visible_item_counts', requestVisibleItemCounts)
+    const requestVisibleItemCounts = spyOnCommand('request_visible_item_counts')
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
-    usePanesStore.setState((state) => ({
-      panes: {
-        ...state.panes,
-        left: {
-          ...state.panes.left,
-          entries: [
-            { ...dirAt('C:\\root\\Alpha'), itemCount: null },
-            { ...dirAt('C:\\root\\Bravo'), itemCount: null },
-          ],
-        },
-      },
-    }))
+    setPaneState('left', {
+      entries: [directoryEntry('C:\\root\\Alpha'), directoryEntry('C:\\root\\Bravo')],
+    })
 
-    await usePanesStore
-      .getState()
-      .requestVisibleItemCounts('left', { startIndex: 0, endIndex: 0, viewportCount: 0 })
-    await usePanesStore
-      .getState()
-      .requestVisibleItemCounts('left', { startIndex: 1, endIndex: 1, viewportCount: 0 })
-    await usePanesStore
-      .getState()
-      .requestVisibleItemCounts('left', { startIndex: 0, endIndex: 0, viewportCount: 0 })
+    await usePanesStore.getState().requestVisibleItemCounts('left', visibleRows(0, 0))
+    await usePanesStore.getState().requestVisibleItemCounts('left', visibleRows(1, 1))
+    await usePanesStore.getState().requestVisibleItemCounts('left', visibleRows(0, 0))
 
     expect(requestVisibleItemCounts).toHaveBeenCalledTimes(3)
-    const requestedPaths = (
-      requestVisibleItemCounts.mock.calls as unknown as Array<[{ paths: string[] }]>
-    ).map(([payload]) => payload.paths)
+    const requestedPaths = requestVisibleItemCounts.mock.calls.map(([request]) => request.paths)
     expect(requestedPaths).toEqual([['C:\\root\\Alpha'], ['C:\\root\\Bravo'], ['C:\\root\\Alpha']])
   })
 
   it('does not request passive counts while an explicit Items sort is counting', async () => {
-    const requestVisibleItemCounts = vi.fn(() => undefined)
-    ipc.override('request_visible_item_counts', requestVisibleItemCounts)
+    const requestVisibleItemCounts = spyOnCommand('request_visible_item_counts')
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
-    usePanesStore.setState((state) => ({
-      panes: {
-        ...state.panes,
-        left: {
-          ...state.panes.left,
-          itemsSortStatus: 'counting',
-          entries: [{ ...dirAt('C:\\root\\Alpha'), itemCount: null }],
-        },
-      },
-    }))
+    setPaneState('left', {
+      itemsSortStatus: 'counting',
+      entries: [directoryEntry('C:\\root\\Alpha')],
+    })
 
-    await usePanesStore
-      .getState()
-      .requestVisibleItemCounts('left', { startIndex: 0, endIndex: 0, viewportCount: 0 })
+    await usePanesStore.getState().requestVisibleItemCounts('left', visibleRows(0, 0))
     expect(requestVisibleItemCounts).not.toHaveBeenCalled()
   })
 
   it('never requests passive filesystem counts for the trash virtual location', async () => {
-    const requestVisibleItemCounts = vi.fn(() => undefined)
-    ipc.override('request_visible_item_counts', requestVisibleItemCounts)
+    const requestVisibleItemCounts = spyOnCommand('request_visible_item_counts')
     await usePanesStore.getState().navigatePane('left', 'trash://')
     await usePanesStore
       .getState()
@@ -2692,18 +2145,12 @@ describe('panes-store passive item counts', () => {
 
   it('ignores stale item-count events when tab, request, or path context no longer matches', async () => {
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
-    usePanesStore.setState((state) => ({
-      panes: {
-        ...state.panes,
-        left: {
-          ...state.panes.left,
-          entries: [{ ...dirAt('C:\\root\\Alpha'), itemCount: null }],
-        },
-      },
-    }))
+    setPaneState('left', {
+      entries: [directoryEntry('C:\\root\\Alpha')],
+    })
 
     const pane = usePanesStore.getState().panes.left
-    const currentTabId = useTabsStore.getState().panes.left.tabs[0].id
+    const currentTabId = leftTabId()
     usePanesStore.getState().applyItemCountEvents([
       {
         context: {
@@ -2747,33 +2194,27 @@ describe('panes-store active items sort', () => {
       kind: 'ready' as const,
       context: {
         paneId: 'left',
-        tabId: useTabsStore.getState().panes.left.tabs[0].id,
+        tabId: leftTabId(),
         requestId: usePanesStore.getState().panes.left.listRequestId,
         path: 'C:\\root',
       },
       path: 'C:\\root',
       entries: [
-        { ...dirAt('C:\\root\\Zulu'), itemCount: 7 },
-        { ...dirAt('C:\\root\\Alpha'), itemCount: 2 },
-        dirAt('C:\\root\\file.txt', false),
+        directoryEntry('C:\\root\\Zulu', { itemCount: 7 }),
+        directoryEntry('C:\\root\\Alpha', { itemCount: 2 }),
+        fileAt('C:\\root\\file.txt'),
       ],
     }))
     ipc.override('sort_active_items', sortActiveItems)
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
-    usePanesStore.setState((state) => ({
-      panes: {
-        ...state.panes,
-        left: {
-          ...state.panes.left,
-          entries: [
-            { ...dirAt('C:\\root\\Alpha'), itemCount: null },
-            { ...dirAt('C:\\root\\Zulu'), itemCount: null },
-            dirAt('C:\\root\\file.txt', false),
-          ],
-          focusedEntryId: 'C:\\root\\Alpha',
-        },
-      },
-    }))
+    setPaneState('left', {
+      entries: [
+        directoryEntry('C:\\root\\Alpha'),
+        directoryEntry('C:\\root\\Zulu'),
+        fileAt('C:\\root\\file.txt'),
+      ],
+      focusedEntryId: 'C:\\root\\Alpha',
+    })
 
     await usePanesStore.getState().setSort('left', 'items')
 
@@ -2785,53 +2226,38 @@ describe('panes-store active items sort', () => {
   })
 
   it('rejects stale active items results after navigation', async () => {
-    let resolveSort:
-      | ((value: {
-          kind: 'ready'
-          context: { paneId: string; tabId: string; requestId: number; path: string }
-          path: string
-          entries: DirectoryEntry[]
-        }) => void)
-      | undefined
+    const staleSort = createDeferred<ActiveItemsSortResponse>()
     ipc.override(
       'sort_active_items',
       vi
-        .fn()
-        .mockImplementationOnce(
-          () =>
-            new Promise((resolve) => {
-              resolveSort = resolve as typeof resolveSort
-            }),
-        )
-        .mockImplementation(() => ({
+        .fn<() => Promise<ActiveItemsSortResponse>>()
+        .mockImplementationOnce(() => staleSort.promise)
+        .mockImplementation(async () => ({
           kind: 'ready' as const,
           context: {
             paneId: 'left',
-            tabId: useTabsStore.getState().panes.left.tabs[0].id,
+            tabId: leftTabId(),
             requestId: usePanesStore.getState().panes.left.listRequestId,
             path: usePanesStore.getState().panes.left.path,
           },
           path: usePanesStore.getState().panes.left.path,
-          entries: [{ ...dirAt('C:\\other\\Alpha'), itemCount: 1 }, dirAt('C:\\other\\Beta')],
+          entries: [
+            directoryEntry('C:\\other\\Alpha', { itemCount: 1 }),
+            folderAt('C:\\other\\Beta'),
+          ],
         })),
     )
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
-    usePanesStore.setState((state) => ({
-      panes: {
-        ...state.panes,
-        left: {
-          ...state.panes.left,
-          entries: [{ ...dirAt('C:\\root\\Alpha'), itemCount: null }],
-        },
-      },
-    }))
+    setPaneState('left', {
+      entries: [directoryEntry('C:\\root\\Alpha')],
+    })
 
     const startingPane = usePanesStore.getState().panes.left
-    const startingTabId = useTabsStore.getState().panes.left.tabs[0].id
+    const startingTabId = leftTabId()
     const sortPromise = usePanesStore.getState().setSort('left', 'items')
     await Promise.resolve()
     await usePanesStore.getState().navigatePane('left', 'C:\\other')
-    resolveSort?.({
+    staleSort.resolve({
       kind: 'ready',
       context: {
         paneId: 'left',
@@ -2840,7 +2266,7 @@ describe('panes-store active items sort', () => {
         path: 'C:\\root',
       },
       path: 'C:\\root',
-      entries: [{ ...dirAt('C:\\root\\Zulu'), itemCount: 9 }],
+      entries: [directoryEntry('C:\\root\\Zulu', { itemCount: 9 })],
     })
     await sortPromise
 
@@ -2852,49 +2278,32 @@ describe('panes-store active items sort', () => {
   })
 
   it('keeps the newest same-context Items-sort terminal state when an older request fails', async () => {
-    let resolveNewest:
-      | ((value: {
-          kind: 'ready'
-          context: { paneId: string; tabId: string; requestId: number; path: string }
-          path: string
-          entries: DirectoryEntry[]
-        }) => void)
-      | undefined
-    let rejectOldest: ((reason?: unknown) => void) | undefined
+    const oldestSort = createDeferred<ActiveItemsSortResponse>()
+    const newestSort = createDeferred<ActiveItemsSortResponse>()
     ipc.override(
       'sort_active_items',
       vi
-        .fn()
-        .mockImplementationOnce(
-          () =>
-            new Promise((_, reject) => {
-              rejectOldest = reject
-            }),
-        )
-        .mockImplementationOnce(
-          () =>
-            new Promise((resolve) => {
-              resolveNewest = resolve as typeof resolveNewest
-            }),
-        ),
+        .fn<() => Promise<ActiveItemsSortResponse>>()
+        .mockImplementationOnce(() => oldestSort.promise)
+        .mockImplementationOnce(() => newestSort.promise),
     )
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
     const pane = usePanesStore.getState().panes.left
-    const tabId = useTabsStore.getState().panes.left.tabs[0].id
+    const tabId = leftTabId()
     const first = usePanesStore.getState().setSort('left', 'items')
     await Promise.resolve()
     usePanesStore
       .getState()
-      .applyDirPatch({ tabId, path: pane.path, reason: 'watch', changed: [], removed: [] })
+      .applyDirPatch({ tabId: tabId, path: pane.path, reason: 'watch', changed: [], removed: [] })
     await Promise.resolve()
-    resolveNewest?.({
+    newestSort.resolve({
       kind: 'ready',
-      context: { paneId: 'left', tabId, requestId: pane.listRequestId, path: pane.path },
+      context: { paneId: 'left', tabId: tabId, requestId: pane.listRequestId, path: pane.path },
       path: pane.path,
-      entries: [{ ...dirAt('C:\\root\\Newest'), itemCount: 2 }],
+      entries: [directoryEntry('C:\\root\\Newest', { itemCount: 2 })],
     })
     await Promise.resolve()
-    rejectOldest?.(new Error('old request failed'))
+    oldestSort.reject(new Error('old request failed'))
     await first
     const finalPane = usePanesStore.getState().panes.left
     expect(finalPane.entries.map((entry) => entry.name)).toEqual(['Newest'])
@@ -2907,14 +2316,14 @@ describe('panes-store active items sort', () => {
       kind: 'ready' as const,
       context: {
         paneId: 'left',
-        tabId: useTabsStore.getState().panes.left.tabs[0].id,
+        tabId: leftTabId(),
         requestId: usePanesStore.getState().panes.left.listRequestId,
         path: 'C:\\root',
       },
       path: 'C:\\root',
       entries: [
-        { ...dirAt('C:\\root\\Newer'), itemCount: 11 },
-        { ...dirAt('C:\\root\\Older'), itemCount: 3 },
+        directoryEntry('C:\\root\\Newer', { itemCount: 11 }),
+        directoryEntry('C:\\root\\Older', { itemCount: 3 }),
       ],
     }))
     ipc.override('sort_active_items', sortActiveItems)
@@ -2925,13 +2334,8 @@ describe('panes-store active items sort', () => {
     await usePanesStore.getState().reloadPane('left')
     expect(sortActiveItems).toHaveBeenCalledTimes(1)
 
-    usePanesStore.getState().applyDirPatch({
-      tabId: useTabsStore.getState().panes.left.tabs[0].id,
-      path: 'C:\\root',
-      reason: 'watch',
-      changed: [
-        { path: 'C:\\root\\Draft', entry: { ...dirAt('C:\\root\\Draft'), itemCount: null } },
-      ],
+    applyLeftWatchPatch('C:\\root', {
+      changed: [{ path: 'C:\\root\\Draft', entry: directoryEntry('C:\\root\\Draft') }],
       removed: [],
     })
     await Promise.resolve()
@@ -2940,28 +2344,18 @@ describe('panes-store active items sort', () => {
   })
 
   it('uses the active items sort path for filter settles and preserves order on failures', async () => {
-    vi.useFakeTimers()
     const sortActiveItems = vi.fn(() => {
       throw new Error('count failed')
     })
     ipc.override('sort_active_items', sortActiveItems)
-    try {
+    await withFakeTimers(async () => {
       await usePanesStore.getState().navigatePane('left', 'C:\\root')
-      usePanesStore.setState((state) => ({
-        panes: {
-          ...state.panes,
-          left: {
-            ...state.panes.left,
-            sortKey: 'items',
-            sortDirection: 'desc',
-            itemsSortStatus: 'idle',
-            entries: [
-              { ...dirAt('C:\\root\\Alpha'), itemCount: null },
-              { ...dirAt('C:\\root\\Zulu'), itemCount: null },
-            ],
-          },
-        },
-      }))
+      setPaneState('left', {
+        sortKey: 'items',
+        sortDirection: 'desc',
+        itemsSortStatus: 'idle',
+        entries: [directoryEntry('C:\\root\\Alpha'), directoryEntry('C:\\root\\Zulu')],
+      })
 
       usePanesStore.getState().setFilterDraft('left', 'Al')
       await vi.advanceTimersByTimeAsync(250)
@@ -2971,16 +2365,14 @@ describe('panes-store active items sort', () => {
       expect(pane.entries.map((entry) => entry.name)).toEqual(['Alpha', 'Beta'])
       expect(pane.itemsSortStatus).toBe('failed')
       expect(pane.error).toBe('count failed')
-    } finally {
-      vi.useRealTimers()
-    }
+    })
   })
 })
 
 describe('panes-store search reveals and recent folders', () => {
   const library = (payload: ListDirRequest): ListDirResponse => ({
     path: payload.path,
-    entries: [dirAt(`${payload.path}\\Sub`), dirAt(`${payload.path}\\report.docx`, false)],
+    entries: [folderAt(`${payload.path}\\Sub`), fileAt(`${payload.path}\\report.docx`)],
   })
 
   beforeEach(() => {
@@ -3001,7 +2393,7 @@ describe('panes-store search reveals and recent folders', () => {
 
   it('carries the reveal through a locked tab and into a new tab', async () => {
     await usePanesStore.getState().navigatePane('left', 'C:\\root')
-    const lockedId = useTabsStore.getState().panes.left.tabs[0].id
+    const lockedId = leftTabId()
     usePanesStore.getState().setTabLocked('left', lockedId, true)
     await usePanesStore
       .getState()
@@ -3021,21 +2413,16 @@ describe('panes-store search reveals and recent folders', () => {
   })
 
   it('records visited folders and persists them with the session', async () => {
-    vi.useFakeTimers()
-    try {
-      const saved: SessionState[] = []
-      ipc.override('save_session', (payload) => {
-        saved.push(payload.session)
-        return payload.session
-      })
+    await withFakeTimers(async () => {
+      const saveSession = echoSavedSession()
       await usePanesStore.getState().navigatePane('left', 'C:\\one')
       await usePanesStore.getState().navigatePane('left', 'C:\\two')
       await vi.advanceTimersByTimeAsync(250)
       expect(useRecentFoldersStore.getState().folders).toEqual(['C:\\two', 'C:\\one'])
-      expect(saved.at(-1)?.recentFolders).toEqual(['C:\\two', 'C:\\one'])
-    } finally {
-      vi.useRealTimers()
-    }
+      expect(saveSession).toHaveBeenLastCalledWith({
+        session: expect.objectContaining({ recentFolders: ['C:\\two', 'C:\\one'] }),
+      })
+    })
   })
 
   it('restores recent folders from the saved session', () => {
@@ -3047,24 +2434,14 @@ describe('panes-store search reveals and recent folders', () => {
         recentFolders: ['C:\\two', 'C:\\one'],
       },
       showHiddenFiles: false,
-      folderSizeIndexStatus: {
-        backend: 'everything',
-        isAvailable: true,
-        state: 'upToDate',
-        fileNamesAvailable: false,
-      },
+      folderSizeIndexStatus: EVERYTHING_INDEX_READY,
       volumes: [],
     })
     expect(useRecentFoldersStore.getState().folders).toEqual(['C:\\two', 'C:\\one'])
     usePanesStore.getState().initialize({
       session: { activePane: 'left', leftPath: 'C:\\one', rightPath: 'C:\\two' },
       showHiddenFiles: false,
-      folderSizeIndexStatus: {
-        backend: 'everything',
-        isAvailable: true,
-        state: 'upToDate',
-        fileNamesAvailable: false,
-      },
+      folderSizeIndexStatus: EVERYTHING_INDEX_READY,
       volumes: [],
     })
     expect(useRecentFoldersStore.getState().folders).toEqual([])

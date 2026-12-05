@@ -8,6 +8,7 @@ import {
   useTabsStore,
 } from '@/stores/tabs-store'
 import { useLayoutStore } from '@/stores/layout-store'
+import { sessionTab, tabInput } from '@/tests/utils/tab-fixtures'
 
 beforeEach(() => {
   useLayoutStore.getState().reset()
@@ -27,12 +28,7 @@ describe('tabs-store', () => {
 
   it('adds and activates a new tab', () => {
     const store = useTabsStore.getState()
-    const id = store.addTab('left', {
-      path: 'C:\\a',
-      sortKey: 'name',
-      sortDirection: 'asc',
-      filter: '',
-    })
+    const id = store.addTab('left', tabInput('C:\\a'))
 
     const pane = useTabsStore.getState().panes.left
     expect(pane.tabs).toHaveLength(2)
@@ -43,23 +39,14 @@ describe('tabs-store', () => {
 
   it('does not change the active tab when activate is false', () => {
     const store = useTabsStore.getState()
-    store.addTab(
-      'left',
-      { path: 'C:\\a', sortKey: 'name', sortDirection: 'asc', filter: '' },
-      { activate: false },
-    )
+    store.addTab('left', tabInput('C:\\a'), { activate: false })
     expect(useTabsStore.getState().panes.left.activeTabIndex).toBe(0)
   })
 
   it('closes a tab and adjusts the active index', () => {
     const store = useTabsStore.getState()
-    store.addTab('left', { path: 'C:\\a', sortKey: 'name', sortDirection: 'asc', filter: '' })
-    const second = store.addTab('left', {
-      path: 'C:\\b',
-      sortKey: 'name',
-      sortDirection: 'asc',
-      filter: '',
-    })
+    store.addTab('left', tabInput('C:\\a'))
+    const second = store.addTab('left', tabInput('C:\\b'))
 
     // active is the third tab (index 2). Close it -> active falls back to index 1.
     useTabsStore.getState().closeTab('left', second)
@@ -76,14 +63,8 @@ describe('tabs-store', () => {
 
   it('guards locked tabs from store-level close routes and allows closing after unlock', () => {
     const store = useTabsStore.getState()
-    const lockedId = store.addTab('left', {
-      path: 'C:\\locked',
-      sortKey: 'name',
-      sortDirection: 'asc',
-      filter: '',
-      locked: true,
-    })
-    store.addTab('left', { path: 'C:\\other', sortKey: 'name', sortDirection: 'asc', filter: '' })
+    const lockedId = store.addTab('left', { ...tabInput('C:\\locked'), locked: true })
+    store.addTab('left', tabInput('C:\\other'))
     store.closeTab('left', lockedId)
     expect(useTabsStore.getState().panes.left.tabs.some((tab) => tab.id === lockedId)).toBe(true)
 
@@ -95,7 +76,7 @@ describe('tabs-store', () => {
   it('shifts the active index left when an earlier tab is closed', () => {
     const store = useTabsStore.getState()
     const first = store.panes.left.tabs[0].id
-    store.addTab('left', { path: 'C:\\a', sortKey: 'name', sortDirection: 'asc', filter: '' })
+    store.addTab('left', tabInput('C:\\a'))
     // active is index 1. Closing index 0 should keep the same tab active (now index 0).
     useTabsStore.getState().closeTab('left', first)
     expect(useTabsStore.getState().panes.left.activeTabIndex).toBe(0)
@@ -105,14 +86,14 @@ describe('tabs-store', () => {
   it('sets the active tab by id', () => {
     const store = useTabsStore.getState()
     const first = store.panes.left.tabs[0].id
-    store.addTab('left', { path: 'C:\\a', sortKey: 'name', sortDirection: 'asc', filter: '' })
+    store.addTab('left', tabInput('C:\\a'))
     useTabsStore.getState().setActiveTab('left', first)
     expect(useTabsStore.getState().panes.left.activeTabIndex).toBe(0)
   })
 
   it('patches only the active tab', () => {
     const store = useTabsStore.getState()
-    store.addTab('left', { path: 'C:\\a', sortKey: 'name', sortDirection: 'asc', filter: '' })
+    store.addTab('left', tabInput('C:\\a'))
     useTabsStore.getState().patchActiveTab('left', {
       path: 'C:\\a\\deep',
       filter: 'x',
@@ -135,12 +116,7 @@ describe('tabs-store', () => {
       viewMode: 'icons',
       locked: true,
     })
-    const third = store.addTab('left', {
-      path: 'C:\\b',
-      sortKey: 'name',
-      sortDirection: 'asc',
-      filter: '',
-    })
+    const third = store.addTab('left', tabInput('C:\\b'))
     store.setActiveTab('left', second)
 
     expect(
@@ -166,18 +142,8 @@ describe('tabs-store', () => {
   it('normalizes a same-pane append index after removing the source tab', () => {
     const store = useTabsStore.getState()
     const first = store.panes.left.tabs[0].id
-    const second = store.addTab('left', {
-      path: 'C:\\a',
-      sortKey: 'name',
-      sortDirection: 'asc',
-      filter: '',
-    })
-    const third = store.addTab('left', {
-      path: 'C:\\b',
-      sortKey: 'name',
-      sortDirection: 'asc',
-      filter: '',
-    })
+    const second = store.addTab('left', tabInput('C:\\a'))
+    const third = store.addTab('left', tabInput('C:\\b'))
 
     expect(
       store.moveTab({
@@ -205,12 +171,7 @@ describe('tabs-store', () => {
       viewMode: 'thumbnails',
       locked: true,
     })
-    const fallback = store.addTab('left', {
-      path: 'C:\\fallback',
-      sortKey: 'name',
-      sortDirection: 'asc',
-      filter: '',
-    })
+    const fallback = store.addTab('left', tabInput('C:\\fallback'))
     store.setActiveTab('left', moved)
 
     const result = store.moveTab({
@@ -288,9 +249,7 @@ describe('tabs-store', () => {
 
   it('keeps independent modes when switching active tabs', () => {
     const first = activeTab('left').id
-    const second = useTabsStore
-      .getState()
-      .addTab('left', { path: 'C:\\a', sortKey: 'name', sortDirection: 'asc', filter: '' })
+    const second = useTabsStore.getState().addTab('left', tabInput('C:\\a'))
     useTabsStore.getState().patchActiveTab('left', { viewMode: 'thumbnails' })
     useTabsStore.getState().setActiveTab('left', first)
     useTabsStore.getState().patchActiveTab('left', { viewMode: 'icons' })
@@ -305,9 +264,7 @@ describe('tabs-store', () => {
     useTabsStore.getState().reset()
     expect(activeTab('left').viewMode).toBe('icons')
 
-    useTabsStore
-      .getState()
-      .addTab('left', { path: 'C:\\a', sortKey: 'name', sortDirection: 'asc', filter: '' })
+    useTabsStore.getState().addTab('left', tabInput('C:\\a'))
     expect(activeTab('left').viewMode).toBe('icons')
 
     useTabsStore.getState().hydrate('right', { activeTabIndex: 0, tabs: [] })
@@ -322,7 +279,7 @@ describe('tabs-store', () => {
     const restored = fromSessionPane('right', {
       activeTabIndex: 0,
       tabs: [
-        { path: 'C:\\old', sortKey: 'name', sortDirection: 'asc', filter: '', locked: false },
+        sessionTab('C:\\old'),
         {
           path: 'C:\\bad',
           sortKey: 'size',
@@ -347,17 +304,11 @@ describe('tabs-store', () => {
   })
 
   it('round-trips a locked flag and defaults legacy session tabs to unlocked', () => {
-    const id = useTabsStore.getState().addTab('left', {
-      path: 'C:\\locked',
-      sortKey: 'name',
-      sortDirection: 'asc',
-      filter: '',
-      locked: true,
-    })
+    const id = useTabsStore.getState().addTab('left', { ...tabInput('C:\\locked'), locked: true })
     expect(toSessionPane('left').tabs.find((tab) => tab.path === 'C:\\locked')?.locked).toBe(true)
     const legacy = fromSessionPane('right', {
       activeTabIndex: 0,
-      tabs: [{ path: '/legacy', sortKey: 'name', sortDirection: 'asc', filter: '' } as never],
+      tabs: [tabInput('/legacy')],
     })
     expect(legacy.tabs[0].locked).toBe(false)
     expect(useTabsStore.getState().panes.left.tabs.find((tab) => tab.id === id)?.locked).toBe(true)

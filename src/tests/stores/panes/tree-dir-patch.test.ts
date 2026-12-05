@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { TreeNodeState } from '@/stores/panes/pane-state'
 import { applyTreeDirPatch, reconcileTreeWithListing } from '@/stores/panes/tree-dir-patch'
-import { directoryEntry, fileEntry } from './pane-fixtures'
+import { directoryEntry, fileEntry } from '@/tests/utils/entry-fixtures'
 
 function node(path: string, overrides: Partial<TreeNodeState> = {}): TreeNodeState {
   return {

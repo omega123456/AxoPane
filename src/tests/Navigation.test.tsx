@@ -1,372 +1,325 @@
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { ipc } from './ipc-mock'
+import { echoSavedSession, ipc } from './ipc-mock'
 import type {
   DirectoryEntry,
-  ListDirRequest,
-  ListDirResponse,
   SessionBaseline,
-  SessionPatchEvent,
+  SessionRowDelta,
   SessionState,
 } from '@/lib/types/ipc'
 import { usePanesStore } from '@/stores/panes-store'
 import { useTabsStore } from '@/stores/tabs-store'
 import { renderApp } from './utils/render-app'
+import { directoryEntry, fileEntry } from './utils/entry-fixtures'
+import { OMEGA_HOME, PROJECTS_ROOT, windowsChildPath } from './utils/fixture-constants'
+import { serveListingsByPath } from './utils/listings'
+import {
+  getRowInPane,
+  LEFT_PANE_LABEL,
+  requireRowInPane,
+  waitForRowInPane,
+} from './utils/pane-rows'
+import { beginSessionResponse, sessionBaseline } from './utils/session-fixtures'
+import { sessionTab } from './utils/tab-fixtures'
 
-function makeEntry(name: string, isDir: boolean): DirectoryEntry {
-  return {
-    id: name,
-    name,
-    path: `C:\\Users\\Omega\\${name}`,
-    isDir,
-    sizeBytes: isDir ? null : 1024,
-    itemCount: isDir ? 3 : null,
-    typeLabel: isDir ? 'Folder' : 'TXT file',
-    modifiedAt: '2026-06-20T10:15:00Z',
-    createdAt: '2026-06-01T10:15:00Z',
-    attributes: [],
-    isHidden: false,
-    isSystem: false,
-  }
+type UserSession = ReturnType<typeof userEvent.setup>
+
+type SessionDeltaSpec = {
+  baseline: SessionBaseline
+  entries: DirectoryEntry[]
+  delta: SessionRowDelta
+}
+
+const C_DRIVE_ROOT = 'C:\\'
+const DOCUMENTS_PATH = windowsChildPath(OMEGA_HOME, 'Documents')
+const MEDIA_PATH = windowsChildPath(OMEGA_HOME, 'Media')
+const ADD_PATCH_SESSION_ID = 501
+const REMOVE_PATCH_SESSION_ID = 502
+
+const DIRECTORY_DETAILS: Partial<DirectoryEntry> = {
+  itemCount: 3,
+  modifiedAt: '2026-06-20T10:15:00Z',
+  createdAt: '2026-06-01T10:15:00Z',
 }
 
 const rootEntries = [
-  makeEntry('Documents', true),
-  makeEntry('Media', true),
-  makeEntry('Report.txt', false),
+  directoryEntry(DOCUMENTS_PATH, { id: 'Documents', ...DIRECTORY_DETAILS }),
+  directoryEntry(MEDIA_PATH, { id: 'Media', ...DIRECTORY_DETAILS }),
+  fileEntry(windowsChildPath(OMEGA_HOME, 'Report.txt'), {
+    id: 'Report.txt',
+    sizeBytes: 1024,
+    typeLabel: 'TXT file',
+    modifiedAt: DIRECTORY_DETAILS.modifiedAt,
+    createdAt: DIRECTORY_DETAILS.createdAt,
+  }),
 ]
 
-const ROOT_PATHS = new Set(['C:\\Users\\Omega', 'D:\\projects', 'C:\\'])
-
-function listDirResponder(payload: ListDirRequest): ListDirResponse {
-  const entries = ROOT_PATHS.has(payload.path) ? rootEntries : []
-  return { path: payload.path, entries }
-}
+const brandNewEntry = directoryEntry(windowsChildPath(OMEGA_HOME, 'Brand-New'), {
+  id: 'Brand-New',
+  ...DIRECTORY_DETAILS,
+})
 
 function installDefaults() {
-  ipc.override('list_dir', listDirResponder)
-  ipc.override('set_tab_watch', () => undefined)
-  ipc.override('save_session', (payload) => payload.session)
+  serveListingsByPath({
+    [OMEGA_HOME]: rootEntries,
+    [PROJECTS_ROOT]: rootEntries,
+    [C_DRIVE_ROOT]: rootEntries,
+  })
+  echoSavedSession()
 }
 
-function getRow(paneLabel: string, name: string) {
-  const pane = screen.getByLabelText(paneLabel)
-  return within(pane)
-    .getAllByRole('row')
-    .find((row) => row.textContent?.includes(name))
+function leftTabGroup() {
+  return screen.getByRole('group', { name: 'Left pane tabs' })
+}
+
+function leftTabs() {
+  return useTabsStore.getState().panes.left.tabs
+}
+
+async function openNewLeftTab(user: UserSession) {
+  await user.click(within(leftTabGroup()).getByRole('button', { name: 'New tab in Left pane' }))
+}
+
+async function clickLeftTab(user: UserSession, key: string) {
+  await user.pointer({ keys: key, target: within(leftTabGroup()).getAllByRole('tab')[0] })
+}
+
+async function renderNavigation() {
+  installDefaults()
+  renderApp()
+  await waitForRowInPane(LEFT_PANE_LABEL, 'Documents')
+}
+
+function primeSessionListing(baseline: SessionBaseline) {
+  installDefaults()
+  ipc.override('begin_directory_session', (request) =>
+    beginSessionResponse({
+      paneId: request.paneId,
+      tabId: request.tabId,
+      path: request.path,
+      baseline: baseline,
+      entries: rootEntries,
+    }),
+  )
+}
+
+function emitSessionDelta(spec: SessionDeltaSpec) {
+  const nextBaseline: SessionBaseline = {
+    ...spec.baseline,
+    watchRevision: spec.baseline.watchRevision + 1,
+  }
+  ipc.override('get_directory_session_range', {
+    baseline: nextBaseline,
+    totalRows: spec.entries.length,
+    page: { pageIndex: 0, entries: spec.entries },
+  })
+  act(() => {
+    ipc.emit('dir://session-patch', {
+      mode: 'delta',
+      paneId: 'left',
+      tabId: leftTabs()[0].id,
+      path: OMEGA_HOME,
+      previousBaseline: spec.baseline,
+      nextBaseline: nextBaseline,
+      totalRows: spec.entries.length,
+      deltas: [spec.delta],
+    })
+  })
 }
 
 describe('Navigation: tabs, breadcrumb, session, live patching', () => {
   it('opens, switches, and closes tabs in a pane', async () => {
     const user = userEvent.setup()
-    installDefaults()
-    renderApp()
+    await renderNavigation()
 
-    await waitFor(() => expect(getRow('Left pane', 'Documents')).toBeTruthy())
-
-    const leftPane = screen.getByRole('group', { name: 'Left pane tabs' })
-    await user.click(within(leftPane).getByRole('button', { name: 'New tab in Left pane' }))
+    await openNewLeftTab(user)
 
     await waitFor(() => {
-      expect(useTabsStore.getState().panes.left.tabs).toHaveLength(2)
+      expect(leftTabs()).toHaveLength(2)
     })
 
-    // The first tab can now be closed.
-    const tabs = within(leftPane).getAllByRole('tab')
+    const tabs = within(leftTabGroup()).getAllByRole('tab')
     expect(tabs).toHaveLength(2)
     await user.click(tabs[0])
     await waitFor(() => {
       expect(useTabsStore.getState().panes.left.activeTabIndex).toBe(0)
     })
 
-    const closeButton = within(leftPane).getAllByRole('button', { name: /Close tab/ })[0]
+    const closeButton = within(leftTabGroup()).getAllByRole('button', { name: /Close tab/ })[0]
     await user.click(closeButton)
     await waitFor(() => {
-      expect(useTabsStore.getState().panes.left.tabs).toHaveLength(1)
+      expect(leftTabs()).toHaveLength(1)
     })
   })
 
   it('closes a tab on middle-click', async () => {
     const user = userEvent.setup()
-    installDefaults()
-    renderApp()
+    await renderNavigation()
 
-    await waitFor(() => expect(getRow('Left pane', 'Documents')).toBeTruthy())
-
-    const leftPane = screen.getByRole('group', { name: 'Left pane tabs' })
-    await user.click(within(leftPane).getByRole('button', { name: 'New tab in Left pane' }))
+    await openNewLeftTab(user)
     await waitFor(() => {
-      expect(useTabsStore.getState().panes.left.tabs).toHaveLength(2)
+      expect(leftTabs()).toHaveLength(2)
     })
 
-    const tab = within(leftPane).getAllByRole('tab')[0]
-    await user.pointer({ keys: '[MouseMiddle]', target: tab })
+    await clickLeftTab(user, '[MouseMiddle]')
     await waitFor(() => {
-      expect(useTabsStore.getState().panes.left.tabs).toHaveLength(1)
+      expect(leftTabs()).toHaveLength(1)
     })
   })
 
   it('shows a lock icon and ignores close gestures for locked tabs', async () => {
     const user = userEvent.setup()
-    installDefaults()
-    renderApp()
-    await waitFor(() => expect(getRow('Left pane', 'Documents')).toBeTruthy())
-    const leftPane = screen.getByRole('group', { name: 'Left pane tabs' })
-    await user.click(within(leftPane).getByRole('button', { name: 'New tab in Left pane' }))
-    const lockedId = useTabsStore.getState().panes.left.tabs[0].id
+    await renderNavigation()
+    await openNewLeftTab(user)
+    const lockedId = leftTabs()[0].id
     act(() => usePanesStore.getState().setTabLocked('left', lockedId, true))
 
-    expect(within(leftPane).getByLabelText(/Locked tab/)).toBeInTheDocument()
-    expect(within(leftPane).getAllByRole('button', { name: /Close tab/ })).toHaveLength(1)
-    await user.pointer({ keys: '[MouseMiddle]', target: within(leftPane).getAllByRole('tab')[0] })
-    expect(useTabsStore.getState().panes.left.tabs).toHaveLength(2)
+    expect(within(leftTabGroup()).getByLabelText(/Locked tab/)).toBeInTheDocument()
+    expect(within(leftTabGroup()).getAllByRole('button', { name: /Close tab/ })).toHaveLength(1)
+    await clickLeftTab(user, '[MouseMiddle]')
+    expect(leftTabs()).toHaveLength(2)
   })
 
   it('moves a tab from its context menu without changing the active listing', async () => {
     const user = userEvent.setup()
-    installDefaults()
-    renderApp()
-    await waitFor(() => expect(getRow('Left pane', 'Documents')).toBeTruthy())
+    await renderNavigation()
 
-    const leftPane = screen.getByRole('group', { name: 'Left pane tabs' })
-    await user.click(within(leftPane).getByRole('button', { name: 'New tab in Left pane' }))
-    await waitFor(() => expect(useTabsStore.getState().panes.left.tabs).toHaveLength(2))
-    const [first, second] = useTabsStore.getState().panes.left.tabs.map((tab) => tab.id)
+    await openNewLeftTab(user)
+    await waitFor(() => expect(leftTabs()).toHaveLength(2))
+    const [first, second] = leftTabs().map((tab) => tab.id)
 
-    await user.pointer({ keys: '[MouseRight]', target: within(leftPane).getAllByRole('tab')[0] })
+    await clickLeftTab(user, '[MouseRight]')
     await user.click(await screen.findByRole('menuitem', { name: 'Move tab right' }))
 
     await waitFor(() => {
-      const pane = useTabsStore.getState().panes.left
-      expect(pane.tabs.map((tab) => tab.id)).toEqual([second, first])
-      expect(usePanesStore.getState().panes.left.path).toBe('C:\\')
+      expect(leftTabs().map((tab) => tab.id)).toEqual([second, first])
+      expect(usePanesStore.getState().panes.left.path).toBe(C_DRIVE_ROOT)
     })
   })
 
   it('opens new tabs at the root of the current drive from the button and Ctrl+T', async () => {
     const user = userEvent.setup()
-    installDefaults()
-    renderApp()
-    await waitFor(() => expect(getRow('Left pane', 'Documents')).toBeTruthy())
+    await renderNavigation()
 
-    const leftPane = screen.getByRole('group', { name: 'Left pane tabs' })
-    await user.click(within(leftPane).getByRole('button', { name: 'New tab in Left pane' }))
-    await waitFor(() => expect(usePanesStore.getState().panes.left.path).toBe('C:\\'))
-    expect(useTabsStore.getState().panes.left.tabs.map((tab) => tab.path)).toEqual([
-      'C:\\Users\\Omega',
-      'C:\\',
-    ])
+    await openNewLeftTab(user)
+    await waitFor(() => expect(usePanesStore.getState().panes.left.path).toBe(C_DRIVE_ROOT))
+    expect(leftTabs().map((tab) => tab.path)).toEqual([OMEGA_HOME, C_DRIVE_ROOT])
 
-    screen.getByLabelText('Left pane').focus()
+    screen.getByLabelText(LEFT_PANE_LABEL).focus()
     await user.keyboard('{Control>}t{/Control}')
-    await waitFor(() => expect(useTabsStore.getState().panes.left.tabs).toHaveLength(3))
-    expect(useTabsStore.getState().panes.left.tabs[2].path).toBe('C:\\')
+    await waitFor(() => expect(leftTabs()).toHaveLength(3))
+    expect(leftTabs()[2].path).toBe(C_DRIVE_ROOT)
   })
 
   it('clones a tab from its context menu', async () => {
     const user = userEvent.setup()
-    installDefaults()
-    renderApp()
-    await waitFor(() => expect(getRow('Left pane', 'Documents')).toBeTruthy())
+    await renderNavigation()
 
-    const leftPane = screen.getByRole('group', { name: 'Left pane tabs' })
-    await user.pointer({ keys: '[MouseRight]', target: within(leftPane).getAllByRole('tab')[0] })
+    await clickLeftTab(user, '[MouseRight]')
     await user.click(await screen.findByRole('menuitem', { name: 'Clone tab' }))
 
     await waitFor(() => {
       const pane = useTabsStore.getState().panes.left
-      expect(pane.tabs.map((tab) => tab.path)).toEqual(['C:\\Users\\Omega', 'C:\\Users\\Omega'])
+      expect(pane.tabs.map((tab) => tab.path)).toEqual([OMEGA_HOME, OMEGA_HOME])
       expect(pane.activeTabIndex).toBe(1)
     })
-    await waitFor(() => expect(getRow('Left pane', 'Documents')).toBeTruthy())
+    await waitForRowInPane(LEFT_PANE_LABEL, 'Documents')
   })
 
   it('opens a folder in a new tab on middle-click', async () => {
     const user = userEvent.setup()
-    installDefaults()
-    renderApp()
-
-    await waitFor(() => expect(getRow('Left pane', 'Documents')).toBeTruthy())
-    const documents = getRow('Left pane', 'Documents')
-    if (!documents) {
-      throw new Error('row missing')
-    }
+    await renderNavigation()
+    const documents = requireRowInPane(LEFT_PANE_LABEL, 'Documents')
 
     await user.pointer({ keys: '[MouseMiddle]', target: documents })
 
     await waitFor(() => {
-      const tabs = useTabsStore.getState().panes.left.tabs
-      expect(tabs).toHaveLength(2)
-      expect(tabs[tabs.length - 1].path).toBe('C:\\Users\\Omega\\Documents')
+      expect(leftTabs()).toHaveLength(2)
+      expect(leftTabs().at(-1)?.path).toBe(DOCUMENTS_PATH)
     })
   })
 
   it('restores a prior multi-tab session on startup', async () => {
     const session: SessionState = {
       activePane: 'right',
-      leftPath: 'C:\\Users\\Omega',
-      rightPath: 'D:\\projects',
+      leftPath: OMEGA_HOME,
+      rightPath: PROJECTS_ROOT,
       left: {
         activeTabIndex: 1,
         tabs: [
-          {
-            path: 'C:\\Users\\Omega',
-            sortKey: 'name',
-            sortDirection: 'asc',
-            filter: '',
-            locked: false,
-          },
-          { path: 'C:\\', sortKey: 'size', sortDirection: 'desc', filter: '', locked: true },
+          sessionTab(OMEGA_HOME),
+          sessionTab(C_DRIVE_ROOT, { sortKey: 'size', sortDirection: 'desc', locked: true }),
         ],
       },
-      right: {
-        activeTabIndex: 0,
-        tabs: [
-          {
-            path: 'D:\\projects',
-            sortKey: 'name',
-            sortDirection: 'asc',
-            filter: '',
-            locked: false,
-          },
-        ],
-      },
+      right: { activeTabIndex: 0, tabs: [sessionTab(PROJECTS_ROOT)] },
     }
     installDefaults()
     ipc.override('load_session', session)
     renderApp()
 
     await waitFor(() => {
-      expect(useTabsStore.getState().panes.left.tabs).toHaveLength(2)
+      expect(leftTabs()).toHaveLength(2)
     })
     expect(useTabsStore.getState().panes.left.activeTabIndex).toBe(1)
 
-    // Active left tab path was C:\ -> breadcrumb in left pane should reflect it.
     await waitFor(() => {
       expect(screen.getByLabelText('Left pane path')).toBeInTheDocument()
     })
   })
 
   it('applies an incremental add patch without a full reload', async () => {
-    const baseline: SessionBaseline = {
-      sessionId: 501,
-      navigationRevision: 1,
-      watchRevision: 0,
-      viewRevision: 0,
-    }
-    installDefaults()
-    ipc.override('begin_directory_session', (payload) => ({
-      paneId: payload.paneId,
-      tabId: payload.tabId,
-      path: payload.path,
-      baseline,
-      totalRows: rootEntries.length,
-      pageSize: 500,
-      firstPage: { pageIndex: 0, entries: rootEntries },
-    }))
+    const baseline = sessionBaseline({ sessionId: ADD_PATCH_SESSION_ID })
+    primeSessionListing(baseline)
     renderApp()
+    await waitForRowInPane(LEFT_PANE_LABEL, 'Documents')
 
-    await waitFor(() => expect(getRow('Left pane', 'Documents')).toBeTruthy())
-
-    const newEntry = makeEntry('Brand-New', true)
-    const nextBaseline: SessionBaseline = { ...baseline, watchRevision: baseline.watchRevision + 1 }
-    ipc.override('get_directory_session_range', {
-      baseline: nextBaseline,
-      totalRows: rootEntries.length + 1,
-      page: { pageIndex: 0, entries: [...rootEntries, newEntry] },
+    emitSessionDelta({
+      baseline: baseline,
+      entries: [...rootEntries, brandNewEntry],
+      delta: { kind: 'inserted', rowIndex: rootEntries.length, entry: brandNewEntry },
     })
 
-    const patch: SessionPatchEvent = {
-      mode: 'delta',
-      paneId: 'left',
-      tabId: useTabsStore.getState().panes.left.tabs[0].id,
-      path: 'C:\\Users\\Omega',
-      previousBaseline: baseline,
-      nextBaseline,
-      totalRows: rootEntries.length + 1,
-      deltas: [{ kind: 'inserted', rowIndex: rootEntries.length, entry: newEntry }],
-    }
-
-    act(() => {
-      ipc.emit('dir://session-patch', patch)
-    })
-
-    await waitFor(() => {
-      expect(getRow('Left pane', 'Brand-New')).toBeTruthy()
-    })
+    await waitForRowInPane(LEFT_PANE_LABEL, 'Brand-New')
   })
 
   it('applies an incremental remove patch', async () => {
-    const baseline: SessionBaseline = {
-      sessionId: 502,
-      navigationRevision: 1,
-      watchRevision: 0,
-      viewRevision: 0,
-    }
-    installDefaults()
-    ipc.override('begin_directory_session', (payload) => ({
-      paneId: payload.paneId,
-      tabId: payload.tabId,
-      path: payload.path,
-      baseline,
-      totalRows: rootEntries.length,
-      pageSize: 500,
-      firstPage: { pageIndex: 0, entries: rootEntries },
-    }))
+    const baseline = sessionBaseline({ sessionId: REMOVE_PATCH_SESSION_ID })
+    primeSessionListing(baseline)
     renderApp()
+    await waitForRowInPane(LEFT_PANE_LABEL, 'Media')
 
-    await waitFor(() => expect(getRow('Left pane', 'Media')).toBeTruthy())
-
-    const remainingEntries = rootEntries.filter((entry) => entry.name !== 'Media')
-    const mediaRowIndex = rootEntries.findIndex((entry) => entry.name === 'Media')
-    const nextBaseline: SessionBaseline = { ...baseline, watchRevision: baseline.watchRevision + 1 }
-    ipc.override('get_directory_session_range', {
-      baseline: nextBaseline,
-      totalRows: remainingEntries.length,
-      page: { pageIndex: 0, entries: remainingEntries },
-    })
-
-    act(() => {
-      ipc.emit('dir://session-patch', {
-        mode: 'delta',
-        paneId: 'left',
-        tabId: useTabsStore.getState().panes.left.tabs[0].id,
-        path: 'C:\\Users\\Omega',
-        previousBaseline: baseline,
-        nextBaseline,
-        totalRows: remainingEntries.length,
-        deltas: [{ kind: 'removed', rowIndex: mediaRowIndex, path: 'C:\\Users\\Omega\\Media' }],
-      })
+    emitSessionDelta({
+      baseline: baseline,
+      entries: rootEntries.filter((entry) => entry.path !== MEDIA_PATH),
+      delta: {
+        kind: 'removed',
+        rowIndex: rootEntries.findIndex((entry) => entry.path === MEDIA_PATH),
+        path: MEDIA_PATH,
+      },
     })
 
     await waitFor(() => {
-      expect(getRow('Left pane', 'Media')).toBeFalsy()
+      expect(getRowInPane(LEFT_PANE_LABEL, 'Media')).toBeFalsy()
     })
   })
 
   it('pauses patch reflow while the user is typing a filter', async () => {
-    installDefaults()
-    renderApp()
+    await renderNavigation()
 
-    await waitFor(() => expect(getRow('Left pane', 'Documents')).toBeTruthy())
-
-    // Begin typing: setFilterDraft sets typing=true synchronously.
     act(() => {
       usePanesStore.getState().setFilterDraft('left', 'Do')
     })
 
-    const newEntry = makeEntry('Brand-New', true)
     act(() => {
       ipc.emit('dir://patch', {
-        tabId: useTabsStore.getState().panes.left.tabs[0].id,
-        path: 'C:\\Users\\Omega',
+        tabId: leftTabs()[0].id,
+        path: OMEGA_HOME,
         reason: 'watch',
-        changed: [{ path: newEntry.path, entry: newEntry }],
+        changed: [{ path: brandNewEntry.path, entry: brandNewEntry }],
         removed: [],
       })
     })
 
-    // While typing, the patched entry must not appear.
-    expect(getRow('Left pane', 'Brand-New')).toBeFalsy()
+    expect(getRowInPane(LEFT_PANE_LABEL, 'Brand-New')).toBeFalsy()
   })
 })

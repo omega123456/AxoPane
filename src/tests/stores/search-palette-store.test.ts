@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ipc } from '@/tests/ipc-mock'
 import { fixtures } from '@/tests/fixtures'
+import { macIndexStatus } from '@/tests/utils/index-status-fixtures'
 import type { SearchHit, SearchPage, SearchQueryRequest } from '@/lib/types/ipc'
 import { usePanesStore } from '@/stores/panes-store'
 import {
@@ -21,13 +22,20 @@ function hit(index: number): SearchHit {
   }
 }
 
-function page(queryId: number, items: SearchHit[], total = items.length, offset = 0): SearchPage {
+type SearchPageSpec = {
+  queryId: number
+  items: SearchHit[]
+  total?: number
+  offset?: number
+}
+
+function page(spec: SearchPageSpec): SearchPage {
   return {
-    queryId,
-    offset,
-    total,
+    queryId: spec.queryId,
+    offset: spec.offset ?? 0,
+    total: spec.total ?? spec.items.length,
     truncated: false,
-    items,
+    items: spec.items,
     capabilities: { backend: 'everything', foldersOnly: false },
   }
 }
@@ -64,20 +72,17 @@ describe('isSearchable', () => {
 
 describe('search palette store', () => {
   it('opens with a focus request and refreshes the index status', async () => {
-    ipc.override('folder_size_index_status', {
-      backend: 'macIndex',
-      isAvailable: true,
-      state: 'indexing',
-      itemsScanned: 10,
-      fileNamesAvailable: true,
-    })
+    ipc.override(
+      'folder_size_index_status',
+      macIndexStatus({ state: 'indexing', itemsScanned: 10 }),
+    )
     store().open()
     expect(store().isOpen).toBe(true)
     expect(store().focusRequest).toBe(1)
     await vi.runAllTimersAsync()
     expect(usePanesStore.getState().folderSizeIndexStatus?.state).toBe('indexing')
 
-    ipc.override('folder_size_index_status', () => Promise.reject(new Error('gone')))
+    ipc.reject('folder_size_index_status', new Error('gone'))
     store().open()
     await vi.runAllTimersAsync()
     expect(store().focusRequest).toBe(2)
@@ -87,7 +92,7 @@ describe('search palette store', () => {
     const requests: SearchQueryRequest[] = []
     ipc.override('search_query', (request) => {
       requests.push(request)
-      return page(7, [hit(1)])
+      return page({ queryId: 7, items: [hit(1)] })
     })
     usePanesStore.setState({ showHiddenFiles: true })
     store().setQuery('rep')
@@ -112,11 +117,11 @@ describe('search palette store', () => {
         ? new Promise<SearchPage>((resolve) => {
             releaseFirst = resolve
           })
-        : page(2, [hit(2)]),
+        : page({ queryId: 2, items: [hit(2)] }),
     )
     await typeAndSettle('first')
     await typeAndSettle('second')
-    releaseFirst(page(1, [hit(1)]))
+    releaseFirst(page({ queryId: 1, items: [hit(1)] }))
     await vi.runAllTimersAsync()
     expect(store().queryId).toBe(2)
     expect(store().items).toEqual([hit(2)])
@@ -144,7 +149,7 @@ describe('search palette store', () => {
     const scopes: string[] = []
     ipc.override('search_query', (request) => {
       scopes.push(request.scope)
-      return page(3, [hit(1)])
+      return page({ queryId: 3, items: [hit(1)] })
     })
     store().setScope('folders')
     expect(scopes).toEqual([])
@@ -156,8 +161,10 @@ describe('search palette store', () => {
   })
 
   it('moves the highlight and loads the next page past the last row', async () => {
-    ipc.override('search_query', page(4, [hit(0), hit(1)], 3))
-    ipc.override('search_page', (request) => page(4, [hit(request.offset)], 3, request.offset))
+    ipc.override('search_query', page({ queryId: 4, items: [hit(0), hit(1)], total: 3 }))
+    ipc.override('search_page', (request) =>
+      page({ queryId: 4, items: [hit(request.offset)], total: 3, offset: request.offset }),
+    )
     store().moveActive(1)
     expect(store().activeIndex).toBe(0)
     await typeAndSettle('report')
@@ -175,10 +182,10 @@ describe('search palette store', () => {
 
   it('loads pages only when more remain and the query is current', async () => {
     let pages = 0
-    ipc.override('search_query', page(5, [hit(0)], 2))
+    ipc.override('search_query', page({ queryId: 5, items: [hit(0)], total: 2 }))
     ipc.override('search_page', () => {
       pages += 1
-      return page(5, [hit(1)], 2, 1)
+      return page({ queryId: 5, items: [hit(1)], total: 2, offset: 1 })
     })
     await store().loadMore()
     expect(pages).toBe(0)
@@ -188,16 +195,16 @@ describe('search palette store', () => {
     expect(pages).toBe(1)
     expect(store().items).toHaveLength(2)
 
-    ipc.override('search_query', page(6, [hit(0)], 2))
+    ipc.override('search_query', page({ queryId: 6, items: [hit(0)], total: 2 }))
     ipc.override('search_page', () => {
       useSearchPaletteStore.setState({ queryId: 99 })
-      return page(6, [hit(1)], 2, 1)
+      return page({ queryId: 6, items: [hit(1)], total: 2, offset: 1 })
     })
     await typeAndSettle('reports')
     await store().loadMore()
     expect(store().items).toHaveLength(1)
 
-    ipc.override('search_query', page(8, [hit(0)], 2))
+    ipc.override('search_query', page({ queryId: 8, items: [hit(0)], total: 2 }))
     ipc.override('search_page', () => Promise.reject({ kind: 'stale' }))
     await typeAndSettle('reportz')
     await store().loadMore()

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { selectionForClick } from '@/components/pane/click-selection'
-import { fileEntry } from '@/tests/stores/panes/pane-fixtures'
+import { fileEntry } from '@/tests/utils/entry-fixtures'
 
 const ENTRIES = ['/a', '/b', '/c', '/d'].map((path) => fileEntry(path))
 const NO_MODIFIERS = { shiftKey: false, ctrlKey: false, metaKey: false }

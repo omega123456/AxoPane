@@ -1,52 +1,33 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ipc } from '@/tests/ipc-mock'
 import { useNativeMenuWarmStore } from '@/stores/native-menu-warm-store'
-import { usePanesStore } from '@/stores/panes-store'
 import { TRASH_PATH } from '@/lib/trash'
 import type { DirectoryEntry, WarmNativeMenusRequest } from '@/lib/types/ipc'
+import { directoryEntry, fileEntry } from '@/tests/utils/entry-fixtures'
+import { stubNavigatorPlatform, type Restore } from '@/tests/utils/dom-stubs'
+import { setPaneState } from '@/tests/utils/stores'
 
-const originalPlatform = navigator.platform
-
-function setPlatform(value: string) {
-  Object.defineProperty(navigator, 'platform', { value, configurable: true })
-}
+let restorePlatform: Restore = () => {}
 
 function entryAt(path: string, isDir = false): DirectoryEntry {
-  const name = path.split(/[/\\]/).filter(Boolean).at(-1) ?? path
-  return {
-    id: path,
-    name,
-    path,
-    isDir,
-    iconDataUrl: null,
-    sizeBytes: isDir ? null : 100,
-    itemCount: isDir ? 0 : null,
-    typeLabel: isDir ? 'Folder' : 'File',
-    modifiedAt: null,
-    createdAt: null,
-    attributes: [],
-    isHidden: false,
-    isSystem: false,
+  if (isDir) {
+    return directoryEntry(path, { iconDataUrl: null, itemCount: 0 })
   }
+  return fileEntry(path, { iconDataUrl: null, sizeBytes: 100 })
 }
 
 function setPaneEntries(path: string, entries: DirectoryEntry[]) {
-  usePanesStore.setState((state) => ({
-    panes: {
-      ...state.panes,
-      left: { ...state.panes.left, path, entries },
-    },
-  }))
+  setPaneState('left', { path, entries })
 }
 
 beforeEach(() => {
-  setPlatform('Win32')
+  restorePlatform = stubNavigatorPlatform('Win32')
   useNativeMenuWarmStore.getState().resetWarmedTypeKeys()
   setPaneEntries('C:\\root', [])
 })
 
 afterEach(() => {
-  setPlatform(originalPlatform)
+  restorePlatform()
 })
 
 describe('warmVisibleNativeMenus', () => {
@@ -125,7 +106,8 @@ describe('warmVisibleNativeMenus', () => {
   })
 
   it('issues zero warm requests on non-Windows platforms', async () => {
-    setPlatform('MacIntel')
+    restorePlatform()
+    restorePlatform = stubNavigatorPlatform('MacIntel')
     const warm = vi.fn(() => undefined)
     ipc.override('warm_native_menus', warm)
     setPaneEntries('C:\\root', [entryAt('C:\\root\\a.pdf')])

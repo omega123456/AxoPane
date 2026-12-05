@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { directoryEntryById, dragItemsForRow } from '@/components/pane/pane-drag-source'
-import { directoryEntry, fileEntry } from '@/tests/stores/panes/pane-fixtures'
+import { directoryEntry, fileEntry } from '@/tests/utils/entry-fixtures'
 
 const ENTRIES = [
   fileEntry('/a'),

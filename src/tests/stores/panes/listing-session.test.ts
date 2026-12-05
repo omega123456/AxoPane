@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { DirectoryEntry, SessionBaseline } from '@/lib/types/ipc'
+import type {
+  BeginNavigationResponse,
+  DirectoryEntry,
+  SessionBaseline,
+  SessionRangeResponse,
+} from '@/lib/types/ipc'
 import { ipc } from '@/tests/ipc-mock'
 import {
   ListingSession,
@@ -7,22 +12,41 @@ import {
   prefetchPageIndexes,
 } from '@/stores/panes/listing-session'
 import { SESSION_PAGE_SIZE } from '@/stores/panes/entry-collection'
+import { fileEntry } from '@/tests/utils/entry-fixtures'
+import { LEFT_TAB_ID, TEST_ROOT, windowsChildPath } from '@/tests/utils/fixture-constants'
+import { createDeferred, type Deferred } from '@/tests/utils/deferred'
+import {
+  beginSessionResponse,
+  sessionBaseline,
+  sessionRangeResponse,
+  sessionView,
+} from '@/tests/utils/session-fixtures'
+
+type PendingRanges = Array<Deferred<SessionRangeResponse>>
+
+type ListingSessionSpec = {
+  totalRows: number
+  entries?: DirectoryEntry[]
+  path?: string
+}
+
+const SECOND_TAB_ID = 'left-2'
+const OLD_PATH = 'C:\\old'
+const NEW_PATH = 'C:\\new'
+const MAX_FLUSH_ITERATIONS = 200
+const MAX_PENDING_WAIT_ITERATIONS = 10
+const PAGE_CACHE_EVICTION_START = 10
+const PAGE_CACHE_EVICTION_PAGE_COUNT = 20
+const EVICTION_TOTAL_ROWS = SESSION_PAGE_SIZE * 40
+const SELECTED_PAGE_INDEX = 2
+const SELECTED_ROW_INDEX = SELECTED_PAGE_INDEX * SESSION_PAGE_SIZE
+const SHORT_PAGE_ROWS = 3
 
 function entry(index: number): DirectoryEntry {
-  return {
+  return fileEntry(windowsChildPath(TEST_ROOT, `file-${index}.txt`), {
     id: `entry-${index}`,
-    name: `file-${index}.txt`,
-    path: `C:\\root\\file-${index}.txt`,
-    isDir: false,
-    sizeBytes: 1,
-    itemCount: null,
     typeLabel: 'TXT file',
-    modifiedAt: null,
-    createdAt: null,
-    attributes: [],
-    isHidden: false,
-    isSystem: false,
-  }
+  })
 }
 
 function pageEntries(pageIndex: number, count = SESSION_PAGE_SIZE): DirectoryEntry[] {
@@ -30,42 +54,70 @@ function pageEntries(pageIndex: number, count = SESSION_PAGE_SIZE): DirectoryEnt
   return Array.from({ length: count }, (_, offset) => entry(start + offset))
 }
 
-function baseline(overrides: Partial<SessionBaseline> = {}): SessionBaseline {
-  return { sessionId: 1, navigationRevision: 1, watchRevision: 0, viewRevision: 0, ...overrides }
-}
-
-function view() {
-  return {
-    sortKey: 'name' as const,
-    sortDirection: 'asc' as const,
-    filter: '',
-    showHidden: false,
-    includeItemCounts: false,
-  }
+function pageResponse(pageIndex: number, totalRows: number, baseline = sessionBaseline()) {
+  return sessionRangeResponse({
+    pageIndex: pageIndex,
+    totalRows: totalRows,
+    baseline: baseline,
+    entries: pageEntries(pageIndex),
+  })
 }
 
 function noopCallbacks() {
   return { onChange: vi.fn() }
 }
 
-/** A promise the test can resolve/reject on demand, for controlling in-flight timing precisely. */
-function deferred<T>() {
-  let resolve!: (value: T) => void
-  let reject!: (error: unknown) => void
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res
-    reject = rej
-  })
-  return { promise, resolve, reject }
+function overrideBegin(spec: ListingSessionSpec) {
+  ipc.override(
+    'begin_directory_session',
+    beginSessionResponse({
+      path: spec.path ?? TEST_ROOT,
+      totalRows: spec.totalRows,
+      entries: spec.entries ?? pageEntries(0),
+    }),
+  )
 }
 
-/**
- * Drains every in-flight and queued `getDirectorySessionRange` request for
- * `session` by yielding microtasks until nothing is left outstanding (bounded
- * so a genuine bug that never settles fails the test instead of hanging it).
- */
+async function beginListingSession(spec: ListingSessionSpec, callbacks = noopCallbacks()) {
+  overrideBegin(spec)
+  const session = new ListingSession('left', LEFT_TAB_ID, callbacks)
+  await session.begin(LEFT_TAB_ID, spec.path ?? TEST_ROOT, sessionView())
+  return session
+}
+
+function serveRangesFrom(totalRows: number) {
+  ipc.override('get_directory_session_range', (request) =>
+    pageResponse(request.pageIndex, totalRows),
+  )
+}
+
+function holdRangeRequests() {
+  const pending: PendingRanges = []
+  ipc.override('get_directory_session_range', () => {
+    const next = createDeferred<SessionRangeResponse>()
+    pending.push(next)
+    return next.promise
+  })
+  return pending
+}
+
+function spyOnRangeRequests() {
+  const rangeSpy = vi.fn(() => sessionRangeResponse({ pageIndex: 0, totalRows: 0, entries: [] }))
+  ipc.override('get_directory_session_range', rangeSpy)
+  return rangeSpy
+}
+
+function respondInCallOrder<Response>(responses: Array<Deferred<Response>>) {
+  let callCount = 0
+  return () => {
+    const response = responses[callCount]
+    callCount += 1
+    return response.promise
+  }
+}
+
 async function flushListingSession(session: ListingSession) {
-  for (let iteration = 0; iteration < 200; iteration += 1) {
+  for (let iteration = 0; iteration < MAX_FLUSH_ITERATIONS; iteration += 1) {
     if (session.inFlightCount === 0) {
       return
     }
@@ -74,96 +126,85 @@ async function flushListingSession(session: ListingSession) {
   throw new Error('flushListingSession: requests never drained')
 }
 
+async function waitForPendingCount(pending: PendingRanges, count: number) {
+  for (let iteration = 0; iteration < MAX_PENDING_WAIT_ITERATIONS; iteration += 1) {
+    if (pending.length >= count) {
+      return
+    }
+    await Promise.resolve()
+  }
+}
+
+async function settleMicrotasks() {
+  await Promise.resolve()
+  await Promise.resolve()
+}
+
+async function scrollAwayFrom(session: ListingSession) {
+  const lastPageIndex = PAGE_CACHE_EVICTION_START + PAGE_CACHE_EVICTION_PAGE_COUNT
+  for (let pageIndex = PAGE_CACHE_EVICTION_START; pageIndex < lastPageIndex; pageIndex += 1) {
+    session.ensurePageLoaded(pageIndex)
+    await flushListingSession(session)
+  }
+}
+
+function replaceViewPatch(previousBaseline: SessionBaseline, totalRows: number) {
+  return {
+    mode: 'replaceView' as const,
+    paneId: 'left',
+    tabId: LEFT_TAB_ID,
+    path: TEST_ROOT,
+    previousBaseline: previousBaseline,
+    nextBaseline: sessionBaseline({ watchRevision: 1, viewRevision: 1 }),
+    totalRows: totalRows,
+  }
+}
+
+function reviseResponse(viewRevision: number): BeginNavigationResponse {
+  return beginSessionResponse({
+    path: TEST_ROOT,
+    totalRows: SESSION_PAGE_SIZE * 5,
+    baseline: sessionBaseline({ viewRevision }),
+    entries: pageEntries(0),
+  })
+}
+
 describe('ListingSession', () => {
   it('begin() installs the first page and total from begin_directory_session', async () => {
-    ipc.override('begin_directory_session', {
-      paneId: 'left',
-      tabId: 'left-1',
-      path: 'C:\\root',
-      baseline: baseline(),
-      totalRows: SESSION_PAGE_SIZE * 3,
-      pageSize: SESSION_PAGE_SIZE,
-      firstPage: { pageIndex: 0, entries: pageEntries(0) },
-    })
-
-    const session = new ListingSession('left', 'left-1', noopCallbacks())
-    await session.begin('left-1', 'C:\\root', view())
+    const session = await beginListingSession({ totalRows: SESSION_PAGE_SIZE * 3 })
 
     expect(session.currentStatus).toBe('ready')
     expect(session.collection.totalRows).toBe(SESSION_PAGE_SIZE * 3)
     expect(session.collection.isPageLoaded(0)).toBe(true)
-    expect(session.currentBaseline).toEqual(baseline())
+    expect(session.currentBaseline).toEqual(sessionBaseline())
   })
 
   it('accepts only a revision-matching session patch and invalidates rows atomically', async () => {
-    ipc.override('begin_directory_session', {
-      paneId: 'left',
-      tabId: 'left-1',
-      path: 'C:\\root',
-      baseline: baseline(),
-      totalRows: 1,
-      pageSize: SESSION_PAGE_SIZE,
-      firstPage: { pageIndex: 0, entries: [entry(0)] },
-    })
-    ipc.override('get_directory_session_range', {
-      baseline: baseline({ watchRevision: 1, viewRevision: 1 }),
-      totalRows: 2,
-      page: { pageIndex: 0, entries: [entry(0), entry(1)] },
-    })
-    const session = new ListingSession('left', 'left-1', noopCallbacks())
-    await session.begin('left-1', 'C:\\root', view())
-
-    expect(
-      session.applyPatch({
-        mode: 'replaceView',
-        paneId: 'left',
-        tabId: 'left-1',
-        path: 'C:\\root',
-        previousBaseline: baseline({ sessionId: 99 }),
-        nextBaseline: baseline({ watchRevision: 1, viewRevision: 1 }),
+    const session = await beginListingSession({ totalRows: 1, entries: [entry(0)] })
+    ipc.override(
+      'get_directory_session_range',
+      sessionRangeResponse({
+        pageIndex: 0,
         totalRows: 2,
+        baseline: sessionBaseline({ watchRevision: 1, viewRevision: 1 }),
+        entries: [entry(0), entry(1)],
       }),
-    ).toBe(false)
+    )
+
+    expect(session.applyPatch(replaceViewPatch(sessionBaseline({ sessionId: 99 }), 2))).toBe(false)
     expect(session.collection.entryAt(0)).toEqual(entry(0))
 
-    expect(
-      session.applyPatch({
-        mode: 'replaceView',
-        paneId: 'left',
-        tabId: 'left-1',
-        path: 'C:\\root',
-        previousBaseline: baseline(),
-        nextBaseline: baseline({ watchRevision: 1, viewRevision: 1 }),
-        totalRows: 2,
-      }),
-    ).toBe(true)
+    expect(session.applyPatch(replaceViewPatch(sessionBaseline(), 2))).toBe(true)
     await flushListingSession(session)
-    expect(session.currentBaseline).toEqual(baseline({ watchRevision: 1, viewRevision: 1 }))
+    expect(session.currentBaseline).toEqual(sessionBaseline({ watchRevision: 1, viewRevision: 1 }))
     expect(session.collection.entryAt(1)).toEqual(entry(1))
   })
 
   it('permits at most two range requests in flight per pane under rapid scroll-simulated page requests', async () => {
-    ipc.override('begin_directory_session', {
-      paneId: 'left',
-      tabId: 'left-1',
-      path: 'C:\\root',
-      baseline: baseline(),
-      totalRows: SESSION_PAGE_SIZE * 10,
-      pageSize: SESSION_PAGE_SIZE,
-      firstPage: { pageIndex: 0, entries: pageEntries(0) },
-    })
-    const session = new ListingSession('left', 'left-1', noopCallbacks())
-    await session.begin('left-1', 'C:\\root', view())
+    const totalRows = SESSION_PAGE_SIZE * 10
+    const session = await beginListingSession({ totalRows })
+    const pending = holdRangeRequests()
 
-    const pending: Array<ReturnType<typeof deferred>> = []
-    ipc.override('get_directory_session_range', () => {
-      const next = deferred<unknown>()
-      pending.push(next)
-      return next.promise as never
-    })
-
-    // Simulate rapid scrolling requesting five distinct pages back-to-back
-    // before any of them has resolved.
     for (const pageIndex of [3, 4, 5, 6, 7]) {
       session.ensurePageLoaded(pageIndex)
     }
@@ -171,125 +212,64 @@ describe('ListingSession', () => {
     expect(session.inFlightCount).toBeLessThanOrEqual(MAX_IN_FLIGHT_REQUESTS)
     expect(pending.length).toBe(MAX_IN_FLIGHT_REQUESTS)
 
-    // Resolving one in-flight request must let a queued page start, but the
-    // bound must hold at every step, never spiking above the limit.
-    pending[0].resolve({
-      baseline: baseline(),
-      totalRows: SESSION_PAGE_SIZE * 10,
-      page: { pageIndex: 3, entries: pageEntries(3) },
-    })
-    await Promise.resolve()
-    await Promise.resolve()
+    pending[0].resolve(pageResponse(3, totalRows))
+    await settleMicrotasks()
 
     expect(session.inFlightCount).toBeLessThanOrEqual(MAX_IN_FLIGHT_REQUESTS)
     expect(session.collection.isPageLoaded(3)).toBe(true)
   })
 
   it('forward/backward scrolling refetches an evicted page by index and installs it correctly', async () => {
-    ipc.override('begin_directory_session', {
-      paneId: 'left',
-      tabId: 'left-1',
-      path: 'C:\\root',
-      baseline: baseline(),
-      totalRows: SESSION_PAGE_SIZE * 40,
-      pageSize: SESSION_PAGE_SIZE,
-      firstPage: { pageIndex: 0, entries: pageEntries(0) },
-    })
-    const session = new ListingSession('left', 'left-1', noopCallbacks())
-    await session.begin('left-1', 'C:\\root', view())
+    const session = await beginListingSession({ totalRows: EVICTION_TOTAL_ROWS })
+    serveRangesFrom(EVICTION_TOTAL_ROWS)
 
-    ipc.override('get_directory_session_range', (payload) => ({
-      baseline: baseline(),
-      totalRows: SESSION_PAGE_SIZE * 40,
-      page: { pageIndex: payload.pageIndex, entries: pageEntries(payload.pageIndex) },
-    }))
-
-    session.ensurePageLoaded(2)
+    session.ensurePageLoaded(SELECTED_PAGE_INDEX)
     await flushListingSession(session)
-    expect(session.collection.isPageLoaded(2)).toBe(true)
+    expect(session.collection.isPageLoaded(SELECTED_PAGE_INDEX)).toBe(true)
 
-    // Scroll far away across 20 distinct pages (well past the 12-page cap),
-    // repinning the viewport at each step so page 2 is never re-pinned.
-    for (let pageIndex = 10; pageIndex < 10 + 20; pageIndex += 1) {
-      session.ensurePageLoaded(pageIndex)
-      await flushListingSession(session)
-    }
-    expect(session.collection.isPageLoaded(2)).toBe(false)
+    await scrollAwayFrom(session)
+    expect(session.collection.isPageLoaded(SELECTED_PAGE_INDEX)).toBe(false)
 
-    // Scroll back to page 2: it must refetch and install correctly.
-    session.ensurePageLoaded(2)
+    session.ensurePageLoaded(SELECTED_PAGE_INDEX)
     await flushListingSession(session)
 
-    expect(session.collection.isPageLoaded(2)).toBe(true)
-    expect(session.collection.entryAt(2 * SESSION_PAGE_SIZE)?.id).toBe(
-      `entry-${2 * SESSION_PAGE_SIZE}`,
-    )
+    expect(session.collection.isPageLoaded(SELECTED_PAGE_INDEX)).toBe(true)
+    expect(session.collection.entryAt(SELECTED_ROW_INDEX)?.id).toBe(`entry-${SELECTED_ROW_INDEX}`)
   })
 
   it('discards an in-flight range response that resolves after a newer navigation has already superseded it', async () => {
-    ipc.override('begin_directory_session', {
-      paneId: 'left',
-      tabId: 'left-1',
-      path: 'C:\\root',
-      baseline: baseline(),
-      totalRows: SESSION_PAGE_SIZE * 5,
-      pageSize: SESSION_PAGE_SIZE,
-      firstPage: { pageIndex: 0, entries: pageEntries(0) },
-    })
-    const session = new ListingSession('left', 'left-1', noopCallbacks())
-    await session.begin('left-1', 'C:\\root', view())
-
-    const staleRequest = deferred<unknown>()
-    ipc.override('get_directory_session_range', () => staleRequest.promise as never)
+    const totalRows = SESSION_PAGE_SIZE * 5
+    const session = await beginListingSession({ totalRows })
+    const staleRequest = createDeferred<SessionRangeResponse>()
+    ipc.override('get_directory_session_range', () => staleRequest.promise)
     session.ensurePageLoaded(2)
     expect(session.inFlightCount).toBe(1)
 
-    // A newer navigation begins on the same pane *before* the in-flight range
-    // request resolves — this establishes a new (higher) session id.
-    ipc.override('begin_directory_session', {
-      paneId: 'left',
-      tabId: 'left-1',
-      path: 'C:\\other',
-      baseline: baseline({ sessionId: 2, navigationRevision: 2 }),
-      totalRows: SESSION_PAGE_SIZE,
-      pageSize: SESSION_PAGE_SIZE,
-      firstPage: { pageIndex: 0, entries: pageEntries(0, 3) },
-    })
-    await session.begin('left-1', 'C:\\other', view())
-    expect(session.currentBaseline).toEqual(baseline({ sessionId: 2, navigationRevision: 2 }))
+    const newerBaseline = sessionBaseline({ sessionId: 2, navigationRevision: 2 })
+    ipc.override(
+      'begin_directory_session',
+      beginSessionResponse({
+        path: 'C:\\other',
+        totalRows: SESSION_PAGE_SIZE,
+        baseline: newerBaseline,
+        entries: pageEntries(0, SHORT_PAGE_ROWS),
+      }),
+    )
+    await session.begin(LEFT_TAB_ID, 'C:\\other', sessionView())
+    expect(session.currentBaseline).toEqual(newerBaseline)
 
-    // Now the superseded page-2 request from the OLD session resolves. It
-    // must not be installed into the collection under the new baseline.
-    staleRequest.resolve({
-      baseline: baseline(), // old baseline (session 1)
-      totalRows: SESSION_PAGE_SIZE * 5,
-      page: { pageIndex: 2, entries: pageEntries(2) },
-    })
-    await Promise.resolve()
-    await Promise.resolve()
+    staleRequest.resolve(pageResponse(2, totalRows))
+    await settleMicrotasks()
 
     expect(session.collection.isPageLoaded(2)).toBe(false)
     expect(session.collection.totalRows).toBe(SESSION_PAGE_SIZE)
   })
 
   it('enters a terminal error state and notifies its owner after a non-protocol range failure', async () => {
-    ipc.override('begin_directory_session', {
-      paneId: 'left',
-      tabId: 'left-1',
-      path: 'C:\\root',
-      baseline: baseline(),
-      totalRows: SESSION_PAGE_SIZE * 2,
-      pageSize: SESSION_PAGE_SIZE,
-      firstPage: { pageIndex: 0, entries: pageEntries(0) },
-    })
     const callbacks = noopCallbacks()
-    const session = new ListingSession('left', 'left-1', callbacks)
-    await session.begin('left-1', 'C:\\root', view())
+    const session = await beginListingSession({ totalRows: SESSION_PAGE_SIZE * 2 }, callbacks)
 
-    ipc.override(
-      'get_directory_session_range',
-      () => Promise.reject(new Error('transport lost')) as never,
-    )
+    ipc.reject('get_directory_session_range', new Error('transport lost'))
     session.ensurePageLoaded(1)
     await flushListingSession(session)
 
@@ -299,142 +279,58 @@ describe('ListingSession', () => {
   })
 
   it('a view revision change (reviseView) invalidates every sparse page and cannot be filled by a stale in-flight response', async () => {
-    ipc.override('begin_directory_session', {
-      paneId: 'left',
-      tabId: 'left-1',
-      path: 'C:\\root',
-      baseline: baseline(),
-      totalRows: SESSION_PAGE_SIZE * 5,
-      pageSize: SESSION_PAGE_SIZE,
-      firstPage: { pageIndex: 0, entries: pageEntries(0) },
-    })
-    const session = new ListingSession('left', 'left-1', noopCallbacks())
-    await session.begin('left-1', 'C:\\root', view())
-
-    const staleRequest = deferred<unknown>()
-    ipc.override('get_directory_session_range', () => staleRequest.promise as never)
+    const totalRows = SESSION_PAGE_SIZE * 5
+    const session = await beginListingSession({ totalRows })
+    const staleRequest = createDeferred<SessionRangeResponse>()
+    ipc.override('get_directory_session_range', () => staleRequest.promise)
     session.ensurePageLoaded(2)
 
-    ipc.override('revise_directory_session_view', {
-      paneId: 'left',
-      tabId: 'left-1',
-      path: 'C:\\root',
-      baseline: baseline({ viewRevision: 1 }),
-      totalRows: SESSION_PAGE_SIZE * 5,
-      pageSize: SESSION_PAGE_SIZE,
-      firstPage: { pageIndex: 0, entries: pageEntries(0) },
-    })
-    await session.reviseView({ ...view(), sortKey: 'size' })
-    expect(session.currentBaseline).toEqual(baseline({ viewRevision: 1 }))
+    ipc.override('revise_directory_session_view', reviseResponse(1))
+    await session.reviseView(sessionView({ sortKey: 'size' }))
+    expect(session.currentBaseline).toEqual(sessionBaseline({ viewRevision: 1 }))
 
-    staleRequest.resolve({
-      baseline: baseline(), // pre-revision baseline
-      totalRows: SESSION_PAGE_SIZE * 5,
-      page: { pageIndex: 2, entries: pageEntries(2) },
-    })
-    await Promise.resolve()
-    await Promise.resolve()
+    staleRequest.resolve(pageResponse(2, totalRows))
+    await settleMicrotasks()
 
     expect(session.collection.isPageLoaded(2)).toBe(false)
   })
 
   it('a stale reviseView response cannot downgrade an already-installed newer same-session view baseline', async () => {
-    ipc.override('begin_directory_session', {
-      paneId: 'left',
-      tabId: 'left-1',
-      path: 'C:\\root',
-      baseline: baseline(),
-      totalRows: SESSION_PAGE_SIZE * 5,
-      pageSize: SESSION_PAGE_SIZE,
-      firstPage: { pageIndex: 0, entries: pageEntries(0) },
-    })
-    const session = new ListingSession('left', 'left-1', noopCallbacks())
-    await session.begin('left-1', 'C:\\root', view())
+    const session = await beginListingSession({ totalRows: SESSION_PAGE_SIZE * 5 })
+    const firstRevise = createDeferred<BeginNavigationResponse>()
+    const secondRevise = createDeferred<BeginNavigationResponse>()
+    ipc.override('revise_directory_session_view', respondInCallOrder([firstRevise, secondRevise]))
 
-    // Two overlapping sort/filter changes (e.g. a rapid sort click followed
-    // by a filter keystroke) each issue their own `reviseView` request for
-    // the same session. Simulate their responses landing out of order: the
-    // later-issued (higher `viewRevision`) request resolves first.
-    const firstRevise = deferred<unknown>()
-    const secondRevise = deferred<unknown>()
-    let call = 0
-    ipc.override('revise_directory_session_view', () => {
-      call += 1
-      return (call === 1 ? firstRevise.promise : secondRevise.promise) as never
-    })
+    const firstPromise = session.reviseView(sessionView({ sortKey: 'size' }))
+    const secondPromise = session.reviseView(sessionView({ filter: 'x' }))
 
-    const firstPromise = session.reviseView({ ...view(), sortKey: 'size' })
-    const secondPromise = session.reviseView({ ...view(), filter: 'x' })
-
-    secondRevise.resolve({
-      paneId: 'left',
-      tabId: 'left-1',
-      path: 'C:\\root',
-      baseline: baseline({ viewRevision: 2 }),
-      totalRows: SESSION_PAGE_SIZE * 5,
-      pageSize: SESSION_PAGE_SIZE,
-      firstPage: { pageIndex: 0, entries: pageEntries(0) },
-    })
+    secondRevise.resolve(reviseResponse(2))
     await secondPromise
-    expect(session.currentBaseline).toEqual(baseline({ viewRevision: 2 }))
+    expect(session.currentBaseline).toEqual(sessionBaseline({ viewRevision: 2 }))
 
-    // The earlier-issued request's response arrives late, carrying a lower
-    // `viewRevision` for the same session. It must not downgrade the
-    // already-installed newer baseline.
-    firstRevise.resolve({
-      paneId: 'left',
-      tabId: 'left-1',
-      path: 'C:\\root',
-      baseline: baseline({ viewRevision: 1 }),
-      totalRows: SESSION_PAGE_SIZE * 5,
-      pageSize: SESSION_PAGE_SIZE,
-      firstPage: { pageIndex: 0, entries: pageEntries(0) },
-    })
+    firstRevise.resolve(reviseResponse(1))
     await firstPromise
 
-    expect(session.currentBaseline).toEqual(baseline({ viewRevision: 2 }))
+    expect(session.currentBaseline).toEqual(sessionBaseline({ viewRevision: 2 }))
   })
 
   it('empty directories produce zero rows, zero pages, and no ensurePageLoaded activity', async () => {
-    ipc.override('begin_directory_session', {
-      paneId: 'left',
-      tabId: 'left-1',
-      path: 'C:\\empty',
-      baseline: baseline(),
-      totalRows: 0,
-      pageSize: SESSION_PAGE_SIZE,
-      firstPage: { pageIndex: 0, entries: [] },
-    })
-    const session = new ListingSession('left', 'left-1', noopCallbacks())
-    await session.begin('left-1', 'C:\\empty', view())
+    const session = await beginListingSession({ totalRows: 0, entries: [], path: 'C:\\empty' })
 
     expect(session.collection.totalRows).toBe(0)
     expect(session.collection.loadedPageCount).toBe(0)
 
-    const rangeSpy = vi.fn()
-    ipc.override('get_directory_session_range', () => {
-      rangeSpy()
-      return { baseline: baseline(), totalRows: 0, page: { pageIndex: 0, entries: [] } }
-    })
+    const rangeSpy = spyOnRangeRequests()
     session.ensurePageLoaded(0)
     expect(rangeSpy).not.toHaveBeenCalled()
   })
 
   it('release() is idempotent and safe to call twice or with no active session', async () => {
-    const session = new ListingSession('left', 'left-1', noopCallbacks())
-    // No active session yet: release must be a safe no-op.
+    const session = new ListingSession('left', LEFT_TAB_ID, noopCallbacks())
     await session.release()
 
-    ipc.override('begin_directory_session', {
-      paneId: 'left',
-      tabId: 'left-1',
-      path: 'C:\\root',
-      baseline: baseline(),
-      totalRows: SESSION_PAGE_SIZE,
-      pageSize: SESSION_PAGE_SIZE,
-      firstPage: { pageIndex: 0, entries: pageEntries(0, 3) },
-    })
-    await session.begin('left-1', 'C:\\root', view())
+    overrideBegin({ totalRows: SESSION_PAGE_SIZE, entries: pageEntries(0, SHORT_PAGE_ROWS) })
+    await session.begin(LEFT_TAB_ID, TEST_ROOT, sessionView())
 
     const releaseSpy = vi.fn().mockReturnValue({ released: true })
     ipc.override('release_directory_session', releaseSpy)
@@ -444,52 +340,26 @@ describe('ListingSession', () => {
     expect(session.currentStatus).toBe('idle')
     expect(session.collection.totalRows).toBe(0)
 
-    // Calling release again with no active baseline must not re-invoke the
-    // command a second time.
     await session.release()
     expect(releaseSpy).toHaveBeenCalledTimes(1)
   })
 
   it('selection/focus survive page eviction because they are tracked by path/id, not page residence', async () => {
-    ipc.override('begin_directory_session', {
-      paneId: 'left',
-      tabId: 'left-1',
-      path: 'C:\\root',
-      baseline: baseline(),
-      totalRows: SESSION_PAGE_SIZE * 40,
-      pageSize: SESSION_PAGE_SIZE,
-      firstPage: { pageIndex: 0, entries: pageEntries(0) },
-    })
-    const session = new ListingSession('left', 'left-1', noopCallbacks())
-    await session.begin('left-1', 'C:\\root', view())
+    const session = await beginListingSession({ totalRows: EVICTION_TOTAL_ROWS })
+    serveRangesFrom(EVICTION_TOTAL_ROWS)
 
-    ipc.override('get_directory_session_range', (payload) => ({
-      baseline: baseline(),
-      totalRows: SESSION_PAGE_SIZE * 40,
-      page: { pageIndex: payload.pageIndex, entries: pageEntries(payload.pageIndex) },
-    }))
-
-    session.ensurePageLoaded(2)
+    session.ensurePageLoaded(SELECTED_PAGE_INDEX)
     await flushListingSession(session)
-    const selectedPath = 'C:\\root\\file-1000.txt' // row in page 2
-    const selectedId = session.collection.findRowIndexByPath(selectedPath)
-    expect(selectedId).toBe(1000)
+    const selectedPath = entry(SELECTED_ROW_INDEX).path
+    expect(session.collection.findRowIndexByPath(selectedPath)).toBe(SELECTED_ROW_INDEX)
 
-    // Evict page 2 by scrolling far away across 20 distinct pages.
-    for (let pageIndex = 10; pageIndex < 10 + 20; pageIndex += 1) {
-      session.ensurePageLoaded(pageIndex)
-      await flushListingSession(session)
-    }
-    expect(session.collection.isPageLoaded(2)).toBe(false)
+    await scrollAwayFrom(session)
+    expect(session.collection.isPageLoaded(SELECTED_PAGE_INDEX)).toBe(false)
 
-    // The path identity itself is what a selection store should track (not a
-    // row index or page reference) — it is simply no longer resident, not
-    // corrupted, and refetching brings back the *same* identity at the same
-    // row index.
     expect(session.collection.findRowIndexByPath(selectedPath)).toBeUndefined()
-    session.ensurePageLoaded(2)
+    session.ensurePageLoaded(SELECTED_PAGE_INDEX)
     await flushListingSession(session)
-    expect(session.collection.findRowIndexByPath(selectedPath)).toBe(1000)
+    expect(session.collection.findRowIndexByPath(selectedPath)).toBe(SELECTED_ROW_INDEX)
   })
 
   it('prefetchPageIndexes pins the viewport plus one adjacent page on each side, clamped to valid range', () => {
@@ -502,134 +372,80 @@ describe('ListingSession', () => {
     ipc.override('begin_directory_session', () => {
       throw new Error('disk unavailable')
     })
-    const session = new ListingSession('left', 'left-1', noopCallbacks())
+    const session = new ListingSession('left', LEFT_TAB_ID, noopCallbacks())
 
-    await session.begin('left-1', 'C:\\root', view())
+    await session.begin(LEFT_TAB_ID, TEST_ROOT, sessionView())
 
     expect(session.currentStatus).toBe('error')
     expect(session.currentError).toBe('disk unavailable')
   })
 
   it('reviseView() surfaces a real transport failure as an error status', async () => {
-    ipc.override('begin_directory_session', {
-      paneId: 'left',
-      tabId: 'left-1',
-      path: 'C:\\root',
-      baseline: baseline(),
+    const session = await beginListingSession({
       totalRows: SESSION_PAGE_SIZE,
-      pageSize: SESSION_PAGE_SIZE,
-      firstPage: { pageIndex: 0, entries: pageEntries(0, 3) },
+      entries: pageEntries(0, SHORT_PAGE_ROWS),
     })
-    const session = new ListingSession('left', 'left-1', noopCallbacks())
-    await session.begin('left-1', 'C:\\root', view())
 
     ipc.override('revise_directory_session_view', () => {
       throw new Error('backend crashed')
     })
-    await session.reviseView({ ...view(), sortKey: 'size' })
+    await session.reviseView(sessionView({ sortKey: 'size' }))
 
     expect(session.currentStatus).toBe('error')
     expect(session.currentError).toBe('backend crashed')
   })
 
   it('reviseView() with no active session is a no-op', async () => {
-    const session = new ListingSession('left', 'left-1', noopCallbacks())
-    await session.reviseView(view())
+    const session = new ListingSession('left', LEFT_TAB_ID, noopCallbacks())
+    await session.reviseView(sessionView())
     expect(session.currentStatus).toBe('idle')
     expect(session.currentBaseline).toBeNull()
   })
 
   it('ensurePageLoaded() is a no-op before a session is ready, for an empty view, and for an out-of-range page', async () => {
-    const session = new ListingSession('left', 'left-1', noopCallbacks())
-    const rangeSpy = vi.fn()
-    ipc.override('get_directory_session_range', () => {
-      rangeSpy()
-      return { baseline: baseline(), totalRows: 0, page: { pageIndex: 0, entries: [] } }
-    })
+    const session = new ListingSession('left', LEFT_TAB_ID, noopCallbacks())
+    const rangeSpy = spyOnRangeRequests()
 
-    // No active session yet.
     session.ensurePageLoaded(0)
     expect(rangeSpy).not.toHaveBeenCalled()
 
-    ipc.override('begin_directory_session', {
-      paneId: 'left',
-      tabId: 'left-1',
-      path: 'C:\\root',
-      baseline: baseline(),
-      totalRows: SESSION_PAGE_SIZE * 2,
-      pageSize: SESSION_PAGE_SIZE,
-      firstPage: { pageIndex: 0, entries: pageEntries(0) },
-    })
-    await session.begin('left-1', 'C:\\root', view())
+    overrideBegin({ totalRows: SESSION_PAGE_SIZE * 2 })
+    await session.begin(LEFT_TAB_ID, TEST_ROOT, sessionView())
 
-    // Out of range (only pages 0-1 exist).
     session.ensurePageLoaded(5)
     session.ensurePageLoaded(-1)
     expect(rangeSpy).not.toHaveBeenCalled()
 
-    // Already loaded: a second call for page 0 must not re-request it, only
-    // bump its recency.
     session.ensurePageLoaded(0)
     expect(rangeSpy).not.toHaveBeenCalled()
   })
 
   it('a page requested twice while already in flight is not double-dispatched, and the queue skips a page that became loaded before its turn', async () => {
-    ipc.override('begin_directory_session', {
-      paneId: 'left',
-      tabId: 'left-1',
-      path: 'C:\\root',
-      baseline: baseline(),
-      totalRows: SESSION_PAGE_SIZE * 10,
-      pageSize: SESSION_PAGE_SIZE,
-      firstPage: { pageIndex: 0, entries: pageEntries(0) },
-    })
-    const session = new ListingSession('left', 'left-1', noopCallbacks())
-    await session.begin('left-1', 'C:\\root', view())
-
+    const totalRows = SESSION_PAGE_SIZE * 10
+    const session = await beginListingSession({ totalRows })
     const dispatchSpy = vi.fn()
-    const pending: Array<ReturnType<typeof deferred>> = []
-    ipc.override('get_directory_session_range', (payload) => {
-      dispatchSpy(payload.pageIndex)
-      const next = deferred<unknown>()
+    const pending: PendingRanges = []
+    ipc.override('get_directory_session_range', (request) => {
+      dispatchSpy(request.pageIndex)
+      const next = createDeferred<SessionRangeResponse>()
       pending.push(next)
-      return next.promise as never
+      return next.promise
     })
 
-    // Fill both in-flight slots, then request page 2 again while it is
-    // already in flight — must not dispatch a duplicate request.
     session.ensurePageLoaded(2)
     session.ensurePageLoaded(3)
     session.ensurePageLoaded(2)
     expect(dispatchSpy).toHaveBeenCalledTimes(2)
     expect(dispatchSpy.mock.calls.map((call) => call[0]).sort()).toEqual([2, 3])
 
-    // Queue page 4 behind the two in-flight requests.
     session.ensurePageLoaded(4)
     expect(session.inFlightCount).toBe(MAX_IN_FLIGHT_REQUESTS)
 
-    // Resolving page 2 and page 3 frees both in-flight slots, which must
-    // dispatch the queued page-4 request.
-    pending[0].resolve({
-      baseline: baseline(),
-      totalRows: SESSION_PAGE_SIZE * 10,
-      page: { pageIndex: 2, entries: pageEntries(2) },
-    })
-    pending[1].resolve({
-      baseline: baseline(),
-      totalRows: SESSION_PAGE_SIZE * 10,
-      page: { pageIndex: 3, entries: pageEntries(3) },
-    })
-    // Yield enough microtasks for both `.then()` chains to run and for
-    // `drainQueue` to dispatch page 4's request (creating `pending[2]`).
-    for (let iteration = 0; iteration < 10 && pending.length < 3; iteration += 1) {
-      await Promise.resolve()
-    }
+    pending[0].resolve(pageResponse(2, totalRows))
+    pending[1].resolve(pageResponse(3, totalRows))
+    await waitForPendingCount(pending, 3)
     expect(pending).toHaveLength(3)
-    pending[2].resolve({
-      baseline: baseline(),
-      totalRows: SESSION_PAGE_SIZE * 10,
-      page: { pageIndex: 4, entries: pageEntries(4) },
-    })
+    pending[2].resolve(pageResponse(4, totalRows))
     await flushListingSession(session)
 
     expect(session.collection.isPageLoaded(2)).toBe(true)
@@ -639,17 +455,10 @@ describe('ListingSession', () => {
   })
 
   it('loadedEntries() returns the underlying collection snapshot for full-listing consumers', async () => {
-    ipc.override('begin_directory_session', {
-      paneId: 'left',
-      tabId: 'left-1',
-      path: 'C:\\root',
-      baseline: baseline(),
-      totalRows: 3,
-      pageSize: SESSION_PAGE_SIZE,
-      firstPage: { pageIndex: 0, entries: pageEntries(0, 3) },
+    const session = await beginListingSession({
+      totalRows: SHORT_PAGE_ROWS,
+      entries: pageEntries(0, SHORT_PAGE_ROWS),
     })
-    const session = new ListingSession('left', 'left-1', noopCallbacks())
-    await session.begin('left-1', 'C:\\root', view())
 
     expect(session.loadedEntries().map((item) => item.id)).toEqual([
       'entry-0',
@@ -659,17 +468,10 @@ describe('ListingSession', () => {
   })
 
   it('release() logs but does not throw when the underlying command rejects', async () => {
-    ipc.override('begin_directory_session', {
-      paneId: 'left',
-      tabId: 'left-1',
-      path: 'C:\\root',
-      baseline: baseline(),
-      totalRows: 3,
-      pageSize: SESSION_PAGE_SIZE,
-      firstPage: { pageIndex: 0, entries: pageEntries(0, 3) },
+    const session = await beginListingSession({
+      totalRows: SHORT_PAGE_ROWS,
+      entries: pageEntries(0, SHORT_PAGE_ROWS),
     })
-    const session = new ListingSession('left', 'left-1', noopCallbacks())
-    await session.begin('left-1', 'C:\\root', view())
 
     ipc.override('release_directory_session', () => {
       throw new Error('teardown race')
@@ -680,92 +482,74 @@ describe('ListingSession', () => {
   })
 
   it('ignores a stale begin failure after a newer tab navigation becomes ready', async () => {
-    const firstBegin = deferred<unknown>()
-    const secondBegin = deferred<unknown>()
+    const beginsByTab: Record<string, Deferred<BeginNavigationResponse>> = {
+      [LEFT_TAB_ID]: createDeferred<BeginNavigationResponse>(),
+      [SECOND_TAB_ID]: createDeferred<BeginNavigationResponse>(),
+    }
     const callbacks = noopCallbacks()
-    ipc.override('begin_directory_session', ({ tabId }) =>
-      tabId === 'left-1' ? (firstBegin.promise as never) : (secondBegin.promise as never),
-    )
-    const session = new ListingSession('left', 'left-1', callbacks)
+    ipc.override('begin_directory_session', (request) => beginsByTab[request.tabId].promise)
+    const session = new ListingSession('left', LEFT_TAB_ID, callbacks)
 
-    const first = session.begin('left-1', 'C:\\old', view())
-    const second = session.begin('left-2', 'C:\\new', view())
-    secondBegin.resolve({
-      paneId: 'left',
-      tabId: 'left-2',
-      path: 'C:\\new',
-      baseline: baseline({ sessionId: 2 }),
-      totalRows: 1,
-      pageSize: SESSION_PAGE_SIZE,
-      firstPage: { pageIndex: 0, entries: [entry(0)] },
-    })
+    const first = session.begin(LEFT_TAB_ID, OLD_PATH, sessionView())
+    const second = session.begin(SECOND_TAB_ID, NEW_PATH, sessionView())
+    beginsByTab[SECOND_TAB_ID].resolve(
+      beginSessionResponse({
+        tabId: SECOND_TAB_ID,
+        path: NEW_PATH,
+        baseline: sessionBaseline({ sessionId: 2 }),
+        entries: [entry(0)],
+      }),
+    )
     await second
     const changesAfterCurrentBegin = callbacks.onChange.mock.calls.length
 
-    firstBegin.reject(new Error('old tab unavailable'))
+    beginsByTab[LEFT_TAB_ID].reject(new Error('old tab unavailable'))
     await first
 
     expect(session.currentStatus).toBe('ready')
-    expect(session.currentBaseline).toEqual(baseline({ sessionId: 2 }))
+    expect(session.currentBaseline).toEqual(sessionBaseline({ sessionId: 2 }))
     expect(callbacks.onChange).toHaveBeenCalledTimes(changesAfterCurrentBegin)
   })
 
   it('does not let stale range completion clear current page bookkeeping after a tab switch', async () => {
-    ipc.override('begin_directory_session', ({ tabId }) => ({
-      paneId: 'left',
-      tabId,
-      path: tabId === 'left-1' ? 'C:\\old' : 'C:\\new',
-      baseline: baseline({ sessionId: tabId === 'left-1' ? 1 : 2 }),
-      totalRows: SESSION_PAGE_SIZE * 3,
-      pageSize: SESSION_PAGE_SIZE,
-      firstPage: { pageIndex: 0, entries: pageEntries(0) },
-    }))
-    const oldRange = deferred<unknown>()
-    const newRange = deferred<unknown>()
-    let rangeCalls = 0
-    ipc.override('get_directory_session_range', () => {
-      rangeCalls += 1
-      return (rangeCalls === 1 ? oldRange.promise : newRange.promise) as never
-    })
-    const session = new ListingSession('left', 'left-1', noopCallbacks())
-    await session.begin('left-1', 'C:\\old', view())
+    const totalRows = SESSION_PAGE_SIZE * 3
+    const sessionsByTab: Record<string, { path: string; sessionId: number }> = {
+      [LEFT_TAB_ID]: { path: OLD_PATH, sessionId: 1 },
+      [SECOND_TAB_ID]: { path: NEW_PATH, sessionId: 2 },
+    }
+    ipc.override('begin_directory_session', (request) =>
+      beginSessionResponse({
+        tabId: request.tabId,
+        path: sessionsByTab[request.tabId].path,
+        totalRows: totalRows,
+        baseline: sessionBaseline({ sessionId: sessionsByTab[request.tabId].sessionId }),
+        entries: pageEntries(0),
+      }),
+    )
+    const oldRange = createDeferred<SessionRangeResponse>()
+    const newRange = createDeferred<SessionRangeResponse>()
+    ipc.override('get_directory_session_range', respondInCallOrder([oldRange, newRange]))
+    const session = new ListingSession('left', LEFT_TAB_ID, noopCallbacks())
+    await session.begin(LEFT_TAB_ID, OLD_PATH, sessionView())
     session.ensurePageLoaded(1)
     expect(session.inFlightCount).toBe(1)
 
-    await session.begin('left-2', 'C:\\new', view())
+    await session.begin(SECOND_TAB_ID, NEW_PATH, sessionView())
     session.ensurePageLoaded(1)
     expect(session.inFlightCount).toBe(1)
 
-    oldRange.resolve({
-      baseline: baseline(),
-      totalRows: SESSION_PAGE_SIZE * 3,
-      page: { pageIndex: 1, entries: pageEntries(1) },
-    })
+    oldRange.resolve(pageResponse(1, totalRows))
     await Promise.resolve()
     expect(session.inFlightCount).toBe(1)
 
-    newRange.resolve({
-      baseline: baseline({ sessionId: 2 }),
-      totalRows: SESSION_PAGE_SIZE * 3,
-      page: { pageIndex: 1, entries: pageEntries(1) },
-    })
+    newRange.resolve(pageResponse(1, totalRows, sessionBaseline({ sessionId: 2 })))
     await flushListingSession(session)
     expect(session.inFlightCount).toBe(0)
     expect(session.collection.isPageLoaded(1)).toBe(true)
   })
 
   it('a range request rejected with a typed SessionRejection is discarded without surfacing as an error', async () => {
-    ipc.override('begin_directory_session', {
-      paneId: 'left',
-      tabId: 'left-1',
-      path: 'C:\\root',
-      baseline: baseline(),
-      totalRows: SESSION_PAGE_SIZE * 3,
-      pageSize: SESSION_PAGE_SIZE,
-      firstPage: { pageIndex: 0, entries: pageEntries(0) },
-    })
-    const session = new ListingSession('left', 'left-1', noopCallbacks())
-    await session.begin('left-1', 'C:\\root', view())
+    const session = await beginListingSession({ totalRows: SESSION_PAGE_SIZE * 3 })
 
     ipc.override('get_directory_session_range', () => {
       throw { kind: 'staleView' }
@@ -779,17 +563,7 @@ describe('ListingSession', () => {
   })
 
   it('a range request rejected with a real transport error is logged and still drains the queue', async () => {
-    ipc.override('begin_directory_session', {
-      paneId: 'left',
-      tabId: 'left-1',
-      path: 'C:\\root',
-      baseline: baseline(),
-      totalRows: SESSION_PAGE_SIZE * 3,
-      pageSize: SESSION_PAGE_SIZE,
-      firstPage: { pageIndex: 0, entries: pageEntries(0) },
-    })
-    const session = new ListingSession('left', 'left-1', noopCallbacks())
-    await session.begin('left-1', 'C:\\root', view())
+    const session = await beginListingSession({ totalRows: SESSION_PAGE_SIZE * 3 })
 
     ipc.override('get_directory_session_range', () => {
       throw new Error('connection reset')

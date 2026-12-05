@@ -12,7 +12,8 @@ import {
   withoutStaleSizes,
   withPendingSizeRequests,
 } from '@/stores/panes/size-requests'
-import { directoryEntry, fileEntry, panesData, paneWith } from './pane-fixtures'
+import { directoryEntry, fileEntry } from '@/tests/utils/entry-fixtures'
+import { panesData, paneWith } from './pane-fixtures'
 
 function sizeEvent(path: string, state: SizeStateEvent['state'], sizeBytes: number | null = null) {
   return { path, state, sizeBytes, source: 'manual' } satisfies SizeStateEvent

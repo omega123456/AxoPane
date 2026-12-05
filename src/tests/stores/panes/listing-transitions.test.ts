@@ -22,7 +22,8 @@ import {
   withHistoryIndex,
   withScrollPosition,
 } from '@/stores/panes/listing-transitions'
-import { directoryEntry, fileEntry, panesData, panesDataWithLeft } from './pane-fixtures'
+import { directoryEntry, fileEntry } from '@/tests/utils/entry-fixtures'
+import { panesData, panesDataWithLeft } from './pane-fixtures'
 
 const NO_SELECTION = { focusedId: null, selectedIds: [] }
 

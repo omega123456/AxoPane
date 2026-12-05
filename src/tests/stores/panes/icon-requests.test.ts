@@ -6,7 +6,8 @@ import {
   withPendingIconRequests,
   withResolvedIcons,
 } from '@/stores/panes/icon-requests'
-import { directoryEntry, fileEntry, panesDataWithLeft } from './pane-fixtures'
+import { directoryEntry, fileEntry } from '@/tests/utils/entry-fixtures'
+import { panesDataWithLeft } from './pane-fixtures'
 
 const ICON = 'data:image/png;base64,AA=='
 const NOW = 1_000

@@ -6,7 +6,8 @@ import {
   sessionPaneId,
 } from '@/stores/panes/session-patch'
 import type { TreeNodeState } from '@/stores/panes/pane-state'
-import { directoryEntry, fileEntry, panesDataWithLeft } from './pane-fixtures'
+import { directoryEntry, fileEntry } from '@/tests/utils/entry-fixtures'
+import { panesDataWithLeft } from './pane-fixtures'
 
 const BASELINE = {} as SessionBaseline
 const TARGET = { tabId: 'left-tab-1', path: '/root' }

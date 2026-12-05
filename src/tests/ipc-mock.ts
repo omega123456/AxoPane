@@ -1,45 +1,74 @@
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks'
 import { afterEach, vi } from 'vitest'
-import type { IpcCommandMap, IpcEventMap, ListDirResponse } from '@/lib/types/ipc'
-import { SESSION_PAGE_SIZE } from '@/lib/types/ipc'
+import type {
+  IpcCommandMap,
+  IpcEventMap,
+  ListDirResponse,
+  SaveConfigRequest,
+  SaveSessionRequest,
+  SessionViewParams,
+} from '@/lib/types/ipc'
 import { fixtures, pluginFixtures, type PluginCommandMap } from './fixtures'
+import { beginSessionResponse, sessionBaseline } from './utils/session-fixtures'
 
-type OverrideMap = Partial<{
-  [CommandName in keyof IpcCommandMap]:
-    | IpcCommandMap[CommandName]['response']
-    | ((payload: IpcCommandMap[CommandName]['request']) => IpcCommandMap[CommandName]['response'])
-}>
+type CommandName = keyof IpcCommandMap
+type CommandRequest<Command extends CommandName> = IpcCommandMap[Command]['request']
+type CommandResponse<Command extends CommandName> = IpcCommandMap[Command]['response']
+
+type CommandResponder<Command extends CommandName> =
+  | CommandResponse<Command>
+  | ((request: CommandRequest<Command>) => CommandResponse<Command>)
+
+type AsyncCommandResponder<Command extends CommandName> =
+  | CommandResponse<Command>
+  | ((
+      request: CommandRequest<Command>,
+    ) => CommandResponse<Command> | Promise<CommandResponse<Command>>)
+
+type OverrideMap = Partial<{ [Command in CommandName]: CommandResponder<Command> }>
+
+type DerivedResponder<Command extends CommandName> = (
+  request: CommandRequest<Command>,
+) => CommandResponse<Command>
+
+type DerivedResponders = Partial<{ [Command in CommandName]: DerivedResponder<Command> }>
+
+type InvokeEnvelope = { payload?: unknown } | undefined
 
 type EventListeners = Record<string, Set<(payload: unknown) => void> | undefined>
 
-type PluginResponder<CommandName extends keyof PluginCommandMap> =
-  | PluginCommandMap[CommandName]['response']
-  | ((
-      request: PluginCommandMap[CommandName]['request'],
-    ) => PluginCommandMap[CommandName]['response'])
+type PluginResponder<Command extends keyof PluginCommandMap> =
+  | PluginCommandMap[Command]['response']
+  | ((request: PluginCommandMap[Command]['request']) => PluginCommandMap[Command]['response'])
 
 type PluginOverrideMap = Partial<{
-  [CommandName in keyof PluginCommandMap]: PluginResponder<CommandName>
+  [Command in keyof PluginCommandMap]: PluginResponder<Command>
 }>
+
+type SessionDerivation = {
+  paneId: string
+  tabId: string
+  path: string
+  view: SessionViewParams
+}
 
 const overrides: OverrideMap = {}
 const pluginOverrides: PluginOverrideMap = {}
 const listeners: EventListeners = {}
 const TAURI_RUNTIME_GLOBALS = ['__TAURI_INTERNALS__', '__TAURI_EVENT_PLUGIN_INTERNALS__']
+const UNKNOWN_SESSION_PATH = ''
 
-function cloneValue<T>(value: T): T {
+let derivedSessionCounter = 0
+const sessionPathBySessionId = new Map<number, string>()
+
+function cloneValue<Value>(value: Value): Value {
   return structuredClone(value)
 }
 
-/**
- * Resolves the active `list_dir` responder (override or fixture) directly,
- * without recursing through the generic `getResponse` (which would blow up the
- * return-type union). Used to synthesize the `start_list_dir` head.
- */
-function resolveListDir(payload: IpcCommandMap['list_dir']['request']): ListDirResponse {
+function resolveListDir(request: CommandRequest<'list_dir'>): ListDirResponse {
   const override = overrides.list_dir
   if (typeof override === 'function') {
-    return override(payload)
+    return override(request)
   }
   if (override !== undefined) {
     return cloneValue(override)
@@ -47,164 +76,105 @@ function resolveListDir(payload: IpcCommandMap['list_dir']['request']): ListDirR
   return cloneValue(fixtures.list_dir)
 }
 
-/**
- * A monotonic session-id counter shared by the `begin_directory_session`/
- * `revise_directory_session_view` derivations below, so successive
- * navigations/view-revisions in one test never collide on `sessionId: 1` (the
- * `ListingSession` staleness guard compares baselines by value).
- */
-let v2SessionIdCounter = 0
-/** `sessionId -> path`, so `revise_directory_session_view` (no `path` field) can resolve the session's path. */
-const sessionPathBySessionId = new Map<number, string>()
-
-/**
- * `begin_directory_session` and `revise_directory_session_view` default to a
- * v2 response derived from whatever `list_dir` responder is active, mirroring
- * `start_list_dir`'s derivation below — the many tests that mock `list_dir`
- * transparently drive the live v2 session path too, with no separate v2
- * fixture to maintain. The caller's real `view` (sort/filter/showHidden) is
- * forwarded into the synthesized `list_dir` request so a `list_dir` responder
- * or spy that inspects its request payload still sees the actual pane view,
- * not a hardcoded default. An explicit override for either v2 command
- * (handled above) still wins, and a thrown `list_dir` responder propagates
- * here just as the real command would surface a listing failure.
- */
-function deriveBeginNavigationResponse(
-  paneId: string,
-  tabId: string,
-  path: string,
-  view: IpcCommandMap['begin_directory_session']['request']['view'],
-): IpcCommandMap['begin_directory_session']['response'] {
-  const listing = resolveListDir({
-    path,
-    sortKey: view.sortKey,
-    sortDirection: view.sortDirection,
-    filter: view.filter,
-    showHidden: view.showHidden,
-    includeItemCounts: view.includeItemCounts,
-  })
-  v2SessionIdCounter += 1
-  return {
-    paneId,
-    tabId,
+function deriveSessionFromListing(derivation: SessionDerivation) {
+  const listing = resolveListDir({ path: derivation.path, ...derivation.view })
+  derivedSessionCounter += 1
+  const response = beginSessionResponse({
+    paneId: derivation.paneId,
+    tabId: derivation.tabId,
     path: listing.path,
-    baseline: {
-      sessionId: v2SessionIdCounter,
-      navigationRevision: v2SessionIdCounter,
-      watchRevision: 0,
-      viewRevision: 0,
-    },
-    totalRows: listing.entries.length,
-    pageSize: SESSION_PAGE_SIZE,
-    firstPage: { pageIndex: 0, entries: listing.entries.slice(0, SESSION_PAGE_SIZE) },
+    entries: listing.entries,
+    baseline: sessionBaseline({
+      sessionId: derivedSessionCounter,
+      navigationRevision: derivedSessionCounter,
+    }),
+  })
+  sessionPathBySessionId.set(response.baseline.sessionId, response.path)
+  return response
+}
+
+function reviseSessionFromListing(request: CommandRequest<'revise_directory_session_view'>) {
+  return deriveSessionFromListing({
+    paneId: request.paneId,
+    tabId: request.tabId,
+    path: sessionPathBySessionId.get(request.sessionId) ?? UNKNOWN_SESSION_PATH,
+    view: request.view,
+  })
+}
+
+function emptyRangePage(request: CommandRequest<'get_directory_session_range'>) {
+  return {
+    baseline: request.baseline,
+    totalRows: 0,
+    page: { pageIndex: request.pageIndex, entries: [] },
   }
 }
 
-function getResponse<CommandName extends keyof IpcCommandMap>(
-  command: CommandName,
-  payload: IpcCommandMap[CommandName]['request'],
-) {
-  const override = overrides[command]
+function acceptEveryThumbnail(request: CommandRequest<'request_thumbnails'>) {
+  return { revision: request.revision, acceptedCount: request.candidates.length }
+}
 
-  if (typeof override === 'function') {
-    return override(payload)
+function fixtureTreeChildrenForPath(request: CommandRequest<'list_tree_children'>) {
+  const fixture = fixtures.list_tree_children
+  if (request.path === fixture.path) {
+    return cloneValue(fixture)
   }
+  return { path: request.path, children: [] }
+}
 
+const derivedResponders: DerivedResponders = {
+  begin_directory_session: deriveSessionFromListing,
+  revise_directory_session_view: reviseSessionFromListing,
+  get_directory_session_range: emptyRangePage,
+  request_thumbnails: acceptEveryThumbnail,
+  list_tree_children: fixtureTreeChildrenForPath,
+}
+
+function isFixtureCommand(command: string): command is CommandName {
+  return Object.hasOwn(fixtures, command)
+}
+
+function fixtureResponse<Command extends CommandName>(command: Command): CommandResponse<Command> {
+  if (!isFixtureCommand(command)) {
+    throw new Error(`[vitest] Unmocked Tauri IPC command: ${String(command)}`)
+  }
+  return cloneValue(fixtures[command])
+}
+
+function getResponse<Command extends CommandName>(
+  command: Command,
+  request: CommandRequest<Command>,
+): CommandResponse<Command> {
+  const override: CommandResponder<Command> | undefined = overrides[command]
+  if (typeof override === 'function') {
+    return override(request)
+  }
   if (override !== undefined) {
     return cloneValue(override)
   }
-
-  if (command === 'begin_directory_session') {
-    const request = payload as IpcCommandMap['begin_directory_session']['request']
-    const response = deriveBeginNavigationResponse(
-      request.paneId,
-      request.tabId,
-      request.path,
-      request.view,
-    )
-    sessionPathBySessionId.set(response.baseline.sessionId, response.path)
-    return response as IpcCommandMap[CommandName]['response']
+  const derive: DerivedResponder<Command> | undefined = derivedResponders[command]
+  if (derive) {
+    return derive(request)
   }
+  return fixtureResponse(command)
+}
 
-  // `revise_directory_session_view` has no `path` field (a real session
-  // revision reuses whatever path its session already has server-side) — the
-  // mock looks the path up from the `sessionId` recorded by whichever
-  // `begin_directory_session` response established it.
-  if (command === 'revise_directory_session_view') {
-    const request = payload as IpcCommandMap['revise_directory_session_view']['request']
-    const path = sessionPathBySessionId.get(request.sessionId) ?? ''
-    const response = deriveBeginNavigationResponse(
-      request.paneId,
-      request.tabId,
-      path,
-      request.view,
-    )
-    sessionPathBySessionId.set(response.baseline.sessionId, response.path)
-    return response as IpcCommandMap[CommandName]['response']
-  }
-
-  // `get_directory_session_range` for an unmocked page defaults to an empty
-  // page at whatever baseline/total the caller already has (real navigation
-  // fixtures are small enough to resolve fully from `firstPage`, so this only
-  // matters for a test that explicitly requests a page beyond it).
-  if (command === 'get_directory_session_range') {
-    const request = payload as IpcCommandMap['get_directory_session_range']['request']
-    const response: IpcCommandMap['get_directory_session_range']['response'] = {
-      baseline: request.baseline,
-      totalRows: 0,
-      page: { pageIndex: request.pageIndex, entries: [] },
-    }
-    return response as IpcCommandMap[CommandName]['response']
-  }
-
-  if (command === 'request_thumbnails') {
-    const request = payload as IpcCommandMap['request_thumbnails']['request']
-    return {
-      revision: request.revision,
-      acceptedCount: request.candidates.length,
-    } as IpcCommandMap[CommandName]['response']
-  }
-
-  // Unmocked `list_tree_children` calls default to the fixture only for the
-  // exact path it describes; any other path echoes back empty children. A
-  // real backend never returns another folder's children for an unrelated
-  // path, and without this, every not-yet-loaded volume root would get
-  // stamped with the same fixture children, producing duplicate React keys
-  // once more than one root is expanded in a single test.
-  if (command === 'list_tree_children') {
-    const request = payload as IpcCommandMap['list_tree_children']['request']
-    const fixture = fixtures.list_tree_children
-    if (request.path === fixture.path) {
-      return cloneValue(fixture) as IpcCommandMap[CommandName]['response']
-    }
-    return { path: request.path, children: [] } as IpcCommandMap[CommandName]['response']
-  }
-
-  // A command is "mocked" when it is declared in the fixtures map — even when
-  // its declared response is `undefined` (void commands such as the folder-size
-  // and item-count request commands). Only commands genuinely absent from the
-  // fixtures throw the intentional unmocked-IPC error.
-  if (!Object.prototype.hasOwnProperty.call(fixtures, command)) {
-    throw new Error(`[vitest] Unmocked Tauri IPC command: ${String(command)}`)
-  }
-
-  const fixture = fixtures[command]
-  if (fixture === undefined) {
-    return undefined as IpcCommandMap[CommandName]['response']
-  }
-
-  return cloneValue(fixture)
+function requestFromEnvelope<Command extends CommandName>(
+  envelope: InvokeEnvelope,
+): CommandRequest<Command> {
+  // The transport hands the harness an untyped `{ payload }` envelope.
+  return envelope?.payload as CommandRequest<Command>
 }
 
 function isPluginCommand(command: string): command is keyof PluginCommandMap {
   return Object.hasOwn(pluginFixtures, command)
 }
 
-function resolvePluginCommand<CommandName extends keyof PluginCommandMap>(
-  command: CommandName,
-  request: PluginCommandMap[CommandName]['request'],
-): PluginCommandMap[CommandName]['response'] {
-  const override: PluginResponder<CommandName> | undefined = pluginOverrides[command]
+function resolvePluginCommand<Command extends keyof PluginCommandMap>(
+  command: Command,
+  request: PluginCommandMap[Command]['request'],
+): PluginCommandMap[Command]['response'] {
+  const override: PluginResponder<Command> | undefined = pluginOverrides[command]
   if (typeof override === 'function') {
     return override(request)
   }
@@ -228,28 +198,27 @@ function removeTauriRuntime() {
   }
 }
 
+function clearRecord(record: object) {
+  for (const key of Object.keys(record)) {
+    Reflect.deleteProperty(record, key)
+  }
+}
+
 export const ipc = {
   installTauriRuntime() {
     mockIPC(respondToPluginCommand)
   },
-  overridePlugin<CommandName extends keyof PluginCommandMap>(
-    command: CommandName,
-    response: PluginResponder<CommandName>,
+  overridePlugin<Command extends keyof PluginCommandMap>(
+    command: Command,
+    response: PluginResponder<Command>,
   ) {
     Object.assign(pluginOverrides, { [command]: response })
   },
   install() {
     vi.stubGlobal('__TAURI_IPC__', {
-      invoke: (command: keyof IpcCommandMap, payload?: unknown) =>
-        Promise.resolve(
-          getResponse(
-            command,
-            ((payload as { payload?: unknown } | undefined)?.payload ?? payload) as never,
-          ),
-        ),
+      invoke: <Command extends CommandName>(command: Command, envelope?: InvokeEnvelope) =>
+        Promise.resolve(getResponse(command, requestFromEnvelope<Command>(envelope))),
       listen: (eventName: keyof IpcEventMap, callback: (payload: unknown) => void) => {
-        // Event routing stays centralized here for every typed IPC surface,
-        // including batched size/icon events and single item-count updates.
         const eventListeners = listeners[eventName] ?? new Set()
         eventListeners.add(callback)
         listeners[eventName] = eventListeners
@@ -259,23 +228,14 @@ export const ipc = {
       },
     })
   },
-  /**
-   * A responder may return a promise so a test can model a command that is
-   * still in flight (`start_native_drag` stays pending for as long as the OS
-   * drag session lasts) and settle it when the test is ready. It is stored as
-   * its resolved shape — the transport awaits whatever the responder returns.
-   */
-  override<CommandName extends keyof IpcCommandMap>(
-    command: CommandName,
-    response:
-      | IpcCommandMap[CommandName]['response']
-      | ((
-          payload: IpcCommandMap[CommandName]['request'],
-        ) =>
-          | IpcCommandMap[CommandName]['response']
-          | Promise<IpcCommandMap[CommandName]['response']>),
+  override<Command extends CommandName>(
+    command: Command,
+    response: AsyncCommandResponder<Command>,
   ) {
-    overrides[command] = response as OverrideMap[CommandName]
+    Object.assign(overrides, { [command]: response })
+  },
+  reject<Command extends CommandName>(command: Command, error: unknown) {
+    Object.assign(overrides, { [command]: () => Promise.reject(error) })
   },
   emit<EventName extends keyof IpcEventMap>(eventName: EventName, payload: IpcEventMap[EventName]) {
     listeners[eventName]?.forEach((listener) => {
@@ -286,22 +246,38 @@ export const ipc = {
     return listeners[eventName]?.size ?? 0
   },
   reset() {
-    for (const key of Object.keys(overrides) as (keyof OverrideMap)[]) {
-      delete overrides[key]
-    }
-
-    for (const key of Object.keys(pluginOverrides) as (keyof PluginOverrideMap)[]) {
-      delete pluginOverrides[key]
-    }
-
+    clearRecord(overrides)
+    clearRecord(pluginOverrides)
     removeTauriRuntime()
-
-    for (const eventName of Object.keys(listeners) as (keyof EventListeners)[]) {
-      listeners[eventName]?.clear()
+    for (const eventListeners of Object.values(listeners)) {
+      eventListeners?.clear()
     }
-
     sessionPathBySessionId.clear()
   },
+}
+
+export function spyOnCommand<Command extends CommandName>(command: Command) {
+  const spy = vi.fn<(request: CommandRequest<Command>) => CommandResponse<Command>>(() =>
+    fixtureResponse(command),
+  )
+  ipc.override(command, spy)
+  return spy
+}
+
+export function captureFrontendLog() {
+  return spyOnCommand('log_frontend')
+}
+
+export function echoSavedConfig() {
+  const saveConfig = vi.fn((request: SaveConfigRequest) => request.config)
+  ipc.override('save_config', saveConfig)
+  return saveConfig
+}
+
+export function echoSavedSession() {
+  const saveSession = vi.fn((request: SaveSessionRequest) => request.session)
+  ipc.override('save_session', saveSession)
+  return saveSession
 }
 
 afterEach(() => {

@@ -1,59 +1,49 @@
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { vi } from 'vitest'
-import { ipc } from './ipc-mock'
-import type { DirectoryEntry, ListDirRequest, ListDirResponse } from '@/lib/types/ipc'
+import { onTestFinished, vi } from 'vitest'
+import { ipc, echoSavedConfig } from './ipc-mock'
+import { fixtures } from './fixtures'
+import {
+  SESSION_PAGE_SIZE,
+  type BeginNavigationRequest,
+  type DirectoryEntry,
+  type ListDirRequest,
+  type ListDirResponse,
+  type ThumbnailCandidateRequest,
+  type ThumbnailResultEvent,
+} from '@/lib/types/ipc'
+import { BACK_MOUSE_BUTTON, FORWARD_MOUSE_BUTTON, MIDDLE_MOUSE_BUTTON } from '@/lib/mouse-buttons'
 import { renderApp } from './utils/render-app'
+import {
+  getRowInPane,
+  LEFT_PANE_LABEL,
+  requireRowInPane,
+  RIGHT_PANE_LABEL,
+  waitForRowInPane,
+} from './utils/pane-rows'
+import { captureAnimationFrames } from './utils/timers'
+import { OMEGA_HOME, PROJECTS_ROOT, windowsChildPath } from './utils/fixture-constants'
+import { macIndexStatus } from './utils/index-status-fixtures'
+import { volumeInfo } from './utils/volume-fixtures'
+import {
+  beginSessionResponse,
+  sessionBaseline,
+  type SessionListingSpec,
+} from './utils/session-fixtures'
 import { usePanesStore } from '@/stores/panes-store'
 import { useQueueStore } from '@/stores/queue-store'
 import { useThumbnailStore } from '@/stores/thumbnail-store'
 
-const documents: DirectoryEntry = {
-  id: 'docs',
-  name: 'Documents',
-  path: 'C:\\Users\\Omega\\Documents',
-  isDir: true,
-  sizeBytes: null,
-  itemCount: 12,
-  typeLabel: 'Folder',
-  modifiedAt: '2026-06-20T10:15:00Z',
-  createdAt: '2026-06-01T10:15:00Z',
-  attributes: [],
-  isHidden: false,
-  isSystem: false,
-}
+const [documents, media, report] = fixtures.list_dir.entries
+const DOCUMENTS_PATH = documents.path
+const THUMBNAIL_TAB_ID = 'thumb-tab'
+const THUMBNAIL_DATA_URL = 'data:image/png;base64,AA=='
+const REPORT_ICON_DATA_URL = 'data:image/png;base64,report-icon'
+const SELECTED_ROW_CLASSES = 'bg-light-tint dark:bg-dark-tint'
+const STITCHED_SESSION_ID = 42
+const FIRST_PAGE_FILLER_COUNT = SESSION_PAGE_SIZE - 2
 
-const media: DirectoryEntry = {
-  id: 'media',
-  name: 'Media',
-  path: 'C:\\Users\\Omega\\Media',
-  isDir: true,
-  sizeBytes: null,
-  itemCount: 8,
-  typeLabel: 'Folder',
-  modifiedAt: '2026-06-21T10:15:00Z',
-  createdAt: '2026-05-01T10:15:00Z',
-  attributes: [],
-  isHidden: false,
-  isSystem: false,
-}
-
-const report: DirectoryEntry = {
-  id: 'report',
-  name: 'Report.txt',
-  path: 'C:\\Users\\Omega\\Report.txt',
-  isDir: false,
-  sizeBytes: 2048,
-  itemCount: null,
-  typeLabel: 'TXT file',
-  modifiedAt: '2026-06-22T10:15:00Z',
-  createdAt: '2026-06-10T10:15:00Z',
-  attributes: [],
-  isHidden: false,
-  isSystem: false,
-}
-
-const ROOT_PATHS = new Set(['C:\\Users\\Omega', 'D:\\projects', 'C:\\', 'D:\\'])
+const ROOT_PATHS = new Set([OMEGA_HOME, PROJECTS_ROOT, 'C:\\', 'D:\\'])
 
 const ROOT_LISTINGS_BY_SORT_AND_FILTER: Partial<
   Record<ListDirRequest['sortKey'], Record<string, DirectoryEntry[]>>
@@ -62,102 +52,135 @@ const ROOT_LISTINGS_BY_SORT_AND_FILTER: Partial<
   modified: { '': [media, documents, report] },
 }
 
-function rootListingFor(payload: ListDirRequest): DirectoryEntry[] {
-  return ROOT_LISTINGS_BY_SORT_AND_FILTER[payload.sortKey]?.[payload.filter] ?? []
+const reportThumbnailCandidate: ThumbnailCandidateRequest = {
+  path: report.path,
+  modifiedUnixSeconds: 10,
+  sizeBytes: 20,
+  isDirectory: false,
+  priority: 'visible',
+  order: 0,
+}
+
+function rootListingFor(request: ListDirRequest): DirectoryEntry[] {
+  return ROOT_LISTINGS_BY_SORT_AND_FILTER[request.sortKey]?.[request.filter] ?? []
+}
+
+function createDirResponse(request: ListDirRequest): ListDirResponse {
+  const isRootPath = ROOT_PATHS.has(request.path)
+  const entries = isRootPath ? rootListingFor(request) : []
+  return { path: request.path, entries: entries }
 }
 
 function installListDirOverride() {
-  ipc.override('list_dir', (payload) => createDirResponse(payload))
-  ipc.override('list_tree_children', (payload) => ({ path: payload.path, children: [] }))
-  ipc.override('set_tab_watch', () => undefined)
+  ipc.override('list_dir', createDirResponse)
+  ipc.override('list_tree_children', (request) => ({ path: request.path, children: [] }))
 }
 
-function createDirResponse(payload: ListDirRequest): ListDirResponse {
-  const isRootPath = ROOT_PATHS.has(payload.path)
-  const entries = isRootPath ? rootListingFor(payload) : []
-  return { path: payload.path, entries }
+function sessionFromListing(request: BeginNavigationRequest) {
+  const listing = createDirResponse({ path: request.path, ...request.view })
+  return beginSessionResponse({
+    paneId: request.paneId,
+    tabId: request.tabId,
+    path: request.path,
+    entries: listing.entries,
+  })
 }
 
-function getRowInPane(paneLabel: string, name: string) {
-  const pane = screen.getByLabelText(paneLabel)
-  return within(pane)
-    .getAllByRole('row')
-    .find((row) => row.textContent?.includes(name))
+function thumbnailReadyEvent(candidate: ThumbnailCandidateRequest): ThumbnailResultEvent[] {
+  return [
+    {
+      paneId: 'left',
+      tabId: THUMBNAIL_TAB_ID,
+      path: OMEGA_HOME,
+      generation: 1,
+      fingerprintPath: candidate.path,
+      modifiedUnixSeconds: candidate.modifiedUnixSeconds,
+      sizeBytes: candidate.sizeBytes,
+      state: 'ready',
+      quality: 'high',
+      dataUrl: THUMBNAIL_DATA_URL,
+    },
+  ]
+}
+
+function trackAnimationFrames() {
+  const frames = captureAnimationFrames()
+  onTestFinished(frames.restore)
+  return frames
+}
+
+function fillerEntries(count: number) {
+  return Array.from({ length: count }, (_, index) =>
+    directoryNamed(`Filler-${index}`, `filler-${index}`),
+  )
+}
+
+function directoryNamed(name: string, id: string): DirectoryEntry {
+  return { ...media, id: id, name: name, path: windowsChildPath(OMEGA_HOME, name) }
+}
+
+function stitchedListingFor(path: string): Omit<SessionListingSpec, 'path'> {
+  const firstPageRows = [documents, media, ...fillerEntries(FIRST_PAGE_FILLER_COUNT)]
+  const stitchedTotalRows = firstPageRows.length + 1
+  const listingsByPath: Record<string, Omit<SessionListingSpec, 'path'>> = {
+    [OMEGA_HOME]: { entries: firstPageRows, totalRows: stitchedTotalRows },
+  }
+  return listingsByPath[path] ?? { entries: [], totalRows: 0 }
+}
+
+function dispatchMouseUp(button: number) {
+  act(() => {
+    window.dispatchEvent(new MouseEvent('mouseup', { button }))
+  })
+}
+
+async function setVisibleThumbnailCandidate(candidate: ThumbnailCandidateRequest) {
+  await act(async () => {
+    await useThumbnailStore
+      .getState()
+      .setVisibleCandidates(
+        { paneId: 'left', tabId: THUMBNAIL_TAB_ID, path: OMEGA_HOME, mode: 'thumbnails' },
+        [candidate],
+      )
+  })
 }
 
 describe('App', () => {
   it('subscribes to thumbnail batches and applies a burst on one animation frame', async () => {
     installListDirOverride()
-    const callbacks: FrameRequestCallback[] = []
-    const requestAnimationFrame = vi
-      .spyOn(window, 'requestAnimationFrame')
-      .mockImplementation((callback) => {
-        callbacks.push(callback)
-        return callbacks.length
-      })
-    const { unmount } = renderApp()
-    await screen.findByLabelText('Left pane')
+    const frames = trackAnimationFrames()
+    renderApp()
+    await screen.findByLabelText(LEFT_PANE_LABEL)
     await waitFor(() => expect(ipc.listenerCount('thumbnail://state')).toBeGreaterThan(0))
-    const candidate = {
-      path: 'C:\\Users\\Omega\\Report.txt',
-      modifiedUnixSeconds: 10,
-      sizeBytes: 20,
-      isDirectory: false,
-      priority: 'visible' as const,
-      order: 0,
-    }
-    const callbackCount = callbacks.length
+    const requestedBeforeBatch = frames.requestedCount()
+    await setVisibleThumbnailCandidate(reportThumbnailCandidate)
+
     await act(async () => {
-      await useThumbnailStore
-        .getState()
-        .setVisibleCandidates(
-          { paneId: 'left', tabId: 'thumb-tab', path: 'C:\\Users\\Omega', mode: 'thumbnails' },
-          [candidate],
-        )
+      ipc.emit('thumbnail://state', thumbnailReadyEvent(reportThumbnailCandidate))
     })
+
+    expect(useThumbnailStore.getState().getRecord(reportThumbnailCandidate)).toBeUndefined()
+    expect(frames.requestedCount()).toBe(requestedBeforeBatch + 1)
     await act(async () => {
-      ipc.emit('thumbnail://state', [
-        {
-          paneId: 'left',
-          tabId: 'thumb-tab',
-          path: 'C:\\Users\\Omega',
-          generation: 1,
-          fingerprintPath: candidate.path,
-          modifiedUnixSeconds: candidate.modifiedUnixSeconds,
-          sizeBytes: candidate.sizeBytes,
-          state: 'ready',
-          quality: 'high',
-          dataUrl: 'data:image/png;base64,AA==',
-        },
-      ])
+      frames.runRequestedSince(requestedBeforeBatch)
     })
-    expect(useThumbnailStore.getState().getRecord(candidate)).toBeUndefined()
-    expect(callbacks).toHaveLength(callbackCount + 1)
-    await act(async () => {
-      callbacks.at(-1)?.(0)
-    })
-    expect(useThumbnailStore.getState().getRecord(candidate)?.state).toBe('ready')
+    expect(useThumbnailStore.getState().getRecord(reportThumbnailCandidate)?.state).toBe('ready')
+  })
+
+  it('stops scheduling thumbnail frames once the app unmounts', async () => {
+    installListDirOverride()
+    const frames = trackAnimationFrames()
+    const { unmount } = renderApp()
+    await waitFor(() => expect(ipc.listenerCount('thumbnail://state')).toBeGreaterThan(0))
+
     unmount()
     await waitFor(() => expect(ipc.listenerCount('thumbnail://state')).toBe(0))
-    const callbackCountAfterUnmount = callbacks.length
+    const requestedAfterUnmount = frames.requestedCount()
     await act(async () => {
-      ipc.emit('thumbnail://state', [
-        {
-          paneId: 'left',
-          tabId: 'thumb-tab',
-          path: 'C:\\Users\\Omega',
-          generation: 1,
-          fingerprintPath: candidate.path,
-          modifiedUnixSeconds: candidate.modifiedUnixSeconds,
-          sizeBytes: candidate.sizeBytes,
-          state: 'ready',
-          quality: 'high',
-          dataUrl: 'data:image/png;base64,AA==',
-        },
-      ])
+      ipc.emit('thumbnail://state', thumbnailReadyEvent(reportThumbnailCandidate))
     })
-    expect(callbacks).toHaveLength(callbackCountAfterUnmount)
-    requestAnimationFrame.mockRestore()
+
+    expect(frames.requestedCount()).toBe(requestedAfterUnmount)
   })
 
   it('subscribes to folder-size status before its single initial fetch', async () => {
@@ -165,13 +188,7 @@ describe('App', () => {
     const listenersAtFetch: number[] = []
     ipc.override('folder_size_index_status', () => {
       listenersAtFetch.push(ipc.listenerCount('size://index-status'))
-      return {
-        backend: 'macIndex',
-        isAvailable: true,
-        state: 'indexing',
-        itemsScanned: 3,
-        fileNamesAvailable: true,
-      }
+      return macIndexStatus({ state: 'indexing', itemsScanned: 3 })
     })
     renderApp()
 
@@ -181,17 +198,10 @@ describe('App', () => {
     expect(listenersAtFetch).toEqual([1])
 
     act(() => {
-      ipc.emit('size://index-status', {
-        backend: 'macIndex',
-        isAvailable: true,
-        state: 'upToDate',
-        fileNamesAvailable: true,
-      })
+      ipc.emit('size://index-status', macIndexStatus())
     })
     expect(usePanesStore.getState().folderSizeIndexStatus?.state).toBe('upToDate')
-    await waitFor(() => {
-      expect(getRowInPane('Left pane', 'Documents')).toBeTruthy()
-    })
+    await waitForRowInPane(LEFT_PANE_LABEL, documents.name)
     expect(listenersAtFetch).toHaveLength(1)
   })
 
@@ -199,62 +209,33 @@ describe('App', () => {
     installListDirOverride()
     renderApp()
 
-    expect(await screen.findByLabelText('Left pane')).toBeInTheDocument()
-    expect(await screen.findByLabelText('Right pane')).toBeInTheDocument()
-    await waitFor(() => {
-      expect(getRowInPane('Left pane', 'Documents')).toBeTruthy()
-    })
-    await waitFor(() => expect(ipc.listenerCount('size://state')).toBeGreaterThan(0))
+    expect(await screen.findByLabelText(LEFT_PANE_LABEL)).toBeInTheDocument()
+    expect(await screen.findByLabelText(RIGHT_PANE_LABEL)).toBeInTheDocument()
+    await waitForRowInPane(LEFT_PANE_LABEL, documents.name)
     await waitFor(() => expect(ipc.listenerCount('size://state')).toBeGreaterThan(0))
   })
 
   it('drives the initial listing and pane navigation entirely through the v2 directory-session commands, never the v1 start_list_dir/dir://list-chunk path', async () => {
     installListDirOverride()
-    const beginDirectorySession = vi.fn((payload) => {
-      const listing = createDirResponse({
-        path: payload.path,
-        sortKey: payload.view.sortKey,
-        sortDirection: payload.view.sortDirection,
-        filter: payload.view.filter,
-        showHidden: payload.view.showHidden,
-        includeItemCounts: payload.view.includeItemCounts,
-      })
-      return {
-        paneId: payload.paneId,
-        tabId: payload.tabId,
-        path: payload.path,
-        baseline: { sessionId: 1, navigationRevision: 1, watchRevision: 0, viewRevision: 0 },
-        totalRows: listing.entries.length,
-        pageSize: 500,
-        firstPage: { pageIndex: 0, entries: listing.entries },
-      }
-    })
-    ipc.override('begin_directory_session', beginDirectorySession as never)
-    const getDirectorySessionRange = vi.fn((payload) => ({
-      baseline: payload.baseline,
-      totalRows: 0,
-      page: { pageIndex: payload.pageIndex, entries: [] },
-    }))
-    ipc.override('get_directory_session_range', getDirectorySessionRange as never)
+    const beginDirectorySession = vi.fn(sessionFromListing)
+    ipc.override('begin_directory_session', beginDirectorySession)
 
     renderApp()
 
-    await waitFor(() => {
-      expect(getRowInPane('Left pane', 'Documents')).toBeTruthy()
-    })
+    await waitForRowInPane(LEFT_PANE_LABEL, documents.name)
 
-    // Navigating a pane must also stay on the v2 path.
     await act(async () => {
-      await usePanesStore.getState().navigatePane('left', 'D:\\projects')
+      await usePanesStore.getState().navigatePane('left', PROJECTS_ROOT)
     })
 
-    expect(beginDirectorySession).toHaveBeenCalled()
+    expect(beginDirectorySession).toHaveBeenCalledWith(
+      expect.objectContaining({ paneId: 'left', path: PROJECTS_ROOT }),
+    )
   })
 
   it('toggles theme via the command bar button', async () => {
     const user = userEvent.setup()
-    const saveConfig = vi.fn((payload) => payload.config)
-    ipc.override('save_config', saveConfig)
+    const saveConfig = echoSavedConfig()
     installListDirOverride()
     renderApp()
 
@@ -277,73 +258,23 @@ describe('App', () => {
 
   it('migrates a stale F5 refresh config and keeps F5 mapped to confirmed copy between panes', async () => {
     const user = userEvent.setup()
-    const saveConfig = vi.fn((payload) => payload.config)
+    const saveConfig = echoSavedConfig()
     const startOp = vi.fn(() => 'op-1')
-    ipc.override('load_config', {
-      theme: 'dark',
-      showHiddenFiles: false,
-      dismissedEverythingBanner: false,
-      updateCheckInterval: '1d',
-      logLevel: 'info',
-      dateFormat: 'ymd',
-      showTime: false,
-      showSeconds: false,
-      relativeDates: false,
-      autoFolderSize: true,
-      autoExpandActiveQueueToasts: false,
-      favourites: [],
-      favouriteNames: {},
-      favouritesCollapsed: false,
-      indexExclusions: [],
-      indexFolders: false,
-      indexFiles: false,
-      keybindings: {
-        refresh: ['F5'],
-      },
-      columns: [
-        { key: 'name', visible: true },
-        { key: 'size', visible: true },
-        { key: 'items', visible: true },
-        { key: 'type', visible: true },
-        { key: 'modified', visible: true },
-        { key: 'created', visible: false },
-      ],
-      layout: {
-        detailsVisible: false,
-        treeWidthPx: 204,
-        favouritesHeightPx: 112,
-        paneSplit: 0.5,
-        columnWidths: {
-          name: 320,
-          size: 96,
-          items: 72,
-          type: 136,
-          modified: 128,
-          created: 128,
-        },
-        defaultPaneMode: 'dual',
-        defaultViewMode: 'details',
-        restoreSession: true,
-        zoom: '100',
-      },
-    })
-    ipc.override('save_config', saveConfig)
+    ipc.override('load_config', { ...fixtures.load_config, keybindings: { refresh: ['F5'] } })
     ipc.override('start_op', startOp)
     installListDirOverride()
     renderApp()
 
-    const leftPane = await screen.findByLabelText('Left pane')
-    await waitFor(() => {
-      expect(getRowInPane('Left pane', 'Report.txt')).toBeTruthy()
-    })
+    const leftPane = await screen.findByLabelText(LEFT_PANE_LABEL)
+    await waitForRowInPane(LEFT_PANE_LABEL, report.name)
     await waitFor(() => expect(ipc.listenerCount('icon://state')).toBeGreaterThan(0))
 
     leftPane.focus()
     await user.keyboard('{ArrowDown}{ArrowDown}{F5}')
     const copyDialog = screen.getByRole('dialog', { name: 'Confirm copy' })
     expect(copyDialog).toBeInTheDocument()
-    expect(within(copyDialog).getByText('C:\\Users\\Omega')).toBeInTheDocument()
-    expect(within(copyDialog).getByText('D:\\projects')).toBeInTheDocument()
+    expect(within(copyDialog).getByText(OMEGA_HOME)).toBeInTheDocument()
+    expect(within(copyDialog).getByText(PROJECTS_ROOT)).toBeInTheDocument()
     expect(within(copyDialog).getByText(/^Report\.txt · /)).toBeInTheDocument()
     expect(startOp).not.toHaveBeenCalled()
 
@@ -351,12 +282,12 @@ describe('App', () => {
 
     expect(startOp).toHaveBeenCalledWith({
       kind: 'copy',
-      destinationDir: 'D:\\projects',
+      destinationDir: PROJECTS_ROOT,
       items: [
         {
-          sourcePath: 'C:\\Users\\Omega\\Report.txt',
-          name: 'Report.txt',
-          sizeBytes: 2048,
+          sourcePath: report.path,
+          name: report.name,
+          sizeBytes: report.sizeBytes,
         },
       ],
     })
@@ -380,16 +311,17 @@ describe('App', () => {
     installListDirOverride()
     renderApp()
 
-    const modifiedHeader = await within(screen.getByLabelText('Left pane')).findByRole('button', {
-      name: /Modified/i,
-    })
+    const modifiedHeader = await within(screen.getByLabelText(LEFT_PANE_LABEL)).findByRole(
+      'button',
+      { name: /Modified/i },
+    )
     await user.click(modifiedHeader)
 
     await waitFor(() => {
-      const rows = within(screen.getByLabelText('Left pane'))
+      const rows = within(screen.getByLabelText(LEFT_PANE_LABEL))
         .getAllByRole('row')
         .filter((row) => row.getAttribute('data-parent-row') !== 'true')
-      expect(rows[0]).toHaveTextContent('Media')
+      expect(rows[0]).toHaveTextContent(media.name)
     })
   })
 
@@ -399,19 +331,20 @@ describe('App', () => {
     renderApp()
 
     const filter = await screen.findByRole('textbox', { name: 'Left pane filter' })
-    await user.type(filter, 'Media')
+    await user.type(filter, media.name)
 
     await waitFor(() => {
-      expect(within(screen.getByLabelText('Left pane')).getByText('Media')).toBeInTheDocument()
-      expect(
-        within(screen.getByLabelText('Left pane')).queryByText('Documents'),
-      ).not.toBeInTheDocument()
+      const leftPane = within(screen.getByLabelText(LEFT_PANE_LABEL))
+      expect(leftPane.getByText(media.name)).toBeInTheDocument()
+      expect(leftPane.queryByText(documents.name)).not.toBeInTheDocument()
     })
 
     await user.type(filter, '{Escape}')
 
     await waitFor(() => {
-      expect(within(screen.getByLabelText('Left pane')).getByText('Documents')).toBeInTheDocument()
+      expect(
+        within(screen.getByLabelText(LEFT_PANE_LABEL)).getByText(documents.name),
+      ).toBeInTheDocument()
     })
   })
 
@@ -420,8 +353,8 @@ describe('App', () => {
     installListDirOverride()
     renderApp()
 
-    const leftPane = await screen.findByLabelText('Left pane')
-    const rightPane = await screen.findByLabelText('Right pane')
+    const leftPane = await screen.findByLabelText(LEFT_PANE_LABEL)
+    const rightPane = await screen.findByLabelText(RIGHT_PANE_LABEL)
 
     leftPane.focus()
     expect(usePanesStore.getState().activePaneId).toBe('left')
@@ -440,33 +373,25 @@ describe('App', () => {
     installListDirOverride()
     renderApp()
 
-    const leftPane = await screen.findByLabelText('Left pane')
-    await waitFor(() => {
-      expect(getRowInPane('Left pane', 'Documents')).toBeTruthy()
-    })
+    const leftPane = await screen.findByLabelText(LEFT_PANE_LABEL)
+    await waitForRowInPane(LEFT_PANE_LABEL, documents.name)
 
     const startPath = usePanesStore.getState().panes.left.path
     leftPane.focus()
-    await user.keyboard('{Enter}') // open the focused Documents folder
+    await user.keyboard('{Enter}')
 
     await waitFor(() => {
-      expect(usePanesStore.getState().panes.left.path).toBe('C:\\Users\\Omega\\Documents')
+      expect(usePanesStore.getState().panes.left.path).toBe(DOCUMENTS_PATH)
     })
 
-    // Button 3 = browser "back".
-    act(() => {
-      window.dispatchEvent(new MouseEvent('mouseup', { button: 3 }))
-    })
+    dispatchMouseUp(BACK_MOUSE_BUTTON)
     await waitFor(() => {
       expect(usePanesStore.getState().panes.left.path).toBe(startPath)
     })
 
-    // Button 4 = browser "forward".
-    act(() => {
-      window.dispatchEvent(new MouseEvent('mouseup', { button: 4 }))
-    })
+    dispatchMouseUp(FORWARD_MOUSE_BUTTON)
     await waitFor(() => {
-      expect(usePanesStore.getState().panes.left.path).toBe('C:\\Users\\Omega\\Documents')
+      expect(usePanesStore.getState().panes.left.path).toBe(DOCUMENTS_PATH)
     })
   })
 
@@ -474,14 +399,10 @@ describe('App', () => {
     installListDirOverride()
     renderApp()
 
-    await waitFor(() => {
-      expect(getRowInPane('Left pane', 'Documents')).toBeTruthy()
-    })
+    await waitForRowInPane(LEFT_PANE_LABEL, documents.name)
     const startPath = usePanesStore.getState().panes.left.path
 
-    act(() => {
-      window.dispatchEvent(new MouseEvent('mouseup', { button: 1 }))
-    })
+    dispatchMouseUp(MIDDLE_MOUSE_BUTTON)
 
     expect(usePanesStore.getState().panes.left.path).toBe(startPath)
   })
@@ -491,104 +412,68 @@ describe('App', () => {
     installListDirOverride()
     renderApp()
 
-    await waitFor(() => {
-      expect(getRowInPane('Left pane', 'Documents')).toBeTruthy()
-    })
-    const documents = getRowInPane('Left pane', 'Documents')
-    const media = getRowInPane('Left pane', 'Media')
-    const report = getRowInPane('Left pane', 'Report.txt')
+    await waitForRowInPane(LEFT_PANE_LABEL, documents.name)
+    const documentsRow = requireRowInPane(LEFT_PANE_LABEL, documents.name)
+    const mediaRow = requireRowInPane(LEFT_PANE_LABEL, media.name)
+    const reportRow = requireRowInPane(LEFT_PANE_LABEL, report.name)
 
-    if (!documents || !media || !report) {
-      throw new Error('Rows not found')
-    }
-
-    await user.click(documents)
+    await user.click(documentsRow)
     await user.keyboard('[ControlLeft>]')
-    await user.click(media)
+    await user.click(mediaRow)
     await user.keyboard('[/ControlLeft]')
     await user.keyboard('[ShiftLeft>]')
-    await user.click(report)
+    await user.click(reportRow)
     await user.keyboard('[/ShiftLeft]')
 
-    expect(media.className).toContain('bg-light-tint dark:bg-dark-tint')
-    expect(report.className).toContain('bg-light-tint dark:bg-dark-tint')
+    expect(mediaRow.className).toContain(SELECTED_ROW_CLASSES)
+    expect(reportRow.className).toContain(SELECTED_ROW_CLASSES)
   })
 
   it('renders batched size state updates from the shared IPC event channel', async () => {
     installListDirOverride()
-    const callbacks: FrameRequestCallback[] = []
-    const requestAnimationFrame = vi
-      .spyOn(window, 'requestAnimationFrame')
-      .mockImplementation((callback) => {
-        callbacks.push(callback)
-        return callbacks.length
-      })
+    const frames = trackAnimationFrames()
     renderApp()
 
-    await waitFor(() => {
-      expect(getRowInPane('Left pane', 'Documents')).toBeTruthy()
-    })
+    await waitForRowInPane(LEFT_PANE_LABEL, documents.name)
 
-    const callbackCount = callbacks.length
+    const requestedBeforeBatch = frames.requestedCount()
     act(() => {
       ipc.emit('size://state', [
-        {
-          path: 'C:\\Users\\Omega\\Documents',
-          state: 'calculating',
-          source: 'everything',
-          sizeBytes: null,
-        },
-        {
-          path: 'C:\\Users\\Omega\\Documents',
-          state: 'ready',
-          source: 'everything',
-          sizeBytes: 4096,
-        },
+        { path: DOCUMENTS_PATH, state: 'calculating', source: 'everything', sizeBytes: null },
+        { path: DOCUMENTS_PATH, state: 'ready', source: 'everything', sizeBytes: 4096 },
       ])
     })
     await act(async () => {
-      callbacks.slice(callbackCount).forEach((callback) => callback(0))
+      frames.runRequestedSince(requestedBeforeBatch)
     })
 
-    await waitFor(() => {
-      expect(getRowInPane('Left pane', '4.0 KB')).toBeTruthy()
-    })
-    requestAnimationFrame.mockRestore()
+    await waitForRowInPane(LEFT_PANE_LABEL, '4.0 KB')
   })
 
   it('applies a batched icon://state event, patching every matched entry from one array payload', async () => {
     installListDirOverride()
-    const callbacks: FrameRequestCallback[] = []
-    const requestAnimationFrame = vi
-      .spyOn(window, 'requestAnimationFrame')
-      .mockImplementation((callback) => {
-        callbacks.push(callback)
-        return callbacks.length
-      })
+    const frames = trackAnimationFrames()
     renderApp()
 
     await waitFor(() => {
-      expect(getRowInPane('Left pane', 'Documents')).toBeTruthy()
-      expect(getRowInPane('Left pane', 'Report.txt')).toBeTruthy()
+      expect(getRowInPane(LEFT_PANE_LABEL, documents.name)).toBeTruthy()
+      expect(getRowInPane(LEFT_PANE_LABEL, report.name)).toBeTruthy()
     })
     await waitFor(() => expect(ipc.listenerCount('icon://state')).toBeGreaterThan(0))
 
-    const callbackCount = callbacks.length
+    const requestedBeforeBatch = frames.requestedCount()
     act(() => {
-      ipc.emit('icon://state', [
-        { path: 'C:\\Users\\Omega\\Report.txt', iconDataUrl: 'data:image/png;base64,report-icon' },
-      ])
+      ipc.emit('icon://state', [{ path: report.path, iconDataUrl: REPORT_ICON_DATA_URL }])
     })
     await act(async () => {
-      callbacks.slice(callbackCount).forEach((callback) => callback(0))
+      frames.runRequestedSince(requestedBeforeBatch)
     })
 
     await waitFor(() => {
-      const row = getRowInPane('Left pane', 'Report.txt')
-      const img = row?.querySelector('img[src="data:image/png;base64,report-icon"]')
-      expect(img).toBeTruthy()
+      const row = getRowInPane(LEFT_PANE_LABEL, report.name)
+      const icon = row?.querySelector(`img[src="${REPORT_ICON_DATA_URL}"]`)
+      expect(icon).toBeTruthy()
     })
-    requestAnimationFrame.mockRestore()
   })
 
   it('updates the tree when mounted volumes are added or removed', async () => {
@@ -605,22 +490,8 @@ describe('App', () => {
     act(() => {
       ipc.emit('volumes://changed', {
         volumes: [
-          {
-            mountRoot: 'C:\\',
-            label: 'Windows',
-            totalBytes: 1_000_000_000,
-            freeBytes: 500_000_000,
-            isNetwork: false,
-            isRemovable: false,
-          },
-          {
-            mountRoot: 'Y:\\',
-            label: 'Archive',
-            totalBytes: 750_000_000,
-            freeBytes: 300_000_000,
-            isNetwork: true,
-            isRemovable: false,
-          },
+          volumeInfo(),
+          volumeInfo({ mountRoot: 'Y:\\', label: 'Archive', isNetwork: true }),
         ],
       })
     })
@@ -634,48 +505,33 @@ describe('App', () => {
   })
 
   it('stitches a second v2 range page onto the initial listing (v2 seekable session)', async () => {
-    ipc.override('set_tab_watch', () => undefined)
-    ipc.override('list_tree_children', (payload) => ({ path: payload.path, children: [] }))
-    // Left pane's session begin returns a full first page (500 rows); one
-    // more row lives on page 1 and is fetched (and stitched in) via
-    // `get_directory_session_range` before the pane finishes loading — the
-    // live-app equivalent of the old v1 "streamed remainder arrives after the
-    // initial partial listing" case.
-    const pageOneFiller = Array.from({ length: 498 }, (_, index) => ({
-      ...media,
-      id: `filler-${index}`,
-      name: `Filler-${index}`,
-      path: `C:\\Users\\Omega\\Filler-${index}`,
-    }))
-    ipc.override('begin_directory_session', (payload) => ({
-      paneId: payload.paneId,
-      tabId: payload.tabId,
-      path: payload.path,
-      baseline: { sessionId: 42, navigationRevision: 42, watchRevision: 0, viewRevision: 0 },
-      totalRows: payload.path === 'C:\\Users\\Omega' ? 501 : 0,
-      pageSize: 500,
-      firstPage: {
-        pageIndex: 0,
-        entries: payload.path === 'C:\\Users\\Omega' ? [documents, media, ...pageOneFiller] : [],
-      },
-    }))
-    ipc.override('get_directory_session_range', (payload) => ({
-      baseline: payload.baseline,
-      totalRows: 501,
-      page: { pageIndex: payload.pageIndex, entries: [report] },
+    ipc.override('list_tree_children', (request) => ({ path: request.path, children: [] }))
+    ipc.override('begin_directory_session', (request) =>
+      beginSessionResponse({
+        paneId: request.paneId,
+        tabId: request.tabId,
+        path: request.path,
+        baseline: sessionBaseline({
+          sessionId: STITCHED_SESSION_ID,
+          navigationRevision: STITCHED_SESSION_ID,
+        }),
+        ...stitchedListingFor(request.path),
+      }),
+    )
+    ipc.override('get_directory_session_range', (request) => ({
+      baseline: request.baseline,
+      totalRows: SESSION_PAGE_SIZE + 1,
+      page: { pageIndex: request.pageIndex, entries: [report] },
     }))
     renderApp()
 
     await waitFor(() => {
-      expect(getRowInPane('Left pane', 'Documents')).toBeTruthy()
-      expect(getRowInPane('Left pane', 'Media')).toBeTruthy()
+      expect(getRowInPane(LEFT_PANE_LABEL, documents.name)).toBeTruthy()
+      expect(getRowInPane(LEFT_PANE_LABEL, media.name)).toBeTruthy()
     })
-    // Row 500 ("Report.txt", the sole row on the second v2 page) is well
-    // below the virtualized viewport, so it is asserted against the store's
-    // materialized listing rather than a rendered DOM row.
     await waitFor(() => {
       expect(
-        usePanesStore.getState().panes.left.entries.some((entry) => entry.name === 'Report.txt'),
+        usePanesStore.getState().panes.left.entries.some((entry) => entry.name === report.name),
       ).toBe(true)
     })
   })
@@ -687,9 +543,7 @@ describe('App', () => {
     ipc.override('resolve_conflict', resolveSpy)
     renderApp()
 
-    await waitFor(() => {
-      expect(getRowInPane('Left pane', 'Documents')).toBeTruthy()
-    })
+    await waitForRowInPane(LEFT_PANE_LABEL, documents.name)
 
     act(() => {
       useQueueStore.setState({
@@ -706,8 +560,8 @@ describe('App', () => {
     })
 
     const dialog = await screen.findByRole('dialog', { name: 'Resolve file conflict' })
-    expect(screen.getByLabelText('Left pane')).not.toContainElement(dialog)
-    expect(screen.getByLabelText('Right pane')).not.toContainElement(dialog)
+    expect(screen.getByLabelText(LEFT_PANE_LABEL)).not.toContainElement(dialog)
+    expect(screen.getByLabelText(RIGHT_PANE_LABEL)).not.toContainElement(dialog)
 
     await user.keyboard('{Enter}')
     expect(resolveSpy).toHaveBeenCalled()

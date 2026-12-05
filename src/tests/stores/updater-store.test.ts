@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AppUpdate } from '@/lib/updater'
 import { useConfigStore } from '@/stores/config-store'
 import {
   IDLE_OUTCOME,
@@ -9,32 +8,17 @@ import {
   withUpdaterStatus,
 } from '@/stores/updater-store'
 import type { UpdateMetadataFixture } from '@/tests/fixtures'
+import { CURRENT_APP_VERSION, NEXT_APP_VERSION } from '@/tests/utils/fixture-constants'
+import {
+  appUpdate,
+  AVAILABLE_UPDATE_SUMMARY,
+  UPDATE_NOTES,
+  UPDATE_RELEASE_DATE,
+  updateMetadata,
+} from '@/tests/utils/update-fixtures'
 import { ipc } from '@/tests/ipc-mock'
 
 const WINDOWS_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'
-
-function fakeUpdate(overrides: Partial<AppUpdate> = {}): AppUpdate {
-  return {
-    currentVersion: '0.1.0',
-    version: '0.2.0',
-    body: 'Fixes',
-    date: '2026-06-24',
-    downloadAndInstall: vi.fn(() => Promise.resolve()),
-    ...overrides,
-  }
-}
-
-function updateMetadata(overrides: Partial<UpdateMetadataFixture> = {}): UpdateMetadataFixture {
-  return {
-    rid: 1,
-    currentVersion: '0.1.0',
-    version: '0.2.0',
-    body: 'Fixes',
-    date: '2026-06-24',
-    rawJson: {},
-    ...overrides,
-  }
-}
 
 function serveUpdateCheck(metadata: UpdateMetadataFixture | null) {
   const check = vi.fn(() => metadata)
@@ -77,8 +61,14 @@ describe('updater-store', () => {
 
     const state = useUpdaterStore.getState().outcome
     expect(state.status).toBe('available')
-    expect(state.update).toMatchObject({ version: '0.2.0', currentVersion: '0.1.0' })
-    expect(state.summary).toMatchObject({ version: '0.2.0', currentVersion: '0.1.0' })
+    expect(state.update).toMatchObject({
+      version: NEXT_APP_VERSION,
+      currentVersion: CURRENT_APP_VERSION,
+    })
+    expect(state.summary).toMatchObject({
+      version: NEXT_APP_VERSION,
+      currentVersion: CURRENT_APP_VERSION,
+    })
   })
 
   it('reports up to date on a manual check then settles back to idle', async () => {
@@ -99,8 +89,8 @@ describe('updater-store', () => {
   })
 
   it('clears an already-surfaced update when a background check returns null', async () => {
-    const update = fakeUpdate()
-    useUpdaterStore.getState().setAvailable(update, { currentVersion: '0.1.0', version: '0.2.0' })
+    const update = appUpdate()
+    useUpdaterStore.getState().setAvailable(update, AVAILABLE_UPDATE_SUMMARY)
     serveUpdateCheck(null)
 
     await useUpdaterStore.getState().checkForUpdate(false)
@@ -112,8 +102,8 @@ describe('updater-store', () => {
   })
 
   it('clears an already-surfaced update on a manual recheck when nothing is available', async () => {
-    const update = fakeUpdate()
-    useUpdaterStore.getState().setAvailable(update, { currentVersion: '0.1.0', version: '0.2.0' })
+    const update = appUpdate()
+    useUpdaterStore.getState().setAvailable(update, AVAILABLE_UPDATE_SUMMARY)
     serveUpdateCheck(null)
 
     await useUpdaterStore.getState().checkForUpdate(true)
@@ -144,11 +134,9 @@ describe('updater-store', () => {
   })
 
   it('rechecks and installs the latest available update', async () => {
-    const cachedUpdate = fakeUpdate()
+    const cachedUpdate = appUpdate()
     const latestRid = 7
-    useUpdaterStore
-      .getState()
-      .setAvailable(cachedUpdate, { currentVersion: '0.1.0', version: '0.2.0' })
+    useUpdaterStore.getState().setAvailable(cachedUpdate, AVAILABLE_UPDATE_SUMMARY)
     serveUpdateCheck(updateMetadata({ rid: latestRid, version: '0.3.0' }))
     const install = recordInstalls()
 
@@ -157,14 +145,19 @@ describe('updater-store', () => {
     expect(cachedUpdate.downloadAndInstall).not.toHaveBeenCalled()
     expect(useUpdaterStore.getState().outcome).toMatchObject({
       update: { version: '0.3.0' },
-      summary: { currentVersion: '0.1.0', version: '0.3.0', notes: 'Fixes', date: '2026-06-24' },
+      summary: {
+        currentVersion: CURRENT_APP_VERSION,
+        version: '0.3.0',
+        notes: UPDATE_NOTES,
+        date: UPDATE_RELEASE_DATE,
+      },
       status: 'installing',
     })
   })
 
   it('reports an install failure after rechecking', async () => {
-    const update = fakeUpdate()
-    useUpdaterStore.getState().setAvailable(update, { currentVersion: '0.1.0', version: '0.2.0' })
+    const update = appUpdate()
+    useUpdaterStore.getState().setAvailable(update, AVAILABLE_UPDATE_SUMMARY)
     serveUpdateCheck(updateMetadata())
     ipc.overridePlugin('plugin:updater|download_and_install', () => {
       throw new Error('disk full')
@@ -176,8 +169,8 @@ describe('updater-store', () => {
   })
 
   it('drops a stale banner when install-time recheck finds nothing newer to install', async () => {
-    const update = fakeUpdate()
-    useUpdaterStore.getState().setAvailable(update, { currentVersion: '0.1.0', version: '0.2.0' })
+    const update = appUpdate()
+    useUpdaterStore.getState().setAvailable(update, AVAILABLE_UPDATE_SUMMARY)
     serveUpdateCheck(null)
     const install = recordInstalls()
 
@@ -240,11 +233,11 @@ describe('updater-store', () => {
   })
 
   it('builds updater outcomes with named constructors', () => {
-    const update = fakeUpdate()
-    const summary = { currentVersion: '0.1.0', version: '0.2.0' }
+    const update = appUpdate()
+    const summary = AVAILABLE_UPDATE_SUMMARY
     expect(availableOutcome(update, summary)).toEqual({
-      update,
-      summary,
+      update: update,
+      summary: summary,
       status: 'available',
       error: null,
     })
@@ -254,7 +247,7 @@ describe('updater-store', () => {
       error: 'offline',
     })
     expect(withUpdaterStatus(availableOutcome(update, summary), 'installing')).toMatchObject({
-      update,
+      update: update,
       status: 'installing',
       error: null,
     })

@@ -18,7 +18,8 @@ import {
 } from '@/stores/panes/item-counts'
 import type { PaneState } from '@/stores/panes/pane-state'
 import { TRASH_PATH } from '@/lib/trash'
-import { directoryEntry, fileEntry, panesDataWithLeft, paneWith } from './pane-fixtures'
+import { directoryEntry, fileEntry } from '@/tests/utils/entry-fixtures'
+import { panesDataWithLeft, paneWith } from './pane-fixtures'
 
 const TAB_ID = 'left-tab-1'
 const LISTED: Partial<PaneState> = {

@@ -8,7 +8,8 @@ import {
   sortSpecFor,
   trashSortedPanes,
 } from '@/stores/panes/entry-sort'
-import { directoryEntry, fileEntry, paneWith, panesDataWithLeft } from './pane-fixtures'
+import { directoryEntry, fileEntry } from '@/tests/utils/entry-fixtures'
+import { paneWith, panesDataWithLeft } from './pane-fixtures'
 
 function paths(entries: { path: string }[]) {
   return entries.map((entry) => entry.path)
