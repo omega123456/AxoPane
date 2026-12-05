@@ -409,6 +409,11 @@ impl Harness {
     }
 }
 
+fn is_settled_update_for(update: &SizeUpdate, path: &str) -> bool {
+    let is_for_path = update.path == path;
+    is_for_path && update.state != SizeStateKind::Calculating
+}
+
 pub fn terminal(updates: &Updates, path: &str) -> SizeUpdate {
     let mut found = None;
     wait_until(WAIT_TIMEOUT, &format!("terminal update for {path}"), || {
@@ -417,7 +422,7 @@ pub fn terminal(updates: &Updates, path: &str) -> SizeUpdate {
             .unwrap()
             .iter()
             .rev()
-            .find(|update| update.path == path && update.state != SizeStateKind::Calculating)
+            .find(|update| is_settled_update_for(update, path))
             .cloned();
         found.is_some()
     });
@@ -543,6 +548,22 @@ pub fn scan_and_save(index: &mut Harness) {
     wait_for_the_base(index);
 }
 
+fn entered_indexing(state: IndexState, previous_state: IndexState) -> bool {
+    let is_indexing = state == IndexState::Indexing;
+    let was_indexing = previous_state == IndexState::Indexing;
+    is_indexing && !was_indexing
+}
+
+pub fn is_up_to_date_after_runs(index: &Harness, expected_runs: usize) -> bool {
+    let has_expected_runs = indexing_runs(index) == expected_runs;
+    has_expected_runs && index.state() == IndexState::UpToDate
+}
+
+pub fn is_up_to_date_after_a_run(index: &Harness) -> bool {
+    let has_run = indexing_runs(index) > 0;
+    has_run && index.state() == IndexState::UpToDate
+}
+
 pub fn indexing_runs(index: &Harness) -> usize {
     let statuses = index.statuses.lock().unwrap();
     let previous =
@@ -550,9 +571,7 @@ pub fn indexing_runs(index: &Harness) -> usize {
     statuses
         .iter()
         .zip(previous)
-        .filter(|(status, before)| {
-            status.state == IndexState::Indexing && *before != IndexState::Indexing
-        })
+        .filter(|(status, before)| entered_indexing(status.state, *before))
         .count()
 }
 

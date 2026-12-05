@@ -2,20 +2,26 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
-use axopane_lib::size::IndexState;
 use axopane_lib::size::index::names::file::spill_path;
 use axopane_lib::size::index::names::{FileNameStore, NamesCounters};
 use axopane_lib::size::index::persist::{self, ChangeFlags, SegmentRef, Snapshot, temp_path};
 use axopane_lib::size::index::platform::RawEvent;
 use axopane_lib::size::index::segment::SegmentPaths;
+use axopane_lib::size::{FolderSizeIndexStatus, IndexState};
 
 use crate::common::segment::{SEGMENT_HEADER_BYTES, corrupt_byte_at};
 use crate::common::size_index::{
     Harness, barrier, base_segment, blur, create_more_folders_than_a_small_overlay_holds,
-    files_on_disk, indexed_names, indexing_runs, owned, paths_of, read, saved, scan_and_save,
-    sorted_strings, wait_for_the_base,
+    files_on_disk, indexed_names, indexing_runs, is_up_to_date_after_a_run,
+    is_up_to_date_after_runs, owned, paths_of, read, saved, scan_and_save, sorted_strings,
+    wait_for_the_base,
 };
 use crate::common::wait::{WAIT_TIMEOUT, wait_until};
+
+fn is_indexing_without_names(status: &FolderSizeIndexStatus) -> bool {
+    let is_indexing = status.state == IndexState::Indexing;
+    is_indexing && !status.file_names_available
+}
 
 fn names_available(index: &Harness) -> bool {
     index
@@ -45,7 +51,7 @@ fn wait_for_a_new_base(index: &Harness, previous: SegmentRef) {
 fn relaunch_counting_rescans(index: &mut Harness) -> usize {
     index.relaunch();
     wait_until(WAIT_TIMEOUT, "rescan finished", || {
-        indexing_runs(index) > 0 && index.state() == IndexState::UpToDate
+        is_up_to_date_after_a_run(index)
     });
     indexing_runs(index)
 }
@@ -209,9 +215,7 @@ fn a_block_that_fails_to_decode_disables_names_and_rescans_once() {
     assert!(failed);
     wait_until(WAIT_TIMEOUT, "names unavailable while rescanning", || {
         let statuses = index.statuses.lock().unwrap();
-        statuses
-            .iter()
-            .any(|status| status.state == IndexState::Indexing && !status.file_names_available)
+        statuses.iter().any(is_indexing_without_names)
     });
     assert!(!names_available(&index));
 
@@ -241,7 +245,7 @@ fn a_compaction_that_needs_a_corrupt_block_rescans_once() {
         .add_index_exclusions(&[index.path("s")])
         .expect("index attached");
     wait_until(WAIT_TIMEOUT, "rescan", || {
-        indexing_runs(&index) == 1 && index.state() == IndexState::UpToDate
+        is_up_to_date_after_runs(&index, 1)
     });
     wait_until(WAIT_TIMEOUT, "names rebuilt", || names_available(&index));
     assert_eq!(indexed_names(&index, "a"), owned(&["a.bin", "more.txt"]));

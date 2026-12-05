@@ -13,8 +13,10 @@ fn parts(root: &str, components: &[&'static str]) -> PathParts<'static> {
 fn separators_follow_the_style() {
     assert_eq!(WIN.separator(), '\\');
     assert_eq!(POSIX.separator(), '/');
-    assert!(WIN.is_separator('\\') && WIN.is_separator('/'));
-    assert!(POSIX.is_separator('/') && !POSIX.is_separator('\\'));
+    assert!(WIN.is_separator('\\'));
+    assert!(WIN.is_separator('/'));
+    assert!(POSIX.is_separator('/'));
+    assert!(!POSIX.is_separator('\\'));
 }
 
 #[test]

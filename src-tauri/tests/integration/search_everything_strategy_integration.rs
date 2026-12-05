@@ -92,18 +92,19 @@ fn paths(batch: &CandidateBatch) -> Vec<&str> {
         .collect()
 }
 
+fn invoice_results_by_pass(query: &EverythingQuery) -> Result<EverythingQueryResult, SearchError> {
+    if query.search.starts_with("startwith") {
+        return Ok(result(&[(r"C:\a\invoice.pdf", false)], 1));
+    }
+    Ok(result(
+        &[(r"C:\a\invoice.pdf", false), (r"C:\b\old invoice", true)],
+        2,
+    ))
+}
+
 #[test]
 fn passes_run_strictest_first_and_merge_without_duplicates() {
-    let source = Source::new(|query| {
-        Ok(if query.search.starts_with("startwith") {
-            result(&[(r"C:\a\invoice.pdf", false)], 1)
-        } else {
-            result(
-                &[(r"C:\a\invoice.pdf", false), (r"C:\b\old invoice", true)],
-                2,
-            )
-        })
-    });
+    let source = Source::new(invoice_results_by_pass);
     let batch = run(&source, "invoice").expect("batch");
     assert_eq!(paths(&batch), [r"C:\a\invoice.pdf", r"C:\b\old invoice"]);
     assert!(!batch.truncated);
@@ -199,28 +200,31 @@ fn backend_errors_propagate() {
     assert_eq!(run(&source, "invoice"), Err(SearchError::NotReady));
 }
 
+fn alex_results_by_parent_scope(
+    query: &EverythingQuery,
+) -> Result<EverythingQueryResult, SearchError> {
+    if query.search.contains("parent:") {
+        return Ok(result(
+            &[
+                (r"C:\Users\alex\Desktop", true),
+                (r"D:\Libraries\alex\invoice.pdf", false),
+            ],
+            2,
+        ));
+    }
+    Ok(result(
+        &[
+            (r"D:\Libraries\alex", true),
+            (r"C:\Users\alex", true),
+            (r"C:\Users\alexios", true),
+        ],
+        3,
+    ))
+}
+
 #[test]
 fn unanchored_browsing_lists_children_of_the_best_matching_folders() {
-    let source = Source::new(|query| {
-        Ok(if query.search.contains("parent:") {
-            result(
-                &[
-                    (r"C:\Users\alex\Desktop", true),
-                    (r"D:\Libraries\alex\invoice.pdf", false),
-                ],
-                2,
-            )
-        } else {
-            result(
-                &[
-                    (r"D:\Libraries\alex", true),
-                    (r"C:\Users\alex", true),
-                    (r"C:\Users\alexios", true),
-                ],
-                3,
-            )
-        })
-    });
+    let source = Source::new(alex_results_by_parent_scope);
     let batch = run(&source, "alex/").expect("batch");
     assert_eq!(
         paths(&batch),

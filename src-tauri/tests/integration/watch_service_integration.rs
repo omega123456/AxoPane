@@ -131,9 +131,13 @@ fn reconcile_emits_refresh_patch_for_missed_directory_changes() {
         .expect("refresh patch for watched path");
     assert_eq!(patch.reason, "refresh");
     assert!(patch.removed.iter().any(|path| path.ends_with("old.txt")));
-    assert!(patch.changed.iter().any(|change| {
-        change.path.ends_with("fresh") && change.entry.as_ref().is_some_and(|entry| entry.is_dir)
-    }));
+    assert!(
+        patch
+            .changed
+            .iter()
+            .filter(|change| change.path.ends_with("fresh"))
+            .any(|change| change.entry.as_ref().is_some_and(|entry| entry.is_dir))
+    );
 
     let baseline =
         tab_snapshot_for_tests(&service, &watch_target.tab_id).expect("tab baseline refreshed");

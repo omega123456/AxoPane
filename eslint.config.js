@@ -67,55 +67,22 @@ export const TEST_DATA_FILES = [
   'src/tests/playwright-fixtures/**',
 ]
 
-const HARNESS_AND_ROOT_TEST_FILES = [
-  'src/tests/ipc-mock.ts',
-  'src/tests/fixtures.ts',
-  'src/tests/setup.ts',
-  'src/tests/element-width.ts',
-  'src/tests/utils/**/*.{ts,tsx}',
-  'src/tests/App.test.tsx',
-  'src/tests/Navigation.test.tsx',
-  'src/tests/scripts/**/*.ts',
-]
-
-const STORE_TEST_FILES = ['src/tests/stores/**/*.ts']
-
-const HARNESS_AND_STORE_TEST_FILES = [...HARNESS_AND_ROOT_TEST_FILES, ...STORE_TEST_FILES]
-
-const COMPONENT_LIB_AND_E2E_TEST_FILES = [
-  'src/tests/components/**/*.{ts,tsx}',
-  'src/tests/lib/**/*.{ts,tsx}',
-  'src/tests/playwright-fixtures/**/*.ts',
-  'e2e/**/*.ts',
-]
-
-const HELPER_ADOPTED_TEST_FILES = [
-  ...HARNESS_AND_STORE_TEST_FILES,
-  ...COMPONENT_LIB_AND_E2E_TEST_FILES,
-]
-
 export const TEST_CONFORMANCE_RULE_SCOPES = [
-  { files: HELPER_ADOPTED_TEST_FILES, rules: NAMED_CONDITIONS_RULE },
+  { files: TEST_FILES, rules: NAMED_CONDITIONS_RULE },
   { files: TEST_FILES, rules: ID_LENGTH_RULE },
-  { files: [], rules: COMPLEXITY_RULE },
-  { files: HELPER_ADOPTED_TEST_FILES, rules: MAX_PARAMS_RULE },
-  { files: [], rules: MAX_DEPTH_RULE },
+  { files: TEST_FILES, rules: COMPLEXITY_RULE },
+  { files: TEST_FILES, rules: MAX_PARAMS_RULE },
+  { files: TEST_FILES, rules: MAX_DEPTH_RULE },
   { files: TEST_FILES, rules: TEST_FUNCTION_LENGTH_RULE },
   { files: TEST_FILES, rules: FILE_LENGTH_RULE },
-  { files: [], rules: NESTED_TERNARY_RULE },
-  { files: [], rules: ELSE_RULE },
+  { files: TEST_FILES, rules: NESTED_TERNARY_RULE },
+  { files: TEST_FILES, rules: ELSE_RULE },
   { files: TEST_FILES, ignores: TEST_DATA_FILES, rules: MAGIC_NUMBERS_RULE },
   { files: TEST_FILES, rules: COUNT_ONLY_ASSERTIONS_RULE },
   { files: TEST_FILES, rules: OBJECT_SHORTHAND_RULE },
   { files: TEST_FILES, rules: NON_NULL_ASSERTION_RULE },
   { files: TEST_FILES, rules: UNNECESSARY_TYPE_ASSERTION_RULE },
 ]
-
-function hasFiles(ruleScope) {
-  return ruleScope.files.length > 0
-}
-
-const enabledTestConformanceRuleScopes = TEST_CONFORMANCE_RULE_SCOPES.filter(hasFiles)
 
 export default tseslint.config(
   {
@@ -199,5 +166,5 @@ export default tseslint.config(
       },
     },
   },
-  ...enabledTestConformanceRuleScopes,
+  ...TEST_CONFORMANCE_RULE_SCOPES,
 )

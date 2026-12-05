@@ -182,7 +182,8 @@ fn a_graft_replaces_a_mapped_subtree_and_answers_like_the_heap_tree() {
     }
     assert_eq!(fixture.total("a/old"), None, "the old subtree is gone");
     assert_eq!(fixture.mapped.node_count(), heap.node_count());
-    assert!(fixture.mapped.is_dirty() && fixture.mapped.structure_changed());
+    assert!(fixture.mapped.is_dirty());
+    assert!(fixture.mapped.structure_changed());
     assert!(!fixture.mapped.take_removed_ranges().is_empty());
 }
 

@@ -1,16 +1,12 @@
 use axopane_lib::ipc::commands;
 use axopane_lib::ipc::types::EjectVolumeRequest;
 
+use crate::common::platform::FIXTURE_REMOVABLE_ROOT;
+
 #[test]
 fn eject_volume_is_unsupported_under_test_utils_for_a_removable_fixture() {
-    let removable_mount_root = if cfg!(windows) {
-        "D:\\".to_string()
-    } else {
-        "/Volumes/Untitled".to_string()
-    };
-
     let status = commands::eject_volume(EjectVolumeRequest {
-        mount_root: removable_mount_root,
+        mount_root: FIXTURE_REMOVABLE_ROOT.to_string(),
     })
     .expect("eject volume");
 

@@ -46,6 +46,11 @@ fn saves_file_names(index: &Harness) -> bool {
     saved_file_names_flag(index).expect("saved manifest")
 }
 
+fn file_names_indexed(index: &Harness) -> bool {
+    let names_available = status(index).file_names_available;
+    names_available && index.state() == IndexState::UpToDate
+}
+
 fn status(index: &Harness) -> FolderSizeIndexStatus {
     index.service().folder_size_index_status()
 }
@@ -170,7 +175,7 @@ fn turning_the_file_index_on_rescans_and_saves_the_file_names() {
 
     restart_with_scope(&index, IndexScope::FoldersAndFiles);
     wait_until(WAIT_TIMEOUT, "file names indexed", || {
-        status(&index).file_names_available && index.state() == IndexState::UpToDate
+        file_names_indexed(&index)
     });
 
     assert!(index.opened(""), "a full rescan collects the names");

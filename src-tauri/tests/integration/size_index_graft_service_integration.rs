@@ -4,17 +4,22 @@ use std::path::Path;
 use std::sync::atomic::Ordering;
 
 use axopane_lib::size::index::HEAP_BATCH_RECORDS;
-use axopane_lib::size::index::persist::{self, ChangeFlags};
+use axopane_lib::size::index::persist::{self, ChangeFlags, Snapshot};
 use axopane_lib::size::{IndexState, RequestMode, SizeStateKind};
 
 use crate::common::size_index::{
     Harness, LOW_POWER, NORMAL_POWER, barrier, base_segment, blur,
     create_more_folders_than_a_small_overlay_holds, files_on_disk, fresh_total, indexed_names,
-    indexing_runs, owned, saved, scan_and_save, terminal,
+    indexing_runs, is_up_to_date_after_runs, owned, saved, scan_and_save, terminal,
 };
 use crate::common::wait::{WAIT_TIMEOUT, wait_until};
 
 const SPILL_EVERY_SECOND_FOLDER: usize = 1;
+
+fn saved_a_base_mid_scan(snapshot: &Snapshot) -> bool {
+    let has_base = !snapshot.segments.is_empty();
+    snapshot.meta.full_scan_running && has_base
+}
 const EVENT_ID: u64 = 500;
 const MORE_EVENTS_THAN_A_WALK_LOGS: usize = 1_100;
 const READ_ONLY: u32 = 0o555;
@@ -197,7 +202,7 @@ fn a_quit_mid_scan_resumes_only_the_unscanned_subtrees() {
     index.signal_power(NORMAL_POWER);
     index.finish_replay();
     wait_until(WAIT_TIMEOUT, "the resumed scan finished", || {
-        indexing_runs(&index) == 1 && index.state() == IndexState::UpToDate
+        is_up_to_date_after_runs(&index, 1)
     });
 
     assert!(!index.opened(""), "the top levels are not listed again");
@@ -294,9 +299,7 @@ fn a_full_overlay_is_compacted_while_the_scan_is_still_running() {
     });
 
     wait_until(WAIT_TIMEOUT, "a compaction saved a base mid-scan", || {
-        persist::load(&index.snapshot).is_some_and(|snapshot| {
-            snapshot.meta.full_scan_running && !snapshot.segments.is_empty()
-        })
+        persist::load(&index.snapshot).is_some_and(|snapshot| saved_a_base_mid_scan(&snapshot))
     });
     index.blocker.release(&index.path("a/b/c"));
     index.wait_state(IndexState::UpToDate);

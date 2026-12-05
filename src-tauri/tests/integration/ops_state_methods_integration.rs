@@ -17,17 +17,26 @@ use crate::common::fs_fixtures::TempTree;
 use crate::common::ops::{WorkerHarness, item, op_state, skip_decision, volume};
 use crate::common::wait::{WAIT_TIMEOUT, wait_until};
 
+#[cfg(windows)]
+const SOURCE_DIR: &str = "C:\\src";
+#[cfg(not(windows))]
+const SOURCE_DIR: &str = "/src";
+
+#[cfg(windows)]
+const SOURCE_FILE: &str = "C:\\src\\alpha.txt";
+#[cfg(not(windows))]
+const SOURCE_FILE: &str = "/src/alpha.txt";
+
+const MANIFEST_REGULAR_FILE_COUNT: usize = 2;
+#[cfg(unix)]
+const MANIFEST_SYMLINK_COUNT: usize = 1;
+#[cfg(not(unix))]
+const MANIFEST_SYMLINK_COUNT: usize = 0;
+
 fn state() -> OpState {
     OpState {
         destination_dir: PathBuf::from("dest"),
-        items: vec![item(
-            if cfg!(windows) {
-                "C:\\src\\alpha.txt"
-            } else {
-                "/src/alpha.txt"
-            },
-            "alpha.txt",
-        )],
+        items: vec![item(SOURCE_FILE, "alpha.txt")],
         volumes: HashSet::from(["c:".to_string()]),
         total_items: 1,
         total_bytes: 100,
@@ -216,10 +225,7 @@ fn op_state_helpers_report_progress_snapshot_and_terminal_status() {
     let mut operation_state = state();
     let progress = operation_state.progress();
     assert_eq!(progress.operation_id, "op-1");
-    assert_eq!(
-        progress.source_dir,
-        if cfg!(windows) { "C:\\src" } else { "/src" }
-    );
+    assert_eq!(progress.source_dir, SOURCE_DIR);
     assert_eq!(progress.copied_bytes, 45);
     assert!(progress.progress_percent > 0.0);
 
@@ -1105,8 +1111,10 @@ fn copy_dir_recursive_populates_a_progressive_manifest_during_discovery() {
     };
     copy_dir_recursive(tree, &canonical_root, &target).expect("copy dir recursive");
 
-    let expected_files = if cfg!(unix) { 3 } else { 2 };
-    assert_eq!(manifest.entries().len(), expected_files);
+    assert_eq!(
+        manifest.entries().len(),
+        MANIFEST_REGULAR_FILE_COUNT + MANIFEST_SYMLINK_COUNT
+    );
     // 5 (a.txt) + 8 (nested/b.txt), plus the symlink's own on-disk length on
     // unix (the link records `symlink_metadata().len()`, i.e. the length of
     // the link itself rather than its target).

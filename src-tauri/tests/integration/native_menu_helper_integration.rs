@@ -2,7 +2,7 @@ use crate::common::native_menu::{FIXTURE_FOLDER, file_request};
 use axopane_lib::ipc::types::LoadNativeMenuRequest;
 use axopane_lib::native_menu::helper_entry::{dispatch_for_tests, run_framed_stdio};
 use axopane_lib::native_menu::helper_protocol::{
-    HelperOperation, HelperRequest, MAX_FRAME_BYTES, read_frame, write_frame,
+    HelperOperation, HelperRequest, HelperResult, MAX_FRAME_BYTES, read_frame, write_frame,
 };
 use axopane_lib::native_menu::helper_supervisor::{
     DISCOVERY_DEADLINE, HelperCall, HelperFailure, HelperRole, HelperSupervisor,
@@ -60,11 +60,11 @@ fn test_utils_supervisor_never_starts_a_real_shell_helper() {
 #[test]
 fn test_utils_helper_dispatch_never_reaches_native_shell_code() {
     let result = dispatch_for_tests(HelperOperation::Discover(request("safe-dispatch", "txt")));
-    assert!(matches!(
-        result,
-        axopane_lib::native_menu::helper_protocol::HelperResult::Status(status)
-            if !status.handled && status.message.as_deref() == Some("unsupported")
-    ));
+    let HelperResult::Status(status) = result else {
+        panic!("expected a status result, got {result:?}");
+    };
+    assert!(!status.handled);
+    assert_eq!(status.message.as_deref(), Some("unsupported"));
 }
 
 #[test]
@@ -82,10 +82,7 @@ fn framed_stdio_dispatches_a_safe_test_utils_response_then_accepts_eof() {
     )
     .expect("response frame");
     assert_eq!(response.request_id, 73);
-    assert!(matches!(
-        response.result,
-        axopane_lib::native_menu::helper_protocol::HelperResult::Status(_)
-    ));
+    assert!(matches!(response.result, HelperResult::Status(_)));
 }
 
 #[test]

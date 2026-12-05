@@ -46,12 +46,16 @@ fn add_file_without_an_event(index: &Harness) {
     fs::write(index.path("a/unreported.txt"), b"quiet").unwrap();
 }
 
+fn rebuild_found_the_unreported_file(index: &Harness) -> bool {
+    let found = storage(index).file_count == Some(INDEXED_FILES + 1);
+    found && index.state() == IndexState::UpToDate
+}
+
 /// Names merged by the rebuild are only seen after it published `Indexing`,
 /// so `UpToDate` afterwards means the rebuild finished.
 fn wait_for_rebuild_to_find_the_unreported_file(index: &Harness) {
     wait_until(WAIT_TIMEOUT, "rebuild finished", || {
-        let found = storage(index).file_count == Some(INDEXED_FILES + 1);
-        found && index.state() == IndexState::UpToDate
+        rebuild_found_the_unreported_file(index)
     });
 }
 

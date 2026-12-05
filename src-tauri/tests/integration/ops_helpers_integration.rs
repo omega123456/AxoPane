@@ -18,6 +18,24 @@ fn file_name_parts(stem: &str, extension: &str) -> FileNameParts {
     }
 }
 
+struct ParentDirCase {
+    file: &'static str,
+    parent: &'static str,
+}
+
+fn platform_parent_dir_case() -> ParentDirCase {
+    if cfg!(windows) {
+        return ParentDirCase {
+            file: "C:\\Users\\Omega\\report.txt",
+            parent: "C:\\Users\\Omega",
+        };
+    }
+    ParentDirCase {
+        file: "/home/omega/report.txt",
+        parent: "/home/omega",
+    }
+}
+
 #[test]
 fn path_helpers_cover_name_root_and_component_logic() {
     let mut requested = vec!["first".to_string(), "second".to_string()];
@@ -29,18 +47,12 @@ fn path_helpers_cover_name_root_and_component_logic() {
     assert_eq!(split_name(".env"), file_name_parts(".env", ""));
     assert_eq!(split_name("Makefile"), file_name_parts("Makefile", ""));
 
-    if cfg!(windows) {
-        assert_eq!(
-            parent_dir("C:\\Users\\Omega\\report.txt"),
-            "C:\\Users\\Omega"
-        );
-        assert_eq!(fallback_root("c:\\users\\omega"), "c:");
-    } else {
-        assert_eq!(parent_dir("/home/omega/report.txt"), "/home/omega");
-        assert_eq!(fallback_root("/srv/share/docs"), "/srv");
-        assert_eq!(fallback_root("/"), "/");
-    }
+    let parent_dir_case = platform_parent_dir_case();
+    assert_eq!(parent_dir(parent_dir_case.file), parent_dir_case.parent);
     assert_eq!(parent_dir("report.txt"), String::new());
+    assert_eq!(fallback_root("c:\\users\\omega"), "c:");
+    assert_eq!(fallback_root("/srv/share/docs"), "/srv");
+    assert_eq!(fallback_root("/"), "/");
 
     let normalized = normalized_components(std::path::Path::new("alpha/./beta/../gamma"));
     assert_eq!(normalized.last().expect("last component"), "gamma");
@@ -55,17 +67,19 @@ fn path_helpers_cover_name_root_and_component_logic() {
         std::path::Path::new("alpha/other"),
     ));
 
-    let volumes = if cfg!(windows) {
-        vec![volume("c:\\"), volume("c:\\users")]
-    } else {
-        vec![volume("/"), volume("/srv")]
-    };
-    let matched = if cfg!(windows) {
-        volume_root_for(std::path::Path::new("C:\\Users\\Omega\\file.txt"), &volumes)
-    } else {
-        volume_root_for(std::path::Path::new("/srv/share/file.txt"), &volumes)
-    };
-    assert!(matched.ends_with("users") || matched == "/srv");
+    let drive_volumes = vec![volume("c:\\"), volume("c:\\users")];
+    assert_eq!(
+        volume_root_for(
+            std::path::Path::new("C:\\Users\\Omega\\file.txt"),
+            &drive_volumes
+        ),
+        "c:\\users"
+    );
+    let posix_volumes = vec![volume("/"), volume("/srv")];
+    assert_eq!(
+        volume_root_for(std::path::Path::new("/srv/share/file.txt"), &posix_volumes),
+        "/srv"
+    );
 }
 
 #[test]

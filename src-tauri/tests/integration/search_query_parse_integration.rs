@@ -37,7 +37,9 @@ fn blank_and_short_queries_are_rejected() {
 #[test]
 fn a_plain_name_is_a_name_search() {
     let query = ok("report", WIN, None);
-    assert!(query.anchor.is_none() && !query.browse && query.folder_segs.is_empty());
+    assert!(query.anchor.is_none());
+    assert!(!query.browse);
+    assert!(query.folder_segs.is_empty());
     assert_eq!(name_raw(&query), Some("report"));
 }
 
@@ -61,7 +63,9 @@ fn slashes_mean_inside_with_either_separator_on_both_styles() {
 #[test]
 fn a_trailing_separator_lists_children() {
     let query = ok("users/alex/", WIN, None);
-    assert!(query.browse && query.name_seg.is_none() && query.anchor.is_none());
+    assert!(query.browse);
+    assert!(query.name_seg.is_none());
+    assert!(query.anchor.is_none());
     assert_eq!(folder_raws(&query), ["users", "alex"]);
 }
 
@@ -69,7 +73,8 @@ fn a_trailing_separator_lists_children() {
 fn roots_anchor_the_query_and_may_be_short_when_browsing() {
     let root = ok("/", POSIX, None);
     let anchor = root.anchor.as_ref().expect("anchored");
-    assert!(root.browse && anchor.components.is_empty());
+    assert!(root.browse);
+    assert!(anchor.components.is_empty());
     assert_eq!(anchor.path(POSIX), "/");
 
     let drive = ok(r"C:\Us", WIN, None);

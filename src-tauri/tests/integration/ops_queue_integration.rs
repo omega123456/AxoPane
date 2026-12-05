@@ -18,6 +18,7 @@ use crate::common::wait::{WAIT_TIMEOUT, wait_for_value, wait_until};
 
 const LARGE_FILE_BYTES: usize = 3 * 1024 * 1024;
 const LARGE_FILE_SIZE: u64 = 3 * 1024 * 1024;
+const FULL_PERCENT: f64 = 100.0;
 
 fn seed_file(path: &Path, bytes: usize) -> OpItem {
     fs::write(path, vec![0_u8; bytes]).expect("seed file");
@@ -75,6 +76,51 @@ fn pending_delete_state(id: &str, items: Vec<OpItem>) -> OpState {
             items,
         },
     )
+}
+
+fn is_completed_with_copied_bytes(progress: &OpProgress, minimum_copied_bytes: u64) -> bool {
+    let is_completed = progress.status == OpStatus::Completed;
+    is_completed && progress.copied_bytes >= minimum_copied_bytes
+}
+
+fn is_completed_with_total(progress: &OpProgress, total_bytes: u64) -> bool {
+    let is_completed = progress.status == OpStatus::Completed;
+    is_completed && progress.total_bytes == total_bytes
+}
+
+fn is_completed_at_full_percent(progress: &OpProgress) -> bool {
+    let is_completed = progress.status == OpStatus::Completed;
+    is_completed && progress.progress_percent == FULL_PERCENT
+}
+
+fn is_paused_after_items(progress: &OpProgress, completed_items: u64) -> bool {
+    let is_paused = progress.status == OpStatus::Paused;
+    is_paused && progress.completed_items == completed_items
+}
+
+fn is_active_with_total(progress: &OpProgress, total_bytes: u64) -> bool {
+    let is_active = progress.status == OpStatus::Active;
+    is_active && progress.total_bytes == total_bytes
+}
+
+fn is_mid_copy(progress: &OpProgress) -> bool {
+    let is_active = progress.status == OpStatus::Active;
+    let has_started = progress.copied_bytes > 0;
+    let has_remaining = progress.copied_bytes < progress.total_bytes;
+    is_active && has_started && has_remaining
+}
+
+fn is_mid_file_chunk_of(progress: &OpProgress, operation_id: &str) -> bool {
+    let is_operation = progress.operation_id == operation_id;
+    let is_active = progress.status == OpStatus::Active;
+    let has_started_file = progress.current_file_copied_bytes > 0;
+    let has_remaining_file = progress.current_file_copied_bytes < progress.current_file_total_bytes;
+    is_operation && is_active && has_started_file && has_remaining_file
+}
+
+fn is_mid_copy_of_large_file(progress: &OpProgress, operation_id: &str) -> bool {
+    let is_large_file = progress.current_file_total_bytes == LARGE_FILE_SIZE;
+    is_large_file && is_mid_file_chunk_of(progress, operation_id) && is_mid_copy(progress)
 }
 
 fn wait_for<F>(service: &OpsService, id: &str, predicate: F)
@@ -289,7 +335,7 @@ fn delete_removes_files_and_directories_through_the_queue() {
     });
 
     wait_for(&service, &id, |progress| {
-        progress.status == OpStatus::Completed && progress.copied_bytes >= 11
+        is_completed_with_copied_bytes(progress, 11)
     });
 
     assert!(!file.exists());
@@ -359,7 +405,7 @@ fn delete_directory_progress_is_monotonic_and_coalesced() {
     assert!(
         progress
             .iter()
-            .any(|snapshot| snapshot.status == OpStatus::Active && snapshot.total_bytes == 100)
+            .any(|snapshot| is_active_with_total(snapshot, 100))
     );
 
     for pair in progress.windows(2) {
@@ -424,7 +470,7 @@ fn copy_directory_progress_is_monotonic_and_coalesced() {
     assert!(
         progress
             .iter()
-            .any(|snapshot| snapshot.status == OpStatus::Active && snapshot.total_bytes == 100)
+            .any(|snapshot| is_active_with_total(snapshot, 100))
     );
     assert!(
         progress
@@ -476,7 +522,7 @@ fn archive_jobs_compress_and_extract_through_the_queue() {
         }],
     });
     wait_for(&service, &compress_id, |progress| {
-        progress.status == OpStatus::Completed && progress.total_bytes == 14
+        is_completed_with_total(progress, 14)
     });
 
     let archive_path = archive_dir.join("payload.zip");
@@ -492,7 +538,7 @@ fn archive_jobs_compress_and_extract_through_the_queue() {
         }],
     });
     wait_for(&service, &extract_id, |progress| {
-        progress.status == OpStatus::Completed && progress.progress_percent == 100.0
+        is_completed_at_full_percent(progress)
     });
 
     assert_eq!(
@@ -878,7 +924,7 @@ fn skip_advances_one_paused_item_and_keeps_the_job_paused() {
 
     service.skip_op("skip-op");
     wait_for(&service, "skip-op", |progress| {
-        progress.status == OpStatus::Paused && progress.completed_items == 1
+        is_paused_after_items(progress, 1)
     });
     assert!(!dest.join("second.txt").exists());
 
@@ -1325,15 +1371,11 @@ fn emits_incremental_current_file_progress() {
     wait_for_completion(&service, &id);
 
     let snapshots = events.lock().expect("events lock");
-    assert!(snapshots.iter().any(|progress| {
-        progress.operation_id == id
-            && progress.status == OpStatus::Active
-            && progress.current_file_total_bytes == LARGE_FILE_SIZE
-            && progress.current_file_copied_bytes > 0
-            && progress.current_file_copied_bytes < progress.current_file_total_bytes
-            && progress.copied_bytes > 0
-            && progress.copied_bytes < progress.total_bytes
-    }));
+    assert!(
+        snapshots
+            .iter()
+            .any(|progress| is_mid_copy_of_large_file(progress, &id))
+    );
 }
 
 #[test]
@@ -1405,11 +1447,7 @@ fn events_for_mid_copy_rate(rate_window: Duration) -> Vec<OpProgress> {
 fn mid_copy_active_snapshot_reports_positive_instantaneous_rate() {
     let mid_copy_progress = events_for_mid_copy_rate(Duration::from_millis(250))
         .into_iter()
-        .find(|progress| {
-            progress.status == OpStatus::Active
-                && progress.copied_bytes > 0
-                && progress.copied_bytes < progress.total_bytes
-        })
+        .find(is_mid_copy)
         .expect("mid-copy active progress");
 
     assert!(mid_copy_progress.bytes_per_second > 0);
@@ -1469,12 +1507,7 @@ fn zero_rate_window_recomputes_each_chunk() {
         .lock()
         .expect("events lock")
         .iter()
-        .filter(|progress| {
-            progress.operation_id == id
-                && progress.status == OpStatus::Active
-                && progress.current_file_copied_bytes > 0
-                && progress.current_file_copied_bytes < progress.current_file_total_bytes
-        })
+        .filter(|progress| is_mid_file_chunk_of(progress, &id))
         .map(|progress| progress.bytes_per_second)
         .collect();
 
@@ -1529,12 +1562,7 @@ fn large_rate_window_holds_prior_rate_between_chunks() {
         .lock()
         .expect("events lock")
         .iter()
-        .filter(|progress| {
-            progress.operation_id == id
-                && progress.status == OpStatus::Active
-                && progress.current_file_copied_bytes > 0
-                && progress.current_file_copied_bytes < progress.current_file_total_bytes
-        })
+        .filter(|progress| is_mid_file_chunk_of(progress, &id))
         .map(|progress| progress.bytes_per_second)
         .collect();
 

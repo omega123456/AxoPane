@@ -174,7 +174,8 @@ fn a_tree_attached_to_a_segment_answers_like_the_heap_tree() {
     assert_eq!(twins.mapped.node_count(), FOLDERS_IN_THE_WALK);
     assert_eq!(twins.mapped.overlay_stats(), TreeOverlayStats::default());
     assert!(twins.mapped.heap_ids().is_empty());
-    assert!(!twins.mapped.is_dirty() && !twins.mapped.structure_changed());
+    assert!(!twins.mapped.is_dirty());
+    assert!(!twins.mapped.structure_changed());
     assert!(!twins.mapped.is_corrupt());
     assert!(twins.drain_both().is_empty());
 

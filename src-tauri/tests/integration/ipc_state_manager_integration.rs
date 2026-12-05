@@ -9,11 +9,12 @@ use crate::common::ipc_harness::{
     refresh_log_request, start_pending_copy,
 };
 use crate::common::ops::{item_at, op_item};
+use crate::common::platform::{FIXTURE_NETWORK_ROOT, unavailable_index_backend};
 use crate::common::trash::isolated_fake_trash;
 use crate::common::wait::{WAIT_TIMEOUT, wait_for_value};
 use crate::common::watch::{set_watch, watch_target};
 
-use crate::common::{FIXTURE_NETWORK_ROOT, LEFT_PANE, RIGHT_PANE};
+use crate::common::{LEFT_PANE, RIGHT_PANE};
 use axopane_lib::ipc::commands;
 use axopane_lib::ipc::types::{
     AddIndexExclusionRequest, CancelSizeRequest, CancelSizesRequest, CreateEntryRequest,
@@ -239,12 +240,7 @@ fn commands_report_an_unavailable_size_index() {
 
     let status = commands::folder_size_index_status(as_state(&size_service));
     assert!(!status.is_available);
-    let backend = if cfg!(windows) {
-        axopane_lib::size::IndexBackend::Everything
-    } else {
-        axopane_lib::size::IndexBackend::None
-    };
-    assert_eq!(status.backend, backend);
+    assert_eq!(status.backend, unavailable_index_backend());
     assert_eq!(status.state, axopane_lib::size::IndexState::Unavailable);
     commands::set_size_subscriptions(
         axopane_lib::ipc::types::SizeSubscriptionsRequest {
@@ -310,15 +306,19 @@ fn commands_mark_network_folders_as_not_applicable() {
         .into_iter()
         .flatten()
         .collect::<Vec<_>>();
+    let size_root_path = size_root.to_string_lossy().into_owned();
     assert!(
         network_size_events
             .iter()
-            .any(|event| event.path == size_root.to_string_lossy() && has_ready_or_na(event.state))
+            .filter(|event| event.path == size_root_path)
+            .any(|event| has_ready_or_na(event.state))
     );
-    assert!(network_size_events.iter().any(|event| {
-        matches!(event.state, axopane_lib::size::SizeStateKind::Na)
-            && event.source == axopane_lib::size::SizeSource::Network
-    }));
+    assert!(
+        network_size_events
+            .iter()
+            .filter(|event| event.source == axopane_lib::size::SizeSource::Network)
+            .any(|event| matches!(event.state, axopane_lib::size::SizeStateKind::Na))
+    );
 }
 
 #[test]

@@ -25,6 +25,12 @@ fn options() -> WalkOptions {
 
 /// The previous manual-size algorithm: serial shared walker plus one
 /// `symlink_metadata` per entry, skipping symlinks and directories.
+fn is_sized_file(metadata: &fs::Metadata) -> bool {
+    let is_directory = metadata.is_dir();
+    let is_symlink = metadata.file_type().is_symlink();
+    !is_directory && !is_symlink
+}
+
 fn previous_total(root: &Path) -> u64 {
     walk(
         root,
@@ -33,7 +39,7 @@ fn previous_total(root: &Path) -> u64 {
     )
     .expect("walk")
     .map(|entry| fs::symlink_metadata(entry.expect("entry").path).expect("metadata"))
-    .filter(|metadata| !metadata.is_dir() && !metadata.file_type().is_symlink())
+    .filter(is_sized_file)
     .map(|metadata| metadata.len())
     .sum()
 }
@@ -190,7 +196,8 @@ fn vanished_directories_are_skipped_without_failing() {
     let mut options = options();
     let doomed = root.join("a/b");
     options.hooks.before_dir_open = Some(Arc::new(move |dir: &Path| {
-        if dir == doomed && dir.exists() {
+        let doomed_directory_still_exists = dir == doomed && dir.exists();
+        if doomed_directory_still_exists {
             fs::remove_dir_all(dir).expect("vanish");
         }
     }));

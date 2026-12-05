@@ -690,7 +690,8 @@ fn file_name_presence_and_exclusions_round_trip() {
     assert_eq!(decoded_meta.exclusions, saved.exclusions);
     assert_eq!(decoded_meta.os_build, BUILD);
     let empty = SnapshotMeta::default();
-    assert!(!empty.has_file_names && empty.exclusions.is_empty());
+    assert!(!empty.has_file_names);
+    assert!(empty.exclusions.is_empty());
     let empty_bytes = encode(&Manifest {
         meta: &empty,
         segments: &[],

@@ -224,7 +224,8 @@ fn a_fresh_store_has_no_names_until_a_segment_or_overlay_exists() {
 fn the_overlay_beats_blocks_and_tombstones_hide_pruned_folders() {
     let fixture = Fixture::new();
     let mut store = segment_store(&fixture, FOLDER_COUNT);
-    assert!(store.is_available() && store.has_saved_names());
+    assert!(store.is_available());
+    assert!(store.has_saved_names());
     assert!(!store.has_unsaved_changes());
     assert_eq!(current(&store, 2), Some(strings(&names_for(2))));
     assert_eq!(current(&store, FOLDER_COUNT), None, "past the segment");

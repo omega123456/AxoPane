@@ -552,6 +552,10 @@ fn apply_watch_mutation_produces_a_delta_patch_for_a_single_insert() {
     assert_ne!(advanced.view_revision, navigation.baseline.view_revision);
 }
 
+fn is_display_form_of(display_path: &str, removed_path: &str) -> bool {
+    display_path == removed_path || display_path.ends_with(removed_path)
+}
+
 #[test]
 fn apply_watch_mutation_produces_a_replace_view_patch_for_multiple_removals() {
     let temp_dir = temp_dir_with_files(4);
@@ -582,7 +586,7 @@ fn apply_watch_mutation_produces_a_replace_view_patch_for_multiple_removals() {
         .filter(|entry| {
             removed
                 .iter()
-                .any(|path| entry.path.ends_with(path) || entry.path == *path)
+                .any(|removed_path| is_display_form_of(&entry.path, removed_path))
         })
         .map(|entry| entry.path.clone())
         .collect();

@@ -23,11 +23,10 @@ impl SystemTrashAdapter for FakeTrash {
     }
     fn snapshot(&mut self, _: &Path) -> Result<Vec<TrashSnapshotEntry>, String> {
         self.snapshots += 1;
-        Ok(if self.snapshots == 1 {
-            self.before.clone()
-        } else {
-            self.after.clone()
-        })
+        if self.snapshots == 1 {
+            return Ok(self.before.clone());
+        }
+        Ok(self.after.clone())
     }
     fn source_facts(&mut self, path: &str) -> Result<TrashFacts, String> {
         self.sources

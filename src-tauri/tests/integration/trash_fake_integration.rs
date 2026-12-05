@@ -51,6 +51,11 @@ fn fake_trash_relocates_sources_under_test_utils() {
     assert!(fake_trash_dir().join(&dir_name).exists());
 }
 
+fn is_trashed_copy_of(entry_name: &str, original_name: &str) -> bool {
+    let collision_suffix = format!("{original_name}.");
+    entry_name == original_name || entry_name.starts_with(&collision_suffix)
+}
+
 #[test]
 fn fake_trash_noops_empty_requests_and_resolves_name_collisions() {
     move_to_trash(&[]).expect("empty trash request");
@@ -66,14 +71,17 @@ fn fake_trash_noops_empty_requests_and_resolves_name_collisions() {
     fs::write(&second, b"second").expect("second");
     move_to_trash(&[second.to_string_lossy().into_owned()]).expect("second move");
 
-    let collision_suffix = format!("{duplicate_name}.");
     let duplicate_entries = fs::read_dir(fake_trash_dir())
         .expect("fake trash entries")
         .filter_map(Result::ok)
         .filter_map(|entry| entry.file_name().into_string().ok())
-        .filter(|name| *name == duplicate_name || name.starts_with(&collision_suffix))
+        .filter(|name| is_trashed_copy_of(name, &duplicate_name))
         .count();
     assert!(duplicate_entries >= 2);
+}
+
+fn is_missing_path_error(error: &str) -> bool {
+    error.contains("No such file") || error.contains("os error")
 }
 
 #[test]
@@ -83,7 +91,7 @@ fn fake_trash_surfaces_missing_path_errors() {
 
     let error = move_to_trash(&[missing.to_string_lossy().into_owned()]).expect_err("missing path");
 
-    assert!(error.contains("No such file") || error.contains("os error"));
+    assert!(is_missing_path_error(&error));
 }
 
 #[test]

@@ -152,7 +152,8 @@ fn multi_word_segments_try_the_phrase_then_every_word() {
 fn patterns_expose_their_folded_text() {
     let pattern = Pattern::new("ALEX");
     assert_eq!(pattern.len(), 4);
-    assert!(!pattern.is_empty() && Pattern::new("").is_empty());
+    assert!(!pattern.is_empty());
+    assert!(Pattern::new("").is_empty());
     assert_eq!(pattern.as_string(), "alex");
     assert!(pattern.equals(&FoldedName::new("Alex")));
     assert!(!pattern.equals(&FoldedName::new("Alexios")));

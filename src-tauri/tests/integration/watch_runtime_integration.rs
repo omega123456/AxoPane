@@ -134,6 +134,14 @@ fn watch_runtime_test_hooks_drive_targeted_and_rescan_callbacks() {
     assert!(recorder.changed_any("after.txt"));
 }
 
+fn is_boom_on_broken_file(path: &str, error: &str) -> bool {
+    path.ends_with("broken.txt") && error.contains("boom")
+}
+
+fn is_pathless_plain_boom(path: &str, error: &str) -> bool {
+    path.is_empty() && error.contains("plain boom")
+}
+
 #[test]
 fn watch_runtime_test_hook_surfaces_errors_and_removals() {
     let fixture = TempTree::new();
@@ -153,9 +161,7 @@ fn watch_runtime_test_hook_surfaces_errors_and_removals() {
 
     let broken = notify::Error::generic("boom").add_path(root.join("broken.txt"));
     recorder.deliver(&runtime, vec![Err(broken)]);
-    assert!(
-        recorder.has_error(|path, error| path.ends_with("broken.txt") && error.contains("boom"))
-    );
+    assert!(recorder.has_error(is_boom_on_broken_file));
 }
 
 #[test]
@@ -244,10 +250,12 @@ fn watch_runtime_test_hooks_report_missing_directories_and_plain_errors() {
     std::fs::remove_dir_all(&root).expect("remove watched dir");
     let gone = Path::new(&target.path).join("gone.txt");
     recorder.deliver(&runtime, vec![event_at(EventKind::Any, &gone)]);
-    assert!(recorder.has_error(|path, error| path == target.path && !error.is_empty()));
+    let reports_failure_on_watched_root =
+        |path: &str, error: &str| path == target.path && !error.is_empty();
+    assert!(recorder.has_error(reports_failure_on_watched_root));
 
     recorder.deliver(&runtime, vec![Err(notify::Error::generic("plain boom"))]);
-    assert!(recorder.has_error(|path, error| path.is_empty() && error.contains("plain boom")));
+    assert!(recorder.has_error(is_pathless_plain_boom));
 }
 
 #[test]

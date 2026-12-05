@@ -85,7 +85,8 @@ fn fake_provider_emits_contextual_ready_and_negative_results_in_a_timed_batch() 
     assert!(
         events
             .iter()
-            .any(|event| event.tab_id == "ready" && event.data_url.is_some())
+            .filter(|event| event.tab_id == "ready")
+            .any(|event| event.data_url.is_some())
     );
     assert!(events.iter().any(|event| event.tab_id == "none"));
     assert!(events.iter().any(|event| event.tab_id == "bad"));
@@ -267,10 +268,12 @@ fn immediate_progressive_results_respect_the_byte_batch_limit() {
     let batches = batches.lock().expect("batches");
     assert_eq!(batches[0].len(), 1);
     assert_eq!(batches[1].len(), 1);
-    assert!(batches[0].iter().chain(&batches[1]).all(|event| {
-        event.data_url.as_ref().is_some_and(|data_url| {
-            data_url.len() < MAX_RESULT_BYTES_PER_BATCH
-                && event.quality == Some(ThumbnailQuality::Low)
-        })
+    let emitted_events = || batches[0].iter().chain(&batches[1]);
+    assert!(emitted_events().all(|event| {
+        event
+            .data_url
+            .as_ref()
+            .is_some_and(|data_url| data_url.len() < MAX_RESULT_BYTES_PER_BATCH)
     }));
+    assert!(emitted_events().all(|event| event.quality == Some(ThumbnailQuality::Low)));
 }

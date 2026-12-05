@@ -166,11 +166,10 @@ fn set_tab_watch_seeds_empty_first_diff_even_when_supplied_entries_carry_icon_da
         &baseline,
         &real_listing,
     );
-    assert!(
-        patch.changed.is_empty() && patch.removed.is_empty(),
-        "the first diff against a real list_dir snapshot must be empty even when the \
-         seeding entries carried icon data"
-    );
+    let first_diff_must_be_empty = "the first diff against a real list_dir snapshot must be \
+         empty even when the seeding entries carried icon data";
+    assert!(patch.changed.is_empty(), "{first_diff_must_be_empty}");
+    assert!(patch.removed.is_empty(), "{first_diff_must_be_empty}");
 }
 
 #[test]

@@ -1,6 +1,7 @@
 use std::fs;
 
 use crate::common::fs_fixtures::TempTree;
+use crate::common::platform::FILESYSTEM_ROOT;
 use axopane_lib::fs::{FsError, create_directory, create_file, rename_entry};
 
 #[test]
@@ -19,9 +20,7 @@ fn create_operations_trim_user_supplied_names_before_writing() {
 
 #[test]
 fn rename_entry_rejects_root_paths_without_a_renameable_file_name() {
-    let root = if cfg!(windows) { "C:\\" } else { "/" };
-
-    let error = rename_entry(root, "renamed").expect_err("root rename should fail");
+    let error = rename_entry(FILESYSTEM_ROOT, "renamed").expect_err("root rename should fail");
 
     assert!(matches!(error, FsError::InvalidFileName(_)));
 }

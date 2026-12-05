@@ -17,7 +17,7 @@ use axopane_lib::size::index::platform::{
 use axopane_lib::size::index::{LaneSnapshot, TreeUnavailable};
 use axopane_lib::size::{
     IndexBackend, IndexState, NaReason, PaneSubscriptions, PauseReason, RequestMode, SizeBackend,
-    SizeSource, SizeStateKind,
+    SizeSource, SizeStateKind, SizeUpdate,
 };
 
 use crate::common::size_index::{
@@ -33,6 +33,11 @@ const PAST_WEEKLY_VERIFICATION_INTERVAL: Duration =
     Duration::from_secs(DAYS_PAST_WEEKLY_VERIFICATION * SECONDS_PER_DAY);
 const TEST_HOME: &str = "/Users/me";
 const MAX_FSEVENTS_EXCLUSIONS: usize = 8;
+
+fn is_exact_size(update: &SizeUpdate, size_bytes: u64) -> bool {
+    let has_size = update.size_bytes == Some(size_bytes);
+    has_size && !update.is_lower_bound
+}
 
 #[test]
 fn cold_scan_reports_progress_states_and_saves_the_pre_scan_event_id() {
@@ -156,7 +161,8 @@ fn one_boost_runs_at_a_time_newest_first() {
         vec![index.key("home"), index.key("s")],
         "queued behind, newest first"
     );
-    assert!(!index.opened("s") && !index.opened("home"));
+    assert!(!index.opened("s"));
+    assert!(!index.opened("home"));
     assert_eq!(
         index.service().cancel_many(&[index.key("s")]),
         1,
@@ -471,7 +477,7 @@ fn unvisited_protected_folders_are_unknown_until_visited() {
         index
             .live_for("home")
             .iter()
-            .any(|update| update.size_bytes == Some(1007) && !update.is_lower_bound)
+            .any(|update| is_exact_size(update, 1007))
     });
     index.service().flush_index();
     let saved = persist::load(&index.snapshot).expect("snapshot");

@@ -75,6 +75,17 @@ mod tests {
         );
     }
 
+    fn keyed_entry(entry: DirectoryEntry) -> (String, DirectoryEntry) {
+        (entry.path.clone(), entry)
+    }
+
+    fn sized_entry(path: &str, name: &str, size_bytes: u64) -> DirectoryEntry {
+        DirectoryEntry {
+            size_bytes: Some(size_bytes),
+            ..directory_entry_fixture(path, name)
+        }
+    }
+
     #[test]
     fn diff_entries_covers_added_changed_and_removed_branches_directly() {
         // "added": a key present only in `next`.
@@ -89,38 +100,14 @@ mod tests {
         let unchanged_path = "C:/unchanged.txt".to_string();
 
         let previous = HashMap::from([
-            (
-                changed_path.clone(),
-                DirectoryEntry {
-                    size_bytes: Some(1),
-                    ..directory_entry_fixture(&changed_path, "changed.txt")
-                },
-            ),
-            (
-                removed_path.clone(),
-                directory_entry_fixture(&removed_path, "removed.txt"),
-            ),
-            (
-                unchanged_path.clone(),
-                directory_entry_fixture(&unchanged_path, "unchanged.txt"),
-            ),
+            keyed_entry(sized_entry(&changed_path, "changed.txt", 1)),
+            keyed_entry(directory_entry_fixture(&removed_path, "removed.txt")),
+            keyed_entry(directory_entry_fixture(&unchanged_path, "unchanged.txt")),
         ]);
         let next = HashMap::from([
-            (
-                added_path.clone(),
-                directory_entry_fixture(&added_path, "added.txt"),
-            ),
-            (
-                changed_path.clone(),
-                DirectoryEntry {
-                    size_bytes: Some(2),
-                    ..directory_entry_fixture(&changed_path, "changed.txt")
-                },
-            ),
-            (
-                unchanged_path.clone(),
-                directory_entry_fixture(&unchanged_path, "unchanged.txt"),
-            ),
+            keyed_entry(directory_entry_fixture(&added_path, "added.txt")),
+            keyed_entry(sized_entry(&changed_path, "changed.txt", 2)),
+            keyed_entry(directory_entry_fixture(&unchanged_path, "unchanged.txt")),
         ]);
 
         let patch = diff_entries(
@@ -137,10 +124,16 @@ mod tests {
             patch
                 .changed
                 .iter()
-                .any(|item| item.path == added_path && item.entry.is_some())
+                .filter(|item| item.path == added_path)
+                .any(|item| item.entry.is_some())
         );
-        assert!(patch.changed.iter().any(|item| item.path == changed_path
-            && item.entry.as_ref().and_then(|entry| entry.size_bytes) == Some(2)));
+        assert!(
+            patch
+                .changed
+                .iter()
+                .filter(|item| item.path == changed_path)
+                .any(|item| item.entry.as_ref().and_then(|entry| entry.size_bytes) == Some(2))
+        );
         assert!(!patch.changed.iter().any(|item| item.path == unchanged_path));
         assert!(patch.removed.iter().any(|path| path == &removed_path));
         assert!(!patch.removed.contains(&changed_path));
@@ -366,10 +359,13 @@ mod tests {
             .expect("refresh patch for watched path");
         assert_eq!(patch.reason, "refresh");
         assert!(patch.removed.iter().any(|path| path.ends_with("old.txt")));
-        assert!(patch.changed.iter().any(|change| {
-            change.path.ends_with("fresh")
-                && change.entry.as_ref().is_some_and(|entry| entry.is_dir)
-        }));
+        assert!(
+            patch
+                .changed
+                .iter()
+                .filter(|change| change.path.ends_with("fresh"))
+                .any(|change| change.entry.as_ref().is_some_and(|entry| entry.is_dir))
+        );
     }
 
     #[test]

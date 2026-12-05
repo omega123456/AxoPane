@@ -40,11 +40,12 @@ fn name_scans_return_matching_folders_as_posix_paths() {
             "/Users/alexios/Invoices",
         ]
     );
+    assert!(batch.candidates.iter().all(|candidate| candidate.is_dir));
     assert!(
         batch
             .candidates
             .iter()
-            .all(|candidate| candidate.is_dir && candidate.modified.is_none())
+            .all(|candidate| candidate.modified.is_none())
     );
     assert!(!batch.truncated);
     assert_eq!(

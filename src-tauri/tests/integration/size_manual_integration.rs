@@ -494,13 +494,54 @@ fn is_ready_or_na(state: SizeStateKind) -> bool {
     matches!(state, SizeStateKind::Ready | SizeStateKind::Na)
 }
 
+fn is_everything_ready_or_na(update: &SizeUpdate) -> bool {
+    let is_from_everything = update.source == SizeSource::Everything;
+    is_from_everything && is_ready_or_na(update.state)
+}
+
+fn is_ready_or_na_for_path(update: &SizeUpdate, path: &str) -> bool {
+    let is_for_path = update.path == path;
+    is_for_path && is_ready_or_na(update.state)
+}
+
+fn is_terminal_for_path(update: &SizeUpdate, path: &str) -> bool {
+    let is_for_path = update.path == path;
+    is_for_path && is_terminal_size_state(update.state)
+}
+
+struct ReportedUpdate<'a> {
+    path: &'a str,
+    state: SizeStateKind,
+    source: SizeSource,
+}
+
+fn matches_reported(update: &SizeUpdate, expected: &ReportedUpdate) -> bool {
+    let same_path = update.path == expected.path;
+    let same_state = update.state == expected.state;
+    let same_source = update.source == expected.source;
+    same_path && same_state && same_source
+}
+
+fn find_reported<'a>(
+    updates: &'a [SizeUpdate],
+    expected: &ReportedUpdate,
+) -> Option<&'a SizeUpdate> {
+    updates
+        .iter()
+        .find(|update| matches_reported(update, expected))
+}
+
+fn has_reported(updates: &[SizeUpdate], expected: &ReportedUpdate) -> bool {
+    find_reported(updates, expected).is_some()
+}
+
 fn everything_terminal_count(batches: &Arc<Mutex<Vec<Vec<SizeUpdate>>>>) -> usize {
     batches
         .lock()
         .expect("updates lock")
         .iter()
         .flatten()
-        .filter(|update| is_ready_or_na(update.state) && update.source == SizeSource::Everything)
+        .filter(|update| is_everything_ready_or_na(update))
         .count()
 }
 
@@ -515,9 +556,11 @@ fn has_full_batch(
     batch_len: usize,
     predicate: impl Fn(SizeStateKind) -> bool,
 ) -> bool {
-    batches
-        .iter()
-        .any(|batch| batch.len() == batch_len && batch.iter().all(|update| predicate(update.state)))
+    batches.iter().any(|batch| {
+        let has_expected_len = batch.len() == batch_len;
+        let every_update_matches = batch.iter().all(|update| predicate(update.state));
+        has_expected_len && every_update_matches
+    })
 }
 
 fn everything_service_with_alpha_size(alpha_path: &str) -> SizeService {
@@ -564,18 +607,20 @@ fn everything_backed_requests_emit_batched_ready_and_na_results() {
         == SizeStateKind::Calculating));
     assert!(has_full_batch(&recorded_batches, 2, is_ready_or_na));
     let recorded = recorded_batches.into_iter().flatten().collect::<Vec<_>>();
-    assert!(recorded.iter().any(|update| {
-        update.path == alpha_path
-            && update.state == SizeStateKind::Ready
-            && update.source == SizeSource::Everything
-            && update.size_bytes == Some(42)
-    }));
-    assert!(recorded.iter().any(|update| {
-        update.path == beta_path
-            && update.state == SizeStateKind::Na
-            && update.source == SizeSource::Everything
-            && update.size_bytes.is_none()
-    }));
+    let alpha_ready = ReportedUpdate {
+        path: &alpha_path,
+        state: SizeStateKind::Ready,
+        source: SizeSource::Everything,
+    };
+    let beta_na = ReportedUpdate {
+        path: &beta_path,
+        state: SizeStateKind::Na,
+        source: SizeSource::Everything,
+    };
+    let alpha_update = find_reported(&recorded, &alpha_ready).expect("alpha ready update");
+    let beta_update = find_reported(&recorded, &beta_na).expect("beta n/a update");
+    assert_eq!(alpha_update.size_bytes, Some(42));
+    assert_eq!(beta_update.size_bytes, None);
     assert!(!service.cancel(&alpha_path));
     assert!(!service.cancel(&beta_path));
 }
@@ -616,13 +661,12 @@ fn everything_backed_requests_emit_errors_when_the_batch_query_fails() {
         },
     );
 
-    wait_for_updates(&updates, |recorded| {
-        recorded.iter().any(|update| {
-            update.path == target
-                && update.state == SizeStateKind::Error
-                && update.source == SizeSource::Everything
-        })
-    });
+    let target_error = ReportedUpdate {
+        path: &target,
+        state: SizeStateKind::Error,
+        source: SizeSource::Everything,
+    };
+    wait_for_updates(&updates, |recorded| has_reported(recorded, &target_error));
 
     assert!(!service.cancel(&target));
 }
@@ -632,7 +676,8 @@ fn size_service_reports_missing_manual_path_as_error() {
     let fixture = TempTree::new();
     let missing = fixture.root().join("missing");
     let service = manual_only_service(Duration::from_millis(100));
-    let updates = request_manual(&service, vec![missing.to_string_lossy().into_owned()]);
+    let missing_path = missing.to_string_lossy().into_owned();
+    let updates = request_manual(&service, vec![missing_path.clone()]);
 
     wait_for_updates(&updates, |updates| {
         updates
@@ -641,12 +686,12 @@ fn size_service_reports_missing_manual_path_as_error() {
     });
 
     let recorded = updates.lock().expect("updates lock").clone();
-    assert!(
-        recorded
-            .iter()
-            .any(|update| update.source == SizeSource::Manual
-                && update.state == SizeStateKind::Error)
-    );
+    let missing_error = ReportedUpdate {
+        path: &missing_path,
+        state: SizeStateKind::Error,
+        source: SizeSource::Manual,
+    };
+    assert!(has_reported(&recorded, &missing_error));
 }
 
 #[test]
@@ -743,16 +788,19 @@ fn size_service_mixed_backend_requests_emit_network_and_manual_terminal_events()
     });
 
     let recorded = updates.lock().expect("updates lock").clone();
-    assert!(recorded.iter().any(|update| {
-        update.path == network_path
-            && update.source == SizeSource::Network
-            && update.state == SizeStateKind::Na
-    }));
-    assert!(recorded.iter().any(|update| {
-        update.path == local_root.to_string_lossy()
-            && update.source == SizeSource::Manual
-            && update.state == SizeStateKind::Ready
-    }));
+    let local_path = local_root.to_string_lossy().into_owned();
+    let network_na = ReportedUpdate {
+        path: &network_path,
+        state: SizeStateKind::Na,
+        source: SizeSource::Network,
+    };
+    let local_ready = ReportedUpdate {
+        path: &local_path,
+        state: SizeStateKind::Ready,
+        source: SizeSource::Manual,
+    };
+    assert!(has_reported(&recorded, &network_na));
+    assert!(has_reported(&recorded, &local_ready));
 }
 
 fn wait_for_updates(
@@ -810,9 +858,7 @@ fn size_service_manual_jobs_are_admitted_through_the_injected_coordinator() {
             .lock()
             .expect("updates lock")
             .iter()
-            .all(|update| update.state != SizeStateKind::Ready
-                && update.state != SizeStateKind::Error
-                && update.state != SizeStateKind::Na)
+            .all(|update| !is_terminal_size_state(update.state))
     );
 
     // Releasing the external occupancy frees the shared coordinator's
@@ -868,10 +914,7 @@ fn overlapping_requests_for_the_same_in_flight_path_coalesce_to_one_completion()
     let recorded = updates.lock().expect("updates lock").clone();
     let terminal_count = recorded
         .iter()
-        .filter(|update| {
-            update.path == target
-                && matches!(update.state, SizeStateKind::Ready | SizeStateKind::Na)
-        })
+        .filter(|update| is_ready_or_na_for_path(update, &target))
         .count();
     assert_eq!(
         terminal_count, 1,
@@ -924,13 +967,9 @@ fn a_manual_job_rejected_for_capacity_still_reports_a_terminal_event() {
     // promptly — it never occupies a scheduler slot, so nothing needs to
     // "finish" for it to report in.
     wait_for_updates(&updates, |updates| {
-        updates.iter().any(|update| {
-            update.path == second_path
-                && matches!(
-                    update.state,
-                    SizeStateKind::Error | SizeStateKind::Ready | SizeStateKind::Na
-                )
-        })
+        updates
+            .iter()
+            .any(|update| is_terminal_for_path(update, &second_path))
     });
 
     let recorded = updates.lock().expect("updates lock").clone();
@@ -944,10 +983,9 @@ fn a_manual_job_rejected_for_capacity_still_reports_a_terminal_event() {
     // The first path was unaffected by the rejection and still completes
     // normally once the (only) worker pool slot processes it.
     wait_for_updates(&updates, |updates| {
-        updates.iter().any(|update| {
-            update.path == first_path
-                && matches!(update.state, SizeStateKind::Ready | SizeStateKind::Na)
-        })
+        updates
+            .iter()
+            .any(|update| is_ready_or_na_for_path(update, &first_path))
     });
 }
 

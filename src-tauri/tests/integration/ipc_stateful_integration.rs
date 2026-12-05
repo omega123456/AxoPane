@@ -9,6 +9,7 @@ use crate::common::ipc_harness::{
     mock_window, queue_fixture, refresh_log_request, start_pending_copy,
 };
 use crate::common::ops::{item_at, op_item};
+use crate::common::platform::unavailable_index_backend;
 use crate::common::trash::isolated_fake_trash;
 use crate::common::wait::{WAIT_TIMEOUT, wait_for_value};
 use crate::common::watch::watch_target;
@@ -26,7 +27,7 @@ use axopane_lib::ipc::types::{
 use axopane_lib::ops::{OpItem, OpStatus, OpsService};
 use axopane_lib::persist::{PersistenceState, Session};
 use axopane_lib::resource_coordinator::ResourceCoordinator;
-use axopane_lib::size::{FolderSizeIndexStatus, IndexBackend, SizeService};
+use axopane_lib::size::{FolderSizeIndexStatus, SizeService};
 use axopane_lib::thumbnails::ThumbnailService;
 use axopane_lib::watch::WatchService;
 use serde::Serialize;
@@ -351,12 +352,7 @@ fn ipc_commands_cover_size_index_volumes_and_watch() {
         .invoke("folder_size_index_status")
         .expect("folder size index status");
     assert!(!status.is_available);
-    let backend = if cfg!(windows) {
-        IndexBackend::Everything
-    } else {
-        IndexBackend::None
-    };
-    assert_eq!(status.backend, backend);
+    assert_eq!(status.backend, unavailable_index_backend());
     let () = test_app
         .invoke_payload(
             "set_size_subscriptions",

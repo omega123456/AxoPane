@@ -97,7 +97,8 @@ fn scope_and_hidden_items_add_filters() {
 #[test]
 fn browsing_finds_parents_then_lists_their_children() {
     let parents = parse_windows("users/alex/").browse_parents();
-    assert!(!parents.browse && parents.anchor.is_none());
+    assert!(!parents.browse);
+    assert!(parents.anchor.is_none());
     assert_eq!(
         parents
             .name_seg

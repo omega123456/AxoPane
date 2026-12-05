@@ -230,7 +230,8 @@ fn adding_an_exclusion_prunes_it_to_a_findable_skipped_leaf() {
     add(&index, &["a"]);
 
     let excluded = tree_total(&index, "a").expect("kept as a leaf");
-    assert!(excluded.skipped && excluded.bytes == 0);
+    assert!(excluded.skipped);
+    assert_eq!(excluded.bytes, 0);
     assert!(tree_total(&index, "a/b").is_none());
     assert!(search_paths(&index, "b.bin").is_empty());
     assert!(search_paths(&index, "a.bin").is_empty());

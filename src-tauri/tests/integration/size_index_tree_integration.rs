@@ -93,7 +93,8 @@ fn record_merge_in_any_order_equals_the_walk_totals() {
     for (path, total) in &expected {
         let got = tree.total(path).expect("indexed");
         assert_eq!(got.bytes, *total, "{path:?}");
-        assert!(got.fully_indexed && got.scanned);
+        assert!(got.fully_indexed);
+        assert!(got.scanned);
     }
     assert_eq!(tree.node_count(), records.len());
     assert!(tree.unscanned_tops().is_empty());
@@ -104,10 +105,8 @@ fn listed_subdirectories_stay_pending_until_their_own_record_arrives() {
     let mut tree = tree();
     record(&mut tree, &[], DirectoryListing::scanned(1, &["a", "b"]));
     let root = tree.total(&path_of(&[])).expect("root");
-    assert!(
-        root.scanned && !root.fully_indexed,
-        "children not walked yet"
-    );
+    assert!(root.scanned);
+    assert!(!root.fully_indexed, "children not walked yet");
     assert!(!tree.total(&path_of(&["a"])).expect("placeholder").scanned);
     assert_eq!(
         sorted(tree.unscanned_tops()),
@@ -176,7 +175,8 @@ fn listing_adds_new_children_as_pending_and_prunes_removed_ones() {
     assert_eq!(bytes(&tree, &[]), 1118);
 
     let new = tree.total(&path_of(&["a", "new"])).expect("added");
-    assert!(!new.scanned && !new.fully_indexed);
+    assert!(!new.scanned);
+    assert!(!new.fully_indexed);
     assert!(!tree.total(&path_of(&[])).expect("root").fully_indexed);
     record(&mut tree, &["a", "new"], DirectoryListing::scanned(2, &[]));
     assert!(tree.total(&path_of(&[])).expect("root").fully_indexed);
@@ -280,7 +280,8 @@ fn skipped_roots_make_ancestors_lower_bounds_with_three_names_and_a_count() {
     assert_eq!(root.lower_bound.expect("bound").skipped_more, 2);
 
     let desktop = tree.total(&path_of(&["home", "Desktop"])).expect("desktop");
-    assert!(desktop.skipped && desktop.lower_bound.is_none());
+    assert!(desktop.skipped);
+    assert_eq!(desktop.lower_bound, None);
 
     // Visiting clears the skip; the root waits for its scan, then resolves.
     for name in ["Downloads", "Desktop", "Documents", "Containers"] {
@@ -346,7 +347,9 @@ fn denied_directories_propagate_and_clear_when_readable() {
         },
     ));
     let locked = tree.total(&path_of(&["a", "b", "locked"])).expect("locked");
-    assert!(locked.denied && locked.scanned && locked.lower_bound.is_none());
+    assert!(locked.denied);
+    assert!(locked.scanned);
+    assert_eq!(locked.lower_bound, None);
     for parts in [&["a", "b"][..], &["a"][..], &[][..]] {
         let bound = tree
             .total(&path_of(parts))
@@ -639,7 +642,9 @@ fn excluding_a_folder_keeps_a_skipped_leaf_and_including_it_awaits_a_scan() {
     assert_eq!(tree.take_removed_slots().len(), 2);
     assert_eq!(bytes(&tree, &[]), before - 1110);
     let leaf = tree.total(&path_of(&["a"])).expect("leaf");
-    assert!(leaf.skipped && leaf.bytes == 0 && leaf.fully_indexed);
+    assert!(leaf.skipped);
+    assert_eq!(leaf.bytes, 0);
+    assert!(leaf.fully_indexed);
     assert!(tree.total(&path_of(&["a", "b"])).is_none());
     let bound = tree
         .total(&path_of(&[]))
@@ -655,7 +660,8 @@ fn excluding_a_folder_keeps_a_skipped_leaf_and_including_it_awaits_a_scan() {
 
     assert!(tree.include_subtree(&path_of(&["a"])));
     let pending = tree.total(&path_of(&["a"])).expect("pending");
-    assert!(!pending.skipped && !pending.fully_indexed);
+    assert!(!pending.skipped);
+    assert!(!pending.fully_indexed);
     assert_eq!(tree.unscanned_tops(), vec![path_of(&["a"])]);
     assert!(!tree.include_subtree(&path_of(&["a"])), "no longer skipped");
     assert!(!tree.include_subtree(&path_of(&["missing"])));

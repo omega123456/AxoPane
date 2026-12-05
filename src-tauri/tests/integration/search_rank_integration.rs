@@ -78,11 +78,8 @@ fn browsing_lists_direct_children_of_matching_folders() {
             r"D:\Libraries\alex\invoice.pdf"
         ]
     );
-    assert!(
-        !hits
-            .iter()
-            .any(|path| path.contains("Finance") || path.contains("0398"))
-    );
+    assert!(!hits.iter().any(|path| path.contains("Finance")));
+    assert!(!hits.iter().any(|path| path.contains("0398")));
     assert!(hits.contains(&r"C:\Users\alexios\invoice.pdf".to_owned()));
     // A top-level item has no parent folder to match.
     assert!(ranked("alex/", WIN, vec![folder(r"C:\alex")]).is_empty());
