@@ -1,0 +1,35 @@
+# yaml-language-server: $schema=./node_modules/tdeck/schema/config.json
+title: AxoPane
+outputDir: test-results
+concurrency: 1
+
+suites:
+  frontend:
+    preset: vitest
+    tags: [unit]
+    coverage:
+      gates:
+        lines: 90
+        functions: 90
+        statements: 90
+    warnings:
+      - label: React act(...) not wrapped
+        pattern: "not wrapped in act\\("
+
+  backend:
+    preset: nextest
+    tags: [unit]
+    cwd: src-tauri
+    presetOptions:
+      cargo: [rustup, run, stable, cargo]
+      testArgs: [--features, test-utils, --test, integration]
+    coverage:
+      gates:
+        lines: 90
+        functions: 90
+        regions: 80
+
+  e2e:
+    preset: playwright
+    tags: [e2e]
+    exclusive: true
