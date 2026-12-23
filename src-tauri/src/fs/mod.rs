@@ -1,6 +1,7 @@
 use std::cmp::Ordering;
 use std::ffi::OsStr;
 use std::fs::{self, DirEntry, Metadata};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::SystemTime;
@@ -430,6 +431,14 @@ pub fn create_directory(parent: &str, name: &str) -> Result<DirectoryEntry, FsEr
 }
 
 pub fn create_file(parent: &str, name: &str) -> Result<DirectoryEntry, FsError> {
+    create_file_with_contents(parent, name, &[])
+}
+
+pub fn create_file_with_contents(
+    parent: &str,
+    name: &str,
+    contents: &[u8],
+) -> Result<DirectoryEntry, FsError> {
     validate_name(name)?;
     let directory = canonicalize_dir(Path::new(parent))?;
     let target = directory.join(name.trim());
@@ -437,12 +446,19 @@ pub fn create_file(parent: &str, name: &str) -> Result<DirectoryEntry, FsError> 
         return Err(FsError::AlreadyExists(target));
     }
 
-    fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&target)?;
+    write_new_file(&target, contents)?;
     log::info!("create_file: {}", target.display());
     build_entry_from_path(&target)
+}
+
+fn write_new_file(target: &Path, contents: &[u8]) -> std::io::Result<()> {
+    let mut file = fs::File::create_new(target)?;
+    let write_result = file.write_all(contents);
+    drop(file);
+    if write_result.is_err() {
+        let _ = fs::remove_file(target);
+    }
+    write_result
 }
 
 pub fn rename_entry(path: &str, new_name: &str) -> Result<DirectoryEntry, FsError> {

@@ -17,6 +17,7 @@ import type {
   LogLevel,
   OpenWithRequest,
   OpenPathRequest,
+  PasteClipboardContentRequest,
   ReleaseSessionRequest,
   RenameEntryRequest,
   RequestIconsRequest,
@@ -150,6 +151,10 @@ export function readFileClipboard() {
 
 export function clearFileClipboard() {
   return invokeCommand({ command: 'clear_file_clipboard' })
+}
+
+export function pasteClipboardContent(payload: PasteClipboardContentRequest) {
+  return invokeCommand({ command: 'paste_clipboard_content', payload })
 }
 
 export function loadNativeMenu(payload: LoadNativeMenuRequest) {

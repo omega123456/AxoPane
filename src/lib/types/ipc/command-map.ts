@@ -13,6 +13,7 @@ import type {
   ListTrashResponse,
   MenuActionStatus,
   OpenPathRequest,
+  PasteClipboardContentRequest,
   ReadFileClipboardResponse,
   RenameEntryRequest,
   RestoreTrashRequest,
@@ -180,6 +181,10 @@ export type IpcCommandMap = {
   clear_file_clipboard: {
     request: undefined
     response: void
+  }
+  paste_clipboard_content: {
+    request: PasteClipboardContentRequest
+    response: DirectoryEntry | null
   }
   load_native_menu: {
     request: LoadNativeMenuRequest

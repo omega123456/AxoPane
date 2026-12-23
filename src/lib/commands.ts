@@ -1,17 +1,12 @@
-import { startOp } from '@/lib/queue-commands'
+import { pasteInto } from '@/lib/paste'
 import { log } from '@/lib/app-log-commands'
-import {
-  clearFileClipboard,
-  moveToTrash,
-  openPath,
-  restoreFromTrash,
-  writeFileClipboard,
-} from '@/lib/ipc/commands'
+import { moveToTrash, openPath, restoreFromTrash, writeFileClipboard } from '@/lib/ipc/commands'
 import type { CommandId, DirectoryEntry } from '@/lib/types/ipc'
+import { errorMessage } from '@/lib/error-message'
 import { isTrashPath } from '@/lib/trash'
 import { isNetworkPath } from '@/lib/volumes'
 import { useActionDialogStore, type DeleteTarget } from '@/stores/action-dialog-store'
-import { hasClipboardEntries, useClipboardStore } from '@/stores/clipboard-store'
+import { useClipboardStore } from '@/stores/clipboard-store'
 import { useErrorToastStore } from '@/stores/error-toast-store'
 import { useInlineRenameStore } from '@/stores/inline-rename-store'
 import { indexEntriesById, usePanesStore } from '@/stores/panes-store'
@@ -62,7 +57,6 @@ type AvailabilityContext = {
   pane: PaneSnapshot
   entry?: DirectoryEntry
   hasSelection: boolean
-  clipboardHasEntries: boolean
 }
 
 type AvailabilityCheck = (context: AvailabilityContext) => boolean
@@ -72,10 +66,6 @@ function isCommandAllowedInPane(commandId: CommandId, inTrashPane: boolean): boo
     return trashPaneCommands.has(commandId)
   }
   return !trashOnlyCommands.has(commandId)
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 export function showOpenFailure(error: unknown) {
@@ -247,40 +237,19 @@ function placeOnClipboard(mode: 'copy' | 'move'): CommandHandler {
       .getState()
       .setClipboard({ mode, sourcePaneId: paneId, entries: effectiveEntries })
     const paths = entryPaths(effectiveEntries)
-    void writeFileClipboard({ mode, paths }).catch((error) => {
-      log.warn('write file clipboard failed', { paneId, mode, paths, error })
-    })
+    void writeFileClipboard({ mode, paths })
+      .then(() => useClipboardStore.getState().confirmOsWrite(effectiveEntries))
+      .catch((error) => {
+        log.warn('write file clipboard failed', { paneId, mode, paths, error })
+      })
   }
-}
-
-function clearClipboardAfterMove(paneId: PaneId) {
-  useClipboardStore.getState().clearClipboard()
-  void clearFileClipboard().catch((error) => {
-    log.warn('clear file clipboard failed', { paneId, error })
-  })
 }
 
 function pasteClipboard({ pane, paneId }: CommandContext) {
-  const clipboard = useClipboardStore.getState().snapshot
-  if (!clipboard) {
-    return
-  }
-  const { mode, entries } = clipboard
-  if (entries.length === 0) {
-    return
-  }
-  void startOp({
-    kind: mode,
-    destinationDir: pane.path,
-    items: entries.map((item) => ({
-      sourcePath: item.path,
-      name: item.name,
-      sizeBytes: item.sizeBytes ?? 0,
-    })),
-  }).then(() => {
-    if (mode === 'move') {
-      clearClipboardAfterMove(paneId)
-    }
+  const target = { paneId, destinationDir: pane.path }
+  void pasteInto(target).catch((error) => {
+    log.error('paste failed', { ...target, error })
+    useErrorToastStore.getState().show(errorMessage(error))
   })
 }
 
@@ -393,7 +362,6 @@ const canTransferToOtherPane: AvailabilityCheck = (context) =>
   hasTargetOrSelection(context) || Boolean(context.pane.focusedEntryId)
 
 const availabilityChecks: Partial<Record<CommandId, AvailabilityCheck>> = {
-  paste: ({ clipboardHasEntries }) => clipboardHasEntries,
   selectAll: paneHasEntries,
   openInNewTab: targetIsDirectory,
   openInOtherPane: targetIsDirectory,
@@ -422,7 +390,6 @@ export function canExecuteCommand(commandId: CommandId, paneId: PaneId, targetEn
     pane,
     entry: targetEntryId ? indexEntriesById(pane.entries).get(targetEntryId) : undefined,
     hasSelection: useSelectionStore.getState().selections[paneId].selectedIds.length > 0,
-    clipboardHasEntries: hasClipboardEntries(),
   })
 }
 

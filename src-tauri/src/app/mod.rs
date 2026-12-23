@@ -33,6 +33,7 @@ macro_rules! registered_commands {
             commands::write_file_clipboard,
             commands::read_file_clipboard,
             commands::clear_file_clipboard,
+            commands::paste_clipboard_content,
             commands::load_native_menu,
             commands::invoke_native_menu_action,
             commands::show_properties,

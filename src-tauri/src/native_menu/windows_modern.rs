@@ -34,6 +34,7 @@ use windows::Win32::UI::Shell::{
 };
 use windows::core::{GUID, Interface, PCWSTR, PWSTR};
 
+const UTF16_UNIT_BYTES: usize = 2;
 const MAX_SUBMENU_DEPTH: usize = 1;
 const REGISTRY_KEY_NAME_UNITS: usize = 256;
 const REGISTRY_VALUE_NAME_UNITS: usize = 512;
@@ -636,11 +637,12 @@ impl RegKey {
             return None;
         }
 
-        let units = (size as usize) / 2;
-        let wide: Vec<u16> = buffer
-            .chunks_exact(2)
-            .take(units)
-            .map(|chunk| u16::from_ne_bytes([chunk[0], chunk[1]]))
+        let (code_units, _) = buffer.as_chunks::<UTF16_UNIT_BYTES>();
+        let wide: Vec<u16> = code_units
+            .iter()
+            .copied()
+            .take(size as usize / UTF16_UNIT_BYTES)
+            .map(u16::from_ne_bytes)
             .collect();
         let text = String::from_utf16_lossy(&wide);
         Some(text.trim_end_matches('\0').to_string())

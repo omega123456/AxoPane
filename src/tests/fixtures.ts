@@ -66,6 +66,7 @@ export const fixtures: {
   write_file_clipboard: undefined,
   read_file_clipboard: { mode: 'copy', items: [] },
   clear_file_clipboard: undefined,
+  paste_clipboard_content: null,
   folder_size_index_status: EVERYTHING_INDEX_READY,
   search_query: {
     queryId: 1,

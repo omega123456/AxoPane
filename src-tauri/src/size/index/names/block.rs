@@ -79,7 +79,8 @@ impl<'bytes> NameSignatures<'bytes> {
     }
 
     pub fn iter(&self) -> impl Iterator<Item = u32> + use<'bytes> {
-        self.bytes.chunks_exact(FIELD_BYTES).filter_map(le_u32)
+        let (signatures, _) = self.bytes.as_chunks::<FIELD_BYTES>();
+        signatures.iter().copied().map(u32::from_le_bytes)
     }
 }
 
@@ -403,10 +404,10 @@ impl BlockBuilder {
 }
 
 pub fn checksum(bytes: &[u8]) -> u64 {
-    let mut words = bytes.chunks_exact(CHECKSUM_WORD_BYTES);
+    let (words, remainder) = bytes.as_chunks::<CHECKSUM_WORD_BYTES>();
     let seeded = CHECKSUM_SEED ^ bytes.len() as u64;
-    let hash = words.by_ref().fold(seeded, mix);
-    mix(hash, words.remainder())
+    let hash = words.iter().fold(seeded, |hash, word| mix(hash, word));
+    mix(hash, remainder)
 }
 
 fn mix(hash: u64, word: &[u8]) -> u64 {

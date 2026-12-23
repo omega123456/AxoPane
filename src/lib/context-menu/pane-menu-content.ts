@@ -12,7 +12,6 @@ import type {
 } from '@/lib/types/context-menu'
 import { type PlatformOs } from '@/lib/keymap'
 import { selectedEntriesForPane } from '@/lib/commands'
-import { hasClipboardEntries } from '@/stores/clipboard-store'
 import { usePanesStore } from '@/stores/panes-store'
 import type { DirectoryEntry } from '@/lib/types/ipc'
 import type { PaneId } from '@/types/pane'
@@ -105,12 +104,11 @@ function entrySecondarySection(
   target: EntryTarget,
   platform: PlatformOs,
 ): ContextMenuSection {
-  const canPaste = hasClipboardEntries()
   const panePath = usePanesStore.getState().panes[paneId].path
   const entryPaths = [target.entry.path]
   return section('secondary', [
     ...(target.kind === 'folder' ? [favouriteRow(target.entry.path)] : []),
-    commandRow('paste', platform, { disabled: !canPaste }),
+    commandRow('paste', platform),
     customRow({
       id: `copy-path-${target.entry.id}`,
       label: 'Copy as path',
@@ -184,7 +182,7 @@ function selectionSection(
       disabled: !canExtract,
       icon: { kind: 'app', name: 'extract' },
     }),
-    commandRow('paste', platform, { disabled: !hasClipboardEntries() }),
+    commandRow('paste', platform),
     customRow({
       id: 'copy-path-selection',
       label: 'Copy as path',
@@ -240,7 +238,7 @@ export function buildEmptyContent(paneId: PaneId, platform: PlatformOs): Context
     topStrip: [],
     sections: [
       section('create', [
-        commandRow('paste', platform, { disabled: !hasClipboardEntries() }),
+        commandRow('paste', platform),
         commandRow('newFolder', platform),
         commandRow('newFile', platform),
       ]),

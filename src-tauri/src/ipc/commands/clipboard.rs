@@ -1,14 +1,23 @@
 #[cfg(not(feature = "test-utils"))]
 use std::sync::Arc;
+#[cfg(not(feature = "test-utils"))]
+use std::time::Duration;
 
+use super::logged_error;
 #[cfg(not(feature = "test-utils"))]
 use super::{latency_filesystem, latency_filesystem_cancellable};
+use crate::fs::DirectoryEntry;
 use crate::ipc::types::{
-    FileClipboardItem, FileClipboardMode, ReadFileClipboardResponse, WriteFileClipboardRequest,
+    FileClipboardItem, FileClipboardMode, PasteClipboardContentRequest, ReadFileClipboardResponse,
+    WriteFileClipboardRequest,
 };
+use crate::pasted_content::{PastedContent, save_pasted_content};
 use std::path::Path;
 #[cfg(not(feature = "test-utils"))]
 use tauri::State;
+
+#[cfg(not(feature = "test-utils"))]
+const PASTE_CONTENT_DEADLINE: Duration = Duration::from_secs(30);
 
 #[cfg(not(feature = "test-utils"))]
 #[tauri::command]
@@ -109,4 +118,51 @@ fn clear_file_clipboard_impl() -> Result<(), String> {
         log::warn!("{message}");
         message
     })
+}
+
+#[cfg(not(feature = "test-utils"))]
+#[tauri::command]
+pub async fn paste_clipboard_content(
+    payload: PasteClipboardContentRequest,
+    executor: State<'_, Arc<crate::ipc::executor::IpcExecutor>>,
+) -> Result<Option<DirectoryEntry>, String> {
+    let request = crate::ipc::executor::LatencyRequest::new("clipboard".into())
+        .with_deadline(PASTE_CONTENT_DEADLINE);
+    executor
+        .latency_cancellable(request, move |cancel| {
+            let content = read_pasted_content()?;
+            if cancel.is_cancelled() {
+                return Err("clipboard paste cancelled".to_string());
+            }
+            save_clipboard_content(&payload, content)
+        })
+        .await
+}
+
+#[cfg(feature = "test-utils")]
+#[tauri::command]
+pub fn paste_clipboard_content(
+    payload: PasteClipboardContentRequest,
+) -> Result<Option<DirectoryEntry>, String> {
+    save_clipboard_content(&payload, read_pasted_content()?)
+}
+
+fn read_pasted_content() -> Result<Option<PastedContent>, String> {
+    crate::clipboard::read_content()
+        .map_err(|error| logged_error(format!("Failed to read OS clipboard: {error}")))
+}
+
+pub fn save_clipboard_content(
+    payload: &PasteClipboardContentRequest,
+    content: Option<PastedContent>,
+) -> Result<Option<DirectoryEntry>, String> {
+    content
+        .map(|content| save_pasted_content(&payload.destination_dir, &content))
+        .transpose()
+        .map_err(|error| {
+            logged_error(format!(
+                "Failed to paste into \"{}\": {error}",
+                payload.destination_dir
+            ))
+        })
 }

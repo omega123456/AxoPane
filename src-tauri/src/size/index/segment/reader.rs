@@ -51,7 +51,8 @@ impl<'segment> ChildIds<'segment> {
     }
 
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = u32> + use<'segment> {
-        self.bytes.chunks_exact(CHILD_ID_BYTES).filter_map(le_u32)
+        let (child_ids, _) = self.bytes.as_chunks::<CHILD_ID_BYTES>();
+        child_ids.iter().copied().map(u32::from_le_bytes)
     }
 }
 

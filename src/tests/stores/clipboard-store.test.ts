@@ -1,10 +1,5 @@
 import { beforeEach } from 'vitest'
-import {
-  clipboardEntries,
-  hasClipboardEntries,
-  snapshotFromOs,
-  useClipboardStore,
-} from '@/stores/clipboard-store'
+import { clipboardEntries, snapshotFromOs, useClipboardStore } from '@/stores/clipboard-store'
 import { ipc } from '../ipc-mock'
 
 const SAMPLE_REPORT_BYTES = 12
@@ -83,13 +78,46 @@ describe('clipboard-store', () => {
 
   it('treats a missing snapshot as an empty clipboard', () => {
     expect(clipboardEntries(null)).toEqual([])
-    expect(hasClipboardEntries()).toBe(false)
+  })
+
+  it('keeps an in-app copy on paste until the OS clipboard holds it', async () => {
+    const inAppEntries = [{ path: '/a', name: 'a', sizeBytes: 1 }]
+    useClipboardStore
+      .getState()
+      .setClipboard({ mode: 'copy', sourcePaneId: 'right', entries: inAppEntries })
+
+    await useClipboardStore.getState().syncBeforePaste()
+    expect(clipboardEntries(useClipboardStore.getState().snapshot)).toEqual(inAppEntries)
+
+    useClipboardStore.getState().confirmOsWrite(inAppEntries)
+    await useClipboardStore.getState().syncBeforePaste()
+    expect(useClipboardStore.getState().snapshot).toBeNull()
+  })
+
+  it('ignores the confirmation of a write that a newer copy replaced', () => {
+    const replacedEntries = [{ path: '/a', name: 'a', sizeBytes: 1 }]
     useClipboardStore.getState().setClipboard({
       mode: 'copy',
-      sourcePaneId: 'right',
+      sourcePaneId: 'left',
+      entries: [{ path: '/b', name: 'b', sizeBytes: 1 }],
+    })
+
+    useClipboardStore.getState().confirmOsWrite(replacedEntries)
+
+    expect(useClipboardStore.getState().snapshot?.onOsClipboard).toBe(false)
+  })
+
+  it('treats an in-app copy as confirmed once the OS reports the same paths', async () => {
+    useClipboardStore.getState().setClipboard({
+      mode: 'copy',
+      sourcePaneId: 'left',
       entries: [{ path: '/a', name: 'a', sizeBytes: 1 }],
     })
-    expect(hasClipboardEntries()).toBe(true)
+    ipc.override('read_file_clipboard', { mode: 'copy', items: [{ path: '/a', name: 'a' }] })
+
+    await useClipboardStore.getState().syncFromOs()
+
+    expect(useClipboardStore.getState().snapshot?.onOsClipboard).toBe(true)
   })
 
   it('builds a snapshot from OS items, or none when the OS holds no files', () => {
@@ -98,6 +126,7 @@ describe('clipboard-store', () => {
       mode: 'move',
       sourcePaneId: null,
       entries: [{ path: '/a', name: 'a', sizeBytes: null }],
+      onOsClipboard: true,
     })
   })
 })

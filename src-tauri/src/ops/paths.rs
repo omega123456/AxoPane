@@ -33,6 +33,13 @@ impl FileNameParts {
     }
 }
 
+pub fn available_name(dir: &Path, name: &str) -> String {
+    if path_entry_exists(&dir.join(name)) {
+        return unique_name(dir, name);
+    }
+    name.to_string()
+}
+
 pub fn unique_name(dir: &Path, name: &str) -> String {
     let name_parts = split_name(name);
     let mut counter = 1;

@@ -455,6 +455,12 @@ pub struct WriteFileClipboardRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct PasteClipboardContentRequest {
+    pub destination_dir: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct FileClipboardItem {
     pub path: String,
     pub name: String,

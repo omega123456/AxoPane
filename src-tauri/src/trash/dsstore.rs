@@ -63,10 +63,8 @@ impl<'a> Reader<'a> {
 
     fn utf16be(&self, position: usize, code_units: usize) -> Option<String> {
         let raw = self.slice(position, code_units.checked_mul(UTF16_UNIT_BYTES)?)?;
-        let units: Vec<u16> = raw
-            .chunks_exact(UTF16_UNIT_BYTES)
-            .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
-            .collect();
+        let (unit_bytes, _) = raw.as_chunks::<UTF16_UNIT_BYTES>();
+        let units: Vec<u16> = unit_bytes.iter().copied().map(u16::from_be_bytes).collect();
         String::from_utf16(&units).ok()
     }
 }

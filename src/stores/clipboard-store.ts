@@ -14,23 +14,24 @@ export type ClipboardSnapshot = {
   mode: FileClipboardMode
   sourcePaneId: PaneId | null
   entries: ClipboardEntry[]
+  onOsClipboard: boolean
 }
+
+type InAppClipboard = Omit<ClipboardSnapshot, 'onOsClipboard'>
 
 type ClipboardStore = {
   snapshot: ClipboardSnapshot | null
-  setClipboard: (snapshot: ClipboardSnapshot) => void
+  setClipboard: (clipboard: InAppClipboard) => void
+  confirmOsWrite: (writtenEntries: ClipboardEntry[]) => void
   clearClipboard: () => void
   syncFromOs: () => Promise<void>
+  syncBeforePaste: () => Promise<void>
 }
 
 const NO_CLIPBOARD_ENTRIES: ClipboardEntry[] = []
 
 export function clipboardEntries(snapshot: ClipboardSnapshot | null): ClipboardEntry[] {
   return snapshot?.entries ?? NO_CLIPBOARD_ENTRIES
-}
-
-export function hasClipboardEntries(): boolean {
-  return clipboardEntries(useClipboardStore.getState().snapshot).length > 0
 }
 
 function samePaths(left: ClipboardEntry[], right: { path: string }[]) {
@@ -54,12 +55,30 @@ export function snapshotFromOs(clipboard: ReadFileClipboardResponse): ClipboardS
       name: item.name,
       sizeBytes: null,
     })),
+    onOsClipboard: true,
   }
+}
+
+function confirmedSnapshot(snapshot: ClipboardSnapshot | null): ClipboardSnapshot | null {
+  if (!snapshot) {
+    return null
+  }
+  return { ...snapshot, onOsClipboard: true }
+}
+
+function isAwaitingOsWrite(snapshot: ClipboardSnapshot | null): boolean {
+  return snapshot?.onOsClipboard === false
 }
 
 export const useClipboardStore = create<ClipboardStore>((set, get) => ({
   snapshot: null,
-  setClipboard: (snapshot) => set({ snapshot }),
+  setClipboard: (clipboard) => set({ snapshot: { ...clipboard, onOsClipboard: false } }),
+  confirmOsWrite: (writtenEntries) => {
+    const snapshot = get().snapshot
+    if (snapshot?.entries === writtenEntries) {
+      set({ snapshot: confirmedSnapshot(snapshot) })
+    }
+  },
   clearClipboard: () => set({ snapshot: null }),
   syncFromOs: async () => {
     let clipboard
@@ -71,9 +90,16 @@ export const useClipboardStore = create<ClipboardStore>((set, get) => ({
     }
 
     if (samePaths(clipboardEntries(get().snapshot), clipboard.items)) {
+      set({ snapshot: confirmedSnapshot(get().snapshot) })
       return
     }
 
     set({ snapshot: snapshotFromOs(clipboard) })
+  },
+  syncBeforePaste: async () => {
+    if (isAwaitingOsWrite(get().snapshot)) {
+      return
+    }
+    await get().syncFromOs()
   },
 }))

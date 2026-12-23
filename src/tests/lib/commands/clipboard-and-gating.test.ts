@@ -78,15 +78,6 @@ describe('executeCommand clipboard, transfers and gating', () => {
     expect(clearFileClipboard.mock.calls).toEqual([[undefined]])
   })
 
-  it('does not paste with an empty clipboard', () => {
-    const startOp = vi.fn(() => 'op-1')
-    ipc.override('start_op', startOp)
-
-    executeCommand('paste', 'left')
-
-    expect(startOp).not.toHaveBeenCalled()
-  })
-
   it('opens a transfer confirmation for copy-to-other-pane with source and destination folders', () => {
     setPaneState('right', { path: 'D:\\dest' })
     selectEntries('left', ['Alpha', 'Beta'])
@@ -126,13 +117,12 @@ describe('executeCommand clipboard, transfers and gating', () => {
     expect(canExecuteCommand('deletePermanent', 'left')).toBe(true)
   })
 
-  it('gates commands that require clipboard entries, directory targets, or transfer candidates', () => {
-    expect(canExecuteCommand('paste', 'left')).toBe(false)
-    useClipboardStore
-      .getState()
-      .setClipboard({ mode: 'copy', sourcePaneId: 'left', entries: [file('Beta')] })
+  it('offers paste whatever the cached clipboard holds', () => {
+    expect(useClipboardStore.getState().snapshot).toBeNull()
     expect(canExecuteCommand('paste', 'left')).toBe(true)
+  })
 
+  it('gates commands that require directory targets or transfer candidates', () => {
     expect(canExecuteCommand('selectAll', 'left')).toBe(true)
     expect(canExecuteCommand('openInNewTab', 'left', 'Alpha')).toBe(true)
     expect(canExecuteCommand('openInOtherPane', 'left', 'Beta')).toBe(false)

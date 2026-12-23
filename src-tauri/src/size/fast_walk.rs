@@ -630,7 +630,7 @@ fn read_u64(bytes: &[u8], offset: usize) -> Option<u64> {
 
 fn acquire_helpers(wanted: usize) -> usize {
     let budget = walker_helper_budget();
-    let Ok(previous) = HELPERS_IN_USE.fetch_update(Ordering::AcqRel, Ordering::Acquire, |in_use| {
+    let Ok(previous) = HELPERS_IN_USE.try_update(Ordering::AcqRel, Ordering::Acquire, |in_use| {
         let granted = wanted.min(budget.saturating_sub(in_use));
         (granted > 0).then_some(in_use + granted)
     }) else {

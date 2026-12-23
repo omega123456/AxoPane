@@ -127,6 +127,19 @@ describe('buildAppContextMenuContent', () => {
     expect(sectionLabels(content, FOOTER_SECTION)).toEqual(['Properties'])
   })
 
+  it('keeps Paste enabled when the cached clipboard is empty', () => {
+    const menus = [
+      menuFor({ kind: 'folder', entry: folderEntry }),
+      menuFor({ kind: 'multi' }),
+      menuFor({ kind: 'empty' }),
+    ]
+
+    for (const menu of menus) {
+      expect(rowNamed(menu, 'Paste')?.disabled).toBeFalsy()
+      expect(rowNamed(menu, 'Paste')).toBeDefined()
+    }
+  })
+
   it('disables duplicate favourite actions and offers removal for favourite shortcuts', () => {
     useConfigStore.setState({ favourites: [folderEntry.path] })
     const folderContent = menuFor({ kind: 'folder', entry: folderEntry })

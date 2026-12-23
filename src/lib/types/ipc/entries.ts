@@ -69,6 +69,10 @@ export type ReadFileClipboardResponse = {
   items: FileClipboardItem[]
 }
 
+export type PasteClipboardContentRequest = {
+  destinationDir: string
+}
+
 export type MenuActionStatus = {
   handled: boolean
   message?: string | null

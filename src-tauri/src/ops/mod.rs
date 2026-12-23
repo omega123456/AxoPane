@@ -33,8 +33,8 @@ pub use execution::{
 };
 pub use measure::measure_tree_size;
 pub use paths::{
-    FileNameParts, fallback_root, is_nested_copy_target, normalized_components, parent_dir,
-    split_name, unique_name, volume_root_for,
+    FileNameParts, available_name, fallback_root, is_nested_copy_target, normalized_components,
+    parent_dir, split_name, unique_name, volume_root_for,
 };
 pub use progress::TransferThrottle;
 pub use service::{OpsService, requested_pop};

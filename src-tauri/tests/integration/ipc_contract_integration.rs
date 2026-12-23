@@ -7,10 +7,12 @@ use axopane_lib::ipc::events;
 use axopane_lib::ipc::mock;
 use axopane_lib::ipc::types::{
     ActiveItemsSortRequest, ActiveItemsSortResponse, CreateEntryRequest, FileClipboardMode,
-    ItemCountRequestContext, ListTreeChildrenRequest, OpenPathRequest, RenameEntryRequest,
-    TrashEntriesRequest, VisibleItemCountsRequest, WriteFileClipboardRequest,
+    ItemCountRequestContext, ListTreeChildrenRequest, OpenPathRequest,
+    PasteClipboardContentRequest, RenameEntryRequest, TrashEntriesRequest,
+    VisibleItemCountsRequest, WriteFileClipboardRequest,
 };
 use axopane_lib::item_counts::ItemCountService;
+use axopane_lib::pasted_content::PastedContent;
 use tauri::Manager;
 use tauri::test::mock_builder;
 
@@ -221,6 +223,38 @@ fn file_clipboard_items_carry_the_display_name_of_each_path() {
     assert_eq!(items[0].path, "/fixture/reports/Report.txt");
     assert_eq!(items[0].name, "Report.txt");
     assert_eq!(items[1].name, "/");
+}
+
+#[cfg(feature = "test-utils")]
+#[test]
+fn pasting_clipboard_content_never_reads_the_real_clipboard_under_test_utils() {
+    let fixture = TempTree::new();
+
+    let pasted = commands::paste_clipboard_content(PasteClipboardContentRequest {
+        destination_dir: path_text(fixture.root()),
+    })
+    .expect("paste clipboard content");
+
+    assert!(pasted.is_none());
+    let created_items = std::fs::read_dir(fixture.root()).expect("read folder");
+    assert_eq!(created_items.count(), 0);
+}
+
+#[test]
+fn saving_clipboard_content_names_the_folder_it_could_not_write_to() {
+    let fixture = TempTree::new();
+    let missing_folder = path_text(&fixture.root().join("missing"));
+
+    let error = commands::save_clipboard_content(
+        &PasteClipboardContentRequest {
+            destination_dir: missing_folder.clone(),
+        },
+        Some(PastedContent::Text("notes".to_string())),
+    )
+    .expect_err("missing folder");
+
+    assert!(error.contains("Failed to paste into"));
+    assert!(error.contains(&missing_folder));
 }
 
 #[cfg(feature = "test-utils")]

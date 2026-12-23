@@ -15,6 +15,7 @@ pub mod logging;
 pub mod native_drag;
 pub mod native_menu;
 pub mod ops;
+pub mod pasted_content;
 pub mod path_text;
 pub mod persist;
 pub mod pixels;

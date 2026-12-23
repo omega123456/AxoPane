@@ -17,8 +17,8 @@ pub fn premultiplied_bgra_to_rgba(pixels: &[u8]) -> Option<Vec<u8>> {
         return None;
     }
     let mut rgba = Vec::with_capacity(pixels.len());
-    for pixel in pixels.chunks_exact(RGBA_BYTES_PER_PIXEL) {
-        let [blue, green, red, alpha] = [pixel[0], pixel[1], pixel[2], pixel[3]];
+    let (bgra_pixels, _) = pixels.as_chunks::<RGBA_BYTES_PER_PIXEL>();
+    for &[blue, green, red, alpha] in bgra_pixels {
         rgba.extend_from_slice(&[
             unpremultiply(red, alpha),
             unpremultiply(green, alpha),

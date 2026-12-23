@@ -100,7 +100,7 @@ On macOS, updating in-app keeps the quarantine flag cleared — you only need st
 **File operations**
 
 - Copy, cut, paste, rename (filename selected without the extension), new folder / file, delete to Trash / Recycle Bin, delete permanently
-- **OS clipboard integration** — copy in AxoPane and paste in Explorer / Finder, or the other way round
+- **OS clipboard integration** — copy in AxoPane and paste in Explorer / Finder, or the other way round; paste copied text or a picture into a folder to create a `.txt` or `.png` file
 - **Drag and drop** — between panes, tabs, the tree, and Favourites; drag files out to other applications, with copy/move feedback
 - **Copy / move queue** — background jobs with progress, conflict prompts, and folder merging on move (see [below](#copy--move-queue))
 - **F5 / F6** copy or move the selection to the other pane
